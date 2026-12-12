@@ -1077,6 +1077,26 @@ internal fun StudioTimelinePanel(
         onToggleRippleMode = { holder.rippleModeState.value = !holder.rippleModeState.value },
         syncLock = holder.syncLockState.value,
         onToggleSyncLock = { holder.syncLockState.value = !holder.syncLockState.value },
+        onToggleTrackMute = { trackId ->
+            if (timeline.toggleTrackMute(trackId)) {
+                val track =
+                    timeline.demoState
+                        .activeComposition()
+                        .tracks
+                        .firstOrNull { it.trackId == trackId }
+                holder.postStatusBanner(if (track?.isMuted == true) "Track muted" else "Track unmuted")
+            }
+        },
+        onToggleTrackSolo = { trackId ->
+            if (timeline.toggleTrackSolo(trackId)) {
+                val track =
+                    timeline.demoState
+                        .activeComposition()
+                        .tracks
+                        .firstOrNull { it.trackId == trackId }
+                holder.postStatusBanner(if (track?.isSolo == true) "Track soloed" else "Track unsoloed")
+            }
+        },
         modifier = modifier.clip(RoundedCornerShape(12.dp)),
     )
 }

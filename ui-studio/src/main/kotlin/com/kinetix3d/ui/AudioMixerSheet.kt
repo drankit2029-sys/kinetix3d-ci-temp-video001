@@ -15,12 +15,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -41,12 +44,18 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kinetix3d.media.AudioDuckingRole
 import com.kinetix3d.media.AudioVuSnapshot
+import com.kinetix3d.media.ClipAudioDuckingConfig
+import com.kinetix3d.media.FadeCurveType
 import com.kinetix3d.model.AudioBusSpec
 import com.kinetix3d.model.ClipAudioSpec
 import com.kinetix3d.model.ClipNode
@@ -75,6 +84,8 @@ fun AudioMixerSheet(
     vuSnapshot: StateFlow<AudioVuSnapshot>? = null,
     minTouchTarget: Dp = 44.dp,
     onReset: () -> Unit = {},
+    clipDuckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
+    onClipDuckingChange: (String, ClipAudioDuckingConfig) -> Unit = { _, _ -> },
 ) {
     ObsidianBottomSheet(
         show = visible,
@@ -123,6 +134,8 @@ fun AudioMixerSheet(
                     onMasterChange = onMasterChange,
                     vuSnapshot = vuSnapshot,
                     minTouchTarget = minTouchTarget,
+                    clipDuckingByClipId = clipDuckingByClipId,
+                    onClipDuckingChange = onClipDuckingChange,
                 )
             }
         }
@@ -142,6 +155,8 @@ fun AudioMixerDeck(
     onMasterChange: (AudioBusSpec) -> Unit,
     vuSnapshot: StateFlow<AudioVuSnapshot>? = null,
     minTouchTarget: Dp = 44.dp,
+    clipDuckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
+    onClipDuckingChange: (String, ClipAudioDuckingConfig) -> Unit = { _, _ -> },
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -176,7 +191,17 @@ fun AudioMixerDeck(
                 clip = selectedClip,
                 onClipAudioChange = onClipAudioChange,
                 minTouchTarget = minTouchTarget,
+                clipDuckingByClipId = clipDuckingByClipId,
+                onClipDuckingChange = onClipDuckingChange,
             )
+        } else {
+            ObsidianCard {
+                Text(
+                    text = "Import or select a clip to configure fade curve & sidechain ducking",
+                    color = InkSecondary,
+                    fontSize = 11.sp,
+                )
+            }
         }
 
         MasterBusCard(
@@ -259,11 +284,14 @@ private fun TrackStripCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SelectedClipAudioCard(
     clip: ClipNode,
     onClipAudioChange: (String, ClipAudioSpec) -> Unit,
     minTouchTarget: Dp,
+    clipDuckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
+    onClipDuckingChange: (String, ClipAudioDuckingConfig) -> Unit = { _, _ -> },
 ) {
     ObsidianCard {
         Row(
@@ -331,6 +359,75 @@ private fun SelectedClipAudioCard(
             onFinished = { onClipAudioChange(clip.clipId, clip.audio.copy(fadeOutUs = (it * 1_000_000f).toLong())) },
             minTouchTarget = minTouchTarget,
         )
+        val ducking = clipDuckingByClipId[clip.clipId] ?: ClipAudioDuckingConfig()
+        Text(
+            text = "Fade Curve",
+            color = InkSecondary,
+            fontSize = 10.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            MixerChoiceChip(
+                label = "Smooth",
+                selected = ducking.fadeCurve == FadeCurveType.RAISED_COSINE,
+                contentDescription = "Fade curve: Smooth",
+                onClick = {
+                    onClipDuckingChange(clip.clipId, ducking.copy(fadeCurve = FadeCurveType.RAISED_COSINE))
+                },
+            )
+            MixerChoiceChip(
+                label = "Linear",
+                selected = ducking.fadeCurve == FadeCurveType.LINEAR,
+                contentDescription = "Fade curve: Linear",
+                onClick = {
+                    onClipDuckingChange(clip.clipId, ducking.copy(fadeCurve = FadeCurveType.LINEAR))
+                },
+            )
+        }
+        Text(
+            text = "Sidechain Ducking",
+            color = InkSecondary,
+            fontSize = 10.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            MixerChoiceChip(
+                label = "Off",
+                selected = ducking.duckingRole == AudioDuckingRole.NONE,
+                contentDescription = "Sidechain ducking: Off",
+                onClick = {
+                    onClipDuckingChange(clip.clipId, ducking.copy(duckingRole = AudioDuckingRole.NONE))
+                },
+            )
+            MixerChoiceChip(
+                label = "Voice Trigger",
+                selected = ducking.duckingRole == AudioDuckingRole.TRIGGER,
+                contentDescription = "Sidechain ducking: Voice Trigger",
+                onClick = {
+                    onClipDuckingChange(clip.clipId, ducking.copy(duckingRole = AudioDuckingRole.TRIGGER))
+                },
+            )
+            MixerChoiceChip(
+                label = "Duck Music",
+                selected = ducking.duckingRole == AudioDuckingRole.DUCKED,
+                contentDescription = "Sidechain ducking: Duck Music",
+                onClick = {
+                    onClipDuckingChange(clip.clipId, ducking.copy(duckingRole = AudioDuckingRole.DUCKED))
+                },
+            )
+        }
     }
 }
 
@@ -532,6 +629,43 @@ private fun MixerToggleButton(
             fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun MixerChoiceChip(
+    label: String,
+    selected: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (selected) Color(0xFF102E36) else Color(0xFF11141B))
+                .border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = if (selected) KinetixCyan else ObsidianHairline,
+                    shape = RoundedCornerShape(8.dp),
+                ).clickable(role = Role.Button, onClick = onClick)
+                .semantics {
+                    this.contentDescription = contentDescription
+                    this.selected = selected
+                    stateDescription = if (selected) "Selected" else "Not selected"
+                }.padding(horizontal = 10.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (selected) "✓ $label" else label,
+            color = if (selected) KinetixCyan else InkPrimary,
+            fontSize = 11.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            softWrap = true,
         )
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -46,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -81,7 +83,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
@@ -111,6 +115,7 @@ import com.kinetix3d.media.ProxyDecisionPolicy
 import com.kinetix3d.media.ScheduledClip
 import com.kinetix3d.model.AudioBusSpec
 import com.kinetix3d.model.AudioClipPayload
+import com.kinetix3d.model.BuiltInTransitions
 import com.kinetix3d.model.ClipAudioSpec
 import com.kinetix3d.model.ClipNode
 import com.kinetix3d.model.CurveClipboardKind
@@ -134,6 +139,7 @@ import com.kinetix3d.model.Stage3DAndSimSchemas
 import com.kinetix3d.model.StudioClipboardHelper
 import com.kinetix3d.model.TextClipPayload
 import com.kinetix3d.model.TrackNode
+import com.kinetix3d.model.TrackType
 import com.kinetix3d.model.TransformBlock
 import com.kinetix3d.model.TransientOverrideMap
 import com.kinetix3d.model.VideoClipPayload
@@ -1151,6 +1157,44 @@ internal fun launchAutoCutout(
 }
 
 @Composable
+private fun TimingChip(
+    label: String,
+    active: Boolean,
+    contentDescription: String,
+    stateDescription: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (active) KinetixCyan else ObsidianCard, RoundedCornerShape(8.dp))
+                .border(
+                    width = if (active) 2.dp else 1.dp,
+                    color = if (active) KinetixCyan else ObsidianHairline,
+                    shape = RoundedCornerShape(8.dp),
+                ).clickable(role = Role.Button, onClick = onClick)
+                .semantics {
+                    this.contentDescription = contentDescription
+                    selected = active
+                    this.stateDescription = stateDescription
+                }.padding(horizontal = 10.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (active) "✓ $label" else label,
+            color = if (active) Color(0xFF0B0D12) else InkPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            softWrap = true,
+        )
+    }
+}
+
+@Composable
 internal fun StudioSidePanel(
     modifier: Modifier,
     showDeckTabs: Boolean,
@@ -1178,6 +1222,8 @@ internal fun StudioSidePanel(
     onRequestPermission: (PermissionKind) -> Unit = {},
     beatDetectionScope: CoroutineScope? = null,
     platformApi: PlatformApi? = null,
+    onExportWithFlush: ((ExportRequest) -> Unit)? = null,
+    timingCardExpandedState: MutableState<Boolean>? = null,
 ) {
     val timeline = holder.timeline
     val nodeGraph = holder.nodeGraph
@@ -1347,6 +1393,55 @@ internal fun StudioSidePanel(
                                         ?: File(uri).name
                                 },
                             onDismissGlbError = { media.glbErrorState.value = null },
+                            onKeyCamera = {
+                                val stage3dNodeId =
+                                    effectiveNodeGraph.nodes.values
+                                        .firstOrNull { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
+                                        ?.nodeId
+                                val overrides = nodeGraph.transientMutationManager.snapshot()
+
+                                fun liveOverride(
+                                    key: String,
+                                    fallback: Float,
+                                ): Float =
+                                    stage3dNodeId?.let { overrides[OverrideKey(it, key)] }
+                                        ?: overrides[OverrideKey("stage3d-preview", key)]
+                                        ?: fallback
+                                val stageState = Stage3DAndParticlesGraphBinding.readStage3DState(effectiveNodeGraph)
+                                val updated =
+                                    Stage3DAndParticlesGraphBinding.addStage3DCameraKeyframe(
+                                        graph = effectiveNodeGraph,
+                                        ptsUs = holder.playheadUsState.longValue,
+                                        orbitYawDeg = liveOverride("orbitYaw", 0f),
+                                        orbitPitchDeg = liveOverride("orbitPitch", 0f),
+                                        dolly = liveOverride("dolly", 1f),
+                                        fovDeg = liveOverride("fov", stageState.fovDeg),
+                                    )
+                                nodeGraph.mutateGraph(effectiveNodeGraph) { updated }
+                                resolveFxTargetClipId(
+                                    holder.timeline.demoState,
+                                    holder.selectedClipIdState.value,
+                                    activeClipProvider(),
+                                )?.let { clipId ->
+                                    holder.timeline.updateClipNodeGraph(clipId, updated, "camera keyframed")
+                                }
+                                listOfNotNull(stage3dNodeId, "stage3d-preview").forEach { id ->
+                                    listOf("orbitYaw", "orbitPitch", "dolly", "fov").forEach { key ->
+                                        nodeGraph.transientMutationManager.clear(OverrideKey(id, key))
+                                    }
+                                }
+                                holder.renderViewState.value?.setTransientOverrides(
+                                    nodeGraph.transientMutationManager.snapshot(),
+                                )
+                            },
+                            hasCameraKeyframes =
+                                effectiveNodeGraph.nodes.values
+                                    .firstOrNull { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
+                                    ?.params
+                                    ?.let { p ->
+                                        listOf("orbitYaw", "orbitPitch", "dolly", "fov")
+                                            .any { k -> p[k]?.curve?.keyframes?.isNotEmpty() == true }
+                                    } == true,
                         )
                         AiTrackingCutoutCard(
                             holder = holder,
@@ -1359,6 +1454,161 @@ internal fun StudioSidePanel(
                             beatDetectionScope = beatDetectionScope,
                             showDetectBeatsCta = true,
                         )
+                        val timingCardExpanded = timingCardExpandedState ?: remember { mutableStateOf(false) }
+                        val timingCompNow = holder.timeline.demoState.activeComposition()
+                        val timingTargetClipId =
+                            resolveFxTargetClipId(
+                                holder.timeline.demoState,
+                                holder.selectedClipIdState.value,
+                                activeClipProvider(),
+                            ) ?: timingCompNow.clips.values
+                                .firstOrNull { it.payload !is AudioClipPayload }
+                                ?.clipId
+                        val timingTargetClip = timingTargetClipId?.let { timingCompNow.clips[it] }
+                        val timingIsFreeze = timingTargetClip?.let { it.sourceOutUs <= it.sourceInUs } == true
+                        val timingAdjacentPair =
+                            timingCompNow.tracks
+                                .firstOrNull { it.type == TrackType.VIDEO }
+                                ?.let { track ->
+                                    timingCompNow.clips.values
+                                        .filter { it.trackId == track.trackId && it.payload !is AudioClipPayload }
+                                        .sortedBy { it.timelineInUs }
+                                }?.zipWithNext()
+                                ?.firstOrNull {
+                                    kotlin.math.abs(it.second.timelineInUs - it.first.timelineOutUs) <= 50_000L
+                                }
+                        val timingTransition =
+                            timingCompNow.transitions.firstOrNull {
+                                it.outgoingClipId == timingTargetClipId || it.incomingClipId == timingTargetClipId
+                            }
+                        val timingTransitionName =
+                            timingTransition?.let { tr ->
+                                BuiltInTransitions.all.firstOrNull { it.graph == tr.nodeGraph }?.name ?: "Transition"
+                            } ?: "None"
+                        val timingSummary =
+                            "${if (timingTargetClip?.reversed == true) "REV" else "Normal"} · $timingTransitionName"
+                        ObsidianCard {
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .clickable(role = Role.Button) {
+                                            timingCardExpanded.value = !timingCardExpanded.value
+                                        }.semantics {
+                                            contentDescription = "Clip timing and transition: $timingSummary"
+                                            stateDescription =
+                                                if (timingCardExpanded.value) "Expanded" else "Collapsed"
+                                        },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "Clip Timing & Transition: $timingSummary",
+                                    color = InkPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = if (timingCardExpanded.value) "▾" else "▸",
+                                    color = KinetixCyan,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                            if (timingCardExpanded.value) {
+                                if (timingTargetClipId == null) {
+                                    Text(
+                                        text = "Import or select a video clip to configure timing & transitions",
+                                        color = InkSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 3,
+                                    )
+                                }
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    TimingChip(
+                                        label = "Reverse",
+                                        active = timingTargetClip?.reversed == true,
+                                        contentDescription = "Reverse clip playback",
+                                        stateDescription = if (timingTargetClip?.reversed == true) "On" else "Off",
+                                        onClick = {
+                                            val clipId = timingTargetClipId
+                                            if (clipId == null) {
+                                                holder.postStatusBanner("Select a video clip first")
+                                            } else {
+                                                holder.timeline.toggleReverseClip(clipId)
+                                            }
+                                        },
+                                    )
+                                    TimingChip(
+                                        label = "Freeze Frame",
+                                        active = timingIsFreeze,
+                                        contentDescription = "Insert freeze frame",
+                                        stateDescription = if (timingIsFreeze) "Active freeze frame" else "Ready",
+                                        onClick = {
+                                            val clipId = timingTargetClipId
+                                            if (clipId == null) {
+                                                holder.postStatusBanner("Select a video clip first")
+                                            } else {
+                                                holder.timeline.insertFreezeFrame(
+                                                    clipId,
+                                                    holder.playheadUsState.longValue,
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
+                                if (timingAdjacentPair == null) {
+                                    Text(
+                                        text = "Place two adjacent video clips to add a transition",
+                                        color = InkSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 3,
+                                    )
+                                }
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    BuiltInTransitions.all.forEach { preset ->
+                                        val pairSel = timingAdjacentPair
+                                        val isSelected =
+                                            pairSel != null &&
+                                                timingTransition?.outgoingClipId == pairSel.first.clipId &&
+                                                timingTransition?.incomingClipId == pairSel.second.clipId &&
+                                                timingTransition?.nodeGraph == preset.graph
+                                        TimingChip(
+                                            label = preset.name,
+                                            active = isSelected,
+                                            contentDescription = "Transition: ${preset.name}",
+                                            stateDescription = if (isSelected) "Selected" else "Not selected",
+                                            onClick = {
+                                                val pair = timingAdjacentPair
+                                                if (pair == null) {
+                                                    holder.postStatusBanner(
+                                                        "Place two adjacent video clips to add a transition",
+                                                    )
+                                                } else {
+                                                    holder.timeline.applyCutTransition(
+                                                        pair.first.clipId,
+                                                        pair.second.clipId,
+                                                        preset,
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Particles3DPhysicsPanel(
                             initial = particles3dInitial,
                             layoutMode = layoutMode,
@@ -1414,7 +1664,11 @@ internal fun StudioSidePanel(
                         AudioMixerDeck(
                             tracks = compNow.tracks.toList(),
                             masterAudio = compNow.masterAudio,
-                            selectedClip = holder.selectedClipIdState.value?.let { compNow.clips[it] },
+                            selectedClip =
+                                holder.selectedClipIdState.value?.let { compNow.clips[it] }
+                                    ?: activeClipProvider()?.let { compNow.clips[it.clipId] }
+                                    ?: compNow.clips.values.firstOrNull { it.sourceOutUs > it.sourceInUs }
+                                    ?: compNow.clips.values.firstOrNull(),
                             onTrackMutedChange = { trackId, muted ->
                                 holder.timeline.applyEdit(
                                     audioMixerUpdateTrack(
@@ -1456,6 +1710,10 @@ internal fun StudioSidePanel(
                                 holder.playback.timelineAudioState.value
                                     ?.vuSnapshot,
                             minTouchTarget = minTouchTarget,
+                            clipDuckingByClipId = holder.timeline.clipDuckingByClipIdState.value,
+                            onClipDuckingChange = { id, cfg ->
+                                holder.timeline.setClipAudioDucking(id, cfg.fadeCurve, cfg.duckingRole, cfg.duckGainDb)
+                            },
                         )
                         BeatDetectionCard(holder = holder, beatDetectionScope = beatDetectionScope)
                         AudioReactiveCard(
@@ -1518,7 +1776,7 @@ internal fun StudioSidePanel(
                                     path.endsWith(".jpg", true) ||
                                     path.endsWith(".jpeg", true)
                             if (path.isNotBlank() && !isImage) {
-                                export.dispatchExport(
+                                val quickExportRequest =
                                     export.buildExportRequest(
                                         sourcePath = path,
                                         startUs = rangeStartUs,
@@ -1540,8 +1798,10 @@ internal fun StudioSidePanel(
                                                 0L
                                             },
                                         bitRate = export.exportBitRateState.intValue,
-                                    ),
-                                )
+                                        projectId = timeline.demoState.projectId,
+                                    )
+                                onExportWithFlush?.invoke(quickExportRequest)
+                                    ?: export.dispatchExport(quickExportRequest)
                             }
                         }
                         ExportActionLeaf(

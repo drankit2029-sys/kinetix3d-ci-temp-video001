@@ -79,10 +79,10 @@ class TimelineGestureAndPortraitUiTest {
     private fun devicePxPerDp(): Float = composeRule.activity.resources.displayMetrics.density
 
     /**
-     * Canvas height is exactly [trackCount] rows of the default 44.dp track
+     * Canvas height is exactly [trackCount] rows of the default 48.dp track
      * height (TimelinePanel passes rulerHeight=0.dp to the static tracks
      * layer), so px-per-dp derives from the laid-out canvas bounds themselves:
-     * heightPx / (44dp * trackCount). Cross-checked against the device density
+     * heightPx / (48dp * trackCount). Cross-checked against the device density
      * the harness now uses, so a wrong track count fails loudly here instead
      * of silently injecting touches at twice the intended offset.
      */
@@ -90,7 +90,7 @@ class TimelineGestureAndPortraitUiTest {
         canvasBounds: Rect,
         trackCount: Int,
     ): Float {
-        val pxPerDp = canvasBounds.height / (44f * trackCount)
+        val pxPerDp = canvasBounds.height / (48f * trackCount)
         assertTrue("canvas height must be laid out before touch injection: $canvasBounds", pxPerDp > 0f)
         assertTrue(
             "canvas-derived pxPerDp $pxPerDp != device density ${devicePxPerDp()} (bounds=$canvasBounds)",
@@ -273,7 +273,7 @@ class TimelineGestureAndPortraitUiTest {
         }
         val canvas = composeRule.onNodeWithTag("timeline_tracks_canvas")
         canvas.assertIsDisplayed()
-        // Derive px-per-dp from the laid-out canvas (44.dp rows), not a
+        // Derive px-per-dp from the laid-out canvas (48.dp rows), not a
         // hardcoded density: on compact-api36 the device density is 2.0, so a
         // hardcoded 2.625 put the right-edge touch ~977px from the window's
         // left edge on a 768px-wide window and the drag never reached the canvas.
@@ -284,7 +284,7 @@ class TimelineGestureAndPortraitUiTest {
                 .activeComposition()
                 .tracks.size
         var pxPerDp = canvasPxPerDp(canvasBounds, trackCount)
-        var centerY = 22f * pxPerDp
+        var centerY = 24f * pxPerDp
         // Tap clip center to select.
         canvas.performTouchInput {
             click(Offset(100f * pxPerDp, centerY))
@@ -297,7 +297,7 @@ class TimelineGestureAndPortraitUiTest {
         composeRule.waitForIdle()
         canvasBounds = awaitCanvasBounds()
         pxPerDp = canvasPxPerDp(canvasBounds, trackCount)
-        centerY = 22f * pxPerDp
+        centerY = 24f * pxPerDp
         val clipRightLocalX = 288f * pxPerDp
 
         // Right-edge drag: start 8dp outside the right edge, 20 steps left, 6dp each.
@@ -325,7 +325,7 @@ class TimelineGestureAndPortraitUiTest {
         composeRule.waitForIdle()
         canvasBounds = awaitCanvasBounds()
         pxPerDp = canvasPxPerDp(canvasBounds, trackCount)
-        centerY = 22f * pxPerDp
+        centerY = 24f * pxPerDp
 
         // Left-edge drag: start 8dp inside left edge, 20 steps right, 6dp each.
         canvas.performTouchInput {
@@ -376,7 +376,7 @@ class TimelineGestureAndPortraitUiTest {
         }
         val canvas = composeRule.onNodeWithTag("timeline_tracks_canvas")
         canvas.assertIsDisplayed()
-        // Same bounds-derived px-per-dp as the trim test (44.dp rows x track count).
+        // Same bounds-derived px-per-dp as the trim test (48.dp rows x track count).
         val pxPerDp =
             canvasPxPerDp(
                 awaitCanvasBounds(),
@@ -384,7 +384,7 @@ class TimelineGestureAndPortraitUiTest {
                     .activeComposition()
                     .tracks.size,
             )
-        val centerY = 22f * pxPerDp
+        val centerY = 24f * pxPerDp
         // Clip1 center: clip spans 0..216dp (3s * 72dp/s); center 108dp.
         canvas.performTouchInput {
             down(Offset(108f * pxPerDp, centerY))

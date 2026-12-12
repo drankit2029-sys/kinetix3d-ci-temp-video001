@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -91,6 +92,8 @@ import com.kinetix3d.media.ProxyDecisionPolicy
 import com.kinetix3d.media.ScheduledClip
 import com.kinetix3d.model.AudioBusSpec
 import com.kinetix3d.model.AudioClipPayload
+import com.kinetix3d.model.BlendMode
+import com.kinetix3d.model.BuiltInTransitions
 import com.kinetix3d.model.ClipAudioSpec
 import com.kinetix3d.model.ClipNode
 import com.kinetix3d.model.CurveClipboardKind
@@ -120,6 +123,7 @@ import com.kinetix3d.model.VideoClipPayload
 import com.kinetix3d.model.displayName
 import com.kinetix3d.platform.api.PlatformApi
 import com.kinetix3d.platform.project.ProjectSummary
+import com.kinetix3d.render.BlendModeMapper
 import com.kinetix3d.render.KinetixRenderView
 import com.kinetix3d.render.LoupeSpec
 import com.kinetix3d.render.RenderStats
@@ -235,6 +239,8 @@ internal fun StudioDebugAutomationEffect(
     overlaySourcePathProvider: () -> String?,
     debugImportCompletedNonce: Long = 0L,
     platformApi: PlatformApi? = null,
+    onFlushBeforeExport: suspend () -> Unit = {},
+    timingCardExpandedState: MutableState<Boolean>? = null,
 ) {
     val timeline = holder.timeline
     val media = holder.mediaImport
@@ -472,11 +478,27 @@ internal fun StudioDebugAutomationEffect(
         // so it always wins over autoplay: exact pts + exact FX selection.
         if (isAudioMixerDebugAction(cfg.debugFx)) {
             export.showExportSheetState.value = false
+            holder.playback.isPlayingState.value = false
+            if (holder.selectedClipIdState.value == null) {
+                val compNow = timeline.demoState.activeComposition()
+                holder.selectedClipIdState.value =
+                    compNow.clips.values
+                        .firstOrNull { it.sourceOutUs > it.sourceInUs }
+                        ?.clipId
+                        ?: compNow.clips.values
+                            .firstOrNull()
+                            ?.clipId
+            }
             holder.showEqState.value = true
             runCatching { Log.i("KinetixWorkflow", "event=audio_mixer_open") }
         } else if (cfg.debugFx != null || cfg.seekUs >= 0L) {
-            holder.playback.isPlayingState.value = false
+            if (cfg.debugFx != null || !cfg.autoPlay) {
+                holder.playback.isPlayingState.value = false
+            }
             holder.playback.onPlayheadChange(cfg.seekUs.takeIf { it >= 0L } ?: 2_000_000L)
+            if (cfg.debugFx == null && cfg.autoPlay) {
+                holder.playback.isPlayingState.value = true
+            }
             cfg.debugFx?.let { fx ->
                 val requestedEffects =
                     if (fx == "clean") {
@@ -533,7 +555,7 @@ internal fun StudioDebugAutomationEffect(
                 val dbgContext = dbgAutomationContext
                 export.snapshotContextProvider = { dbgContext }
                 export.snapshotProjectProvider = { holder.timeline.demoState }
-                export.dispatchExport(
+                val dbgExportRequest =
                     export.buildExportRequest(
                         sourcePath = sourceUri,
                         startUs = cfg.exportInUs,
@@ -549,8 +571,10 @@ internal fun StudioDebugAutomationEffect(
                             cfg.exportFormat
                                 ?.let { name -> runCatching { ExportFormat.valueOf(name) }.getOrNull() }
                                 ?: ExportFormat.MP4_H264,
-                    ),
-                )
+                        projectId = timeline.demoState.projectId,
+                    )
+                onFlushBeforeExport()
+                export.dispatchExport(dbgExportRequest)
                 if (cfg.cancelAfterMs > 0L) {
                     delay(cfg.cancelAfterMs)
                     export.onCancelExport()
@@ -608,6 +632,102 @@ internal fun StudioDebugAutomationEffect(
             runCatching {
                 Log.i("KinetixDebug", "event=open_fx_sheet tab=0 layoutMode=${dbgLayoutMode.name}")
             }
+        }
+        // TASK-012B automation hooks (deterministic target-clip / adjacent-pair fallbacks).
+        cfg.applyBlendMode?.let { modeName ->
+            val compNow = timeline.demoState.activeComposition()
+            val clipId =
+                resolveFxTargetClipId(timeline.demoState, holder.selectedClipIdState.value, null)
+                    ?: compNow.clips.values
+                        .firstOrNull { it.payload !is AudioClipPayload }
+                        ?.clipId
+            val normalizedMode = modeName.trim().replace(' ', '_').replace('-', '_')
+            val mode =
+                BlendMode.entries.firstOrNull {
+                    it.name.equals(normalizedMode, ignoreCase = true) ||
+                        it.canonical().name.equals(normalizedMode, ignoreCase = true)
+                }
+            if (clipId != null && mode != null) {
+                if (timeline.setClipBlendMode(clipId, mode)) {
+                    timeline.demoState.activeComposition().clips[clipId]?.let { updatedClip ->
+                        syncNodeGraphFromClip(nodeGraph, updatedClip.nodeGraph)
+                    }
+                    nodeGraph.compositeBlendModeState.intValue = BlendModeMapper.toShaderMode(mode)
+                    holder.postStatusBanner("Blend: ${BlendModeMapper.displayLabel(mode)}")
+                    runCatching {
+                        Log.i(
+                            "KinetixWorkflow",
+                            "event=blend_mode mode=${BlendModeMapper.displayLabel(mode)} clipId=$clipId",
+                        )
+                    }
+                }
+            } else {
+                holder.postStatusBanner("Select a video clip first")
+            }
+        }
+        cfg.applyTransition?.let { presetName ->
+            val compNow = timeline.demoState.activeComposition()
+            val preset =
+                BuiltInTransitions.all.firstOrNull { it.name.equals(presetName.trim(), ignoreCase = true) }
+            val videoClips =
+                compNow.clips.values
+                    .filter { it.payload !is AudioClipPayload }
+                    .sortedBy { it.timelineInUs }
+            val pair =
+                videoClips.zipWithNext().firstOrNull {
+                    kotlin.math.abs(it.second.timelineInUs - it.first.timelineOutUs) <= 50_000L
+                }
+            val transition =
+                if (preset != null && pair != null) {
+                    timeline.applyCutTransition(pair.first.clipId, pair.second.clipId, preset)
+                } else {
+                    null
+                }
+            if (transition != null) {
+                runCatching {
+                    Log.i(
+                        "KinetixWorkflow",
+                        "event=cut_transition preset=${preset?.name} " +
+                            "from=${pair?.first?.clipId} to=${pair?.second?.clipId}",
+                    )
+                }
+            } else {
+                holder.postStatusBanner("Place two adjacent video clips to add a transition")
+            }
+        }
+        if (cfg.toggleReverse) {
+            val compNow = timeline.demoState.activeComposition()
+            val clipId =
+                resolveFxTargetClipId(timeline.demoState, holder.selectedClipIdState.value, null)
+                    ?: compNow.clips.values
+                        .firstOrNull { it.payload !is AudioClipPayload }
+                        ?.clipId
+            if (clipId != null && timeline.toggleReverseClip(clipId)) {
+                runCatching { Log.i("KinetixWorkflow", "event=toggle_reverse clipId=$clipId") }
+            }
+        }
+        if (cfg.insertFreeze) {
+            val compNow = timeline.demoState.activeComposition()
+            val clipId =
+                resolveFxTargetClipId(timeline.demoState, holder.selectedClipIdState.value, null)
+                    ?: compNow.clips.values
+                        .firstOrNull { it.payload !is AudioClipPayload }
+                        ?.clipId
+            if (clipId != null) {
+                val freeze = timeline.insertFreezeFrame(clipId, holder.playheadUsState.longValue)
+                if (freeze != null) {
+                    runCatching {
+                        Log.i(
+                            "KinetixWorkflow",
+                            "event=insert_freeze clipId=${freeze.clipId} at=${freeze.timelineInUs}",
+                        )
+                    }
+                }
+            }
+        }
+        if (cfg.expandTimingCard) {
+            timingCardExpandedState?.value = true
+            runCatching { Log.i("KinetixDebug", "event=expand_timing_card") }
         }
     }
 }
