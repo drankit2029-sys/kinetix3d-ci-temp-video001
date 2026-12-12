@@ -433,7 +433,7 @@ PY
   adb -s "$AVD_SERIAL" shell am start -W -n "$ACTIVITY" \
     --grant-read-uri-permission -d "$AVD_CLIP_B_URI" -t "video/mp4" \
     --es kinetix_import_uri "$AVD_CLIP_B_URI" --es kinetix_import_mode "append" \
-    --es kinetix_apply_transition "Cross Dissolve" >/dev/null
+    --es kinetix_apply_transition "Cross\\ Dissolve" >/dev/null
   wait_avd_event "event=cut_transition"
   adb -s "$AVD_SERIAL" exec-out screencap -p > "$OUT_DIR/avd_cut_transition.png"
 
