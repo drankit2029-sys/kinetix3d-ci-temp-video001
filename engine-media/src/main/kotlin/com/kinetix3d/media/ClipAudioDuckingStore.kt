@@ -75,35 +75,56 @@ object ClipAudioDuckingStore {
                             val field = parser.parseString()
                             parser.consume(':')
                             when (field) {
-                                "fadeCurve" ->
+                                "fadeCurve" -> {
                                     fadeCurve =
                                         runCatching { FadeCurveType.valueOf(parser.parseString()) }
                                             .getOrDefault(FadeCurveType.RAISED_COSINE)
-                                "duckingRole" ->
+                                }
+
+                                "duckingRole" -> {
                                     duckingRole =
                                         runCatching { AudioDuckingRole.valueOf(parser.parseString()) }
                                             .getOrDefault(AudioDuckingRole.NONE)
-                                "duckGainDb" -> duckGainDb = parser.parseNumber().toFloat()
-                                else -> parser.skipValue()
+                                }
+
+                                "duckGainDb" -> {
+                                    duckGainDb = parser.parseNumber().toFloat()
+                                }
+
+                                else -> {
+                                    parser.skipValue()
+                                }
                             }
                             when (parser.peek()) {
-                                ',' -> parser.consume(',')
+                                ',' -> {
+                                    parser.consume(',')
+                                }
+
                                 '}' -> {
                                     parser.consume('}')
                                     break
                                 }
-                                else -> error("expected , or } in clip entry")
+
+                                else -> {
+                                    error("expected , or } in clip entry")
+                                }
                             }
                         }
                     }
                     result[clipId] = ClipAudioDuckingConfig(fadeCurve, duckingRole, sanitizeDuckGain(duckGainDb))
                     when (parser.peek()) {
-                        ',' -> parser.consume(',')
+                        ',' -> {
+                            parser.consume(',')
+                        }
+
                         '}' -> {
                             parser.consume('}')
                             break
                         }
-                        else -> error("expected , or } at top level")
+
+                        else -> {
+                            error("expected , or } at top level")
+                        }
                     }
                 }
             }
@@ -154,27 +175,48 @@ object ClipAudioDuckingStore {
         }
     }
 
-    private fun sanitizeDuckGain(db: Float): Float =
-        if (!db.isFinite()) DEFAULT_DUCK_GAIN_DB else db.coerceIn(-36f, 0f)
+    private fun sanitizeDuckGain(db: Float): Float = if (!db.isFinite()) DEFAULT_DUCK_GAIN_DB else db.coerceIn(-36f, 0f)
 
     private fun quote(value: String): String {
         val sb = StringBuilder(value.length + 2)
         sb.append('"')
         for (c in value) {
             when (c) {
-                '"' -> sb.append("\\\"")
-                '\\' -> sb.append("\\\\")
-                '\n' -> sb.append("\\n")
-                '\r' -> sb.append("\\r")
-                '\t' -> sb.append("\\t")
-                '\b' -> sb.append("\\b")
-                '\u000C' -> sb.append("\\f")
-                else ->
+                '"' -> {
+                    sb.append("\\\"")
+                }
+
+                '\\' -> {
+                    sb.append("\\\\")
+                }
+
+                '\n' -> {
+                    sb.append("\\n")
+                }
+
+                '\r' -> {
+                    sb.append("\\r")
+                }
+
+                '\t' -> {
+                    sb.append("\\t")
+                }
+
+                '\b' -> {
+                    sb.append("\\b")
+                }
+
+                '\u000C' -> {
+                    sb.append("\\f")
+                }
+
+                else -> {
                     if (c < ' ') {
                         sb.append("\\u").append(c.code.toString(16).padStart(4, '0'))
                     } else {
                         sb.append(c)
                     }
+                }
             }
         }
         sb.append('"')
@@ -213,28 +255,61 @@ object ClipAudioDuckingStore {
             while (true) {
                 require(index < text.length) { "unterminated string" }
                 when (val c = text[index++]) {
-                    '"' -> return sb.toString()
+                    '"' -> {
+                        return sb.toString()
+                    }
+
                     '\\' -> {
                         require(index < text.length) { "unterminated escape" }
                         when (val e = text[index++]) {
-                            '"' -> sb.append('"')
-                            '\\' -> sb.append('\\')
-                            '/' -> sb.append('/')
-                            'b' -> sb.append('\b')
-                            'f' -> sb.append('\u000C')
-                            'n' -> sb.append('\n')
-                            'r' -> sb.append('\r')
-                            't' -> sb.append('\t')
+                            '"' -> {
+                                sb.append('"')
+                            }
+
+                            '\\' -> {
+                                sb.append('\\')
+                            }
+
+                            '/' -> {
+                                sb.append('/')
+                            }
+
+                            'b' -> {
+                                sb.append('\b')
+                            }
+
+                            'f' -> {
+                                sb.append('\u000C')
+                            }
+
+                            'n' -> {
+                                sb.append('\n')
+                            }
+
+                            'r' -> {
+                                sb.append('\r')
+                            }
+
+                            't' -> {
+                                sb.append('\t')
+                            }
+
                             'u' -> {
                                 require(index + 4 <= text.length) { "bad unicode escape" }
                                 val hex = text.substring(index, index + 4)
                                 index += 4
                                 sb.append(hex.toInt(16).toChar())
                             }
-                            else -> error("bad escape $e")
+
+                            else -> {
+                                error("bad escape $e")
+                            }
                         }
                     }
-                    else -> sb.append(c)
+
+                    else -> {
+                        sb.append(c)
+                    }
                 }
             }
         }
@@ -244,8 +319,10 @@ object ClipAudioDuckingStore {
             val start = index
             if (index < text.length && (text[index] == '-' || text[index] == '+')) index++
             while (index < text.length &&
-                (text[index].isDigit() || text[index] == '.' || text[index] == 'e' ||
-                    text[index] == 'E' || text[index] == '-' || text[index] == '+')
+                (
+                    text[index].isDigit() || text[index] == '.' || text[index] == 'e' ||
+                        text[index] == 'E' || text[index] == '-' || text[index] == '+'
+                )
             ) {
                 index++
             }
@@ -255,22 +332,36 @@ object ClipAudioDuckingStore {
 
         fun skipValue() {
             when (peek()) {
-                '"' -> parseString()
-                '{' -> skipObject()
-                '[' -> skipArray()
+                '"' -> {
+                    parseString()
+                }
+
+                '{' -> {
+                    skipObject()
+                }
+
+                '[' -> {
+                    skipArray()
+                }
+
                 't' -> {
                     require(text.startsWith("true", index)) { "bad literal" }
                     index += 4
                 }
+
                 'f' -> {
                     require(text.startsWith("false", index)) { "bad literal" }
                     index += 5
                 }
+
                 'n' -> {
                     require(text.startsWith("null", index)) { "bad literal" }
                     index += 4
                 }
-                else -> parseNumber()
+
+                else -> {
+                    parseNumber()
+                }
             }
         }
 
@@ -285,12 +376,18 @@ object ClipAudioDuckingStore {
                 consume(':')
                 skipValue()
                 when (peek()) {
-                    ',' -> consume(',')
+                    ',' -> {
+                        consume(',')
+                    }
+
                     '}' -> {
                         consume('}')
                         return
                     }
-                    else -> error("expected , or }")
+
+                    else -> {
+                        error("expected , or }")
+                    }
                 }
             }
         }
@@ -304,12 +401,18 @@ object ClipAudioDuckingStore {
             while (true) {
                 skipValue()
                 when (peek()) {
-                    ',' -> consume(',')
+                    ',' -> {
+                        consume(',')
+                    }
+
                     ']' -> {
                         consume(']')
                         return
                     }
-                    else -> error("expected , or ]")
+
+                    else -> {
+                        error("expected , or ]")
+                    }
                 }
             }
         }

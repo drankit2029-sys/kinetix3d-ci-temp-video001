@@ -308,7 +308,9 @@ class Task012BCreatorControlsTest {
 
         val updated = coordinator.clips().getValue("clipA")
         assertEquals(BlendMode.OVERLAY, updated.blendMode)
-        val composite = updated.nodeGraph.nodes.values.first { it.schemaId == "kinetix.composite" }
+        val composite =
+            updated.nodeGraph.nodes.values
+                .first { it.schemaId == "kinetix.composite" }
         assertEquals(4f, composite.params.getValue("blendMode").value, "shader mode for OVERLAY is 4")
         assertEquals(1, coordinator.undoStack.size)
 
@@ -326,13 +328,23 @@ class Task012BCreatorControlsTest {
         assertEquals(500_000L, transition.durationUs)
         assertTrue(transition.progressCurve.isEmpty)
         assertEquals(preset.graph, transition.nodeGraph)
-        assertEquals(1, coordinator.demoState.activeComposition().transitions.size)
+        assertEquals(
+            1,
+            coordinator.demoState
+                .activeComposition()
+                .transitions.size,
+        )
 
         // Upsert replaces rather than duplicates.
         val longer = coordinator.applyCutTransition("clipA", "clipB", preset, durationUs = 900_000L)
         assertNotNull(longer)
         assertEquals(900_000L, longer.durationUs)
-        assertEquals(1, coordinator.demoState.activeComposition().transitions.size)
+        assertEquals(
+            1,
+            coordinator.demoState
+                .activeComposition()
+                .transitions.size,
+        )
 
         // Non-adjacent clips are rejected.
         assertNull(coordinator.applyCutTransition("clipA", "clipC", preset))
@@ -400,7 +412,9 @@ class Task012BCreatorControlsTest {
         assertEquals(1, coordinator.clipDuckingByClipIdState.value.size)
         assertEquals(
             AudioDuckingRole.TRIGGER,
-            coordinator.clipDuckingByClipIdState.value.getValue("clipA").duckingRole,
+            coordinator.clipDuckingByClipIdState.value
+                .getValue("clipA")
+                .duckingRole,
         )
         assertEquals(timelineBefore, coordinator.demoState)
 
@@ -408,7 +422,9 @@ class Task012BCreatorControlsTest {
         assertEquals(2, coordinator.clipDuckingByClipIdState.value.size)
         assertEquals(
             AudioDuckingRole.DUCKED,
-            coordinator.clipDuckingByClipIdState.value.getValue("music").duckingRole,
+            coordinator.clipDuckingByClipIdState.value
+                .getValue("music")
+                .duckingRole,
         )
         assertFalse(coordinator.setClipAudioDucking("missing", FadeCurveType.LINEAR, AudioDuckingRole.NONE))
     }
@@ -480,9 +496,33 @@ class Task012BCreatorControlsTest {
         val yaw = node.params.getValue("orbitYaw").curve!!
         assertEquals(listOf(1_000_000L, 2_000_000L), yaw.keyframes.map { it.timeUs })
         assertEquals(listOf(-45f, 10f), yaw.keyframes.map { it.value })
-        assertEquals(60f, node.params.getValue("fov").curve!!.keyframes.single().value)
-        assertEquals(15f, node.params.getValue("orbitPitch").curve!!.keyframes.single().value)
-        assertEquals(3f, node.params.getValue("dolly").curve!!.keyframes.single().value)
+        assertEquals(
+            60f,
+            node.params
+                .getValue("fov")
+                .curve!!
+                .keyframes
+                .single()
+                .value,
+        )
+        assertEquals(
+            15f,
+            node.params
+                .getValue("orbitPitch")
+                .curve!!
+                .keyframes
+                .single()
+                .value,
+        )
+        assertEquals(
+            3f,
+            node.params
+                .getValue("dolly")
+                .curve!!
+                .keyframes
+                .single()
+                .value,
+        )
 
         // Re-keying the same time replaces instead of duplicating.
         val rekeyed =
@@ -494,7 +534,12 @@ class Task012BCreatorControlsTest {
                 dolly = 1f,
                 fovDeg = 45f,
             )
-        val rekeyedYaw = rekeyed.nodes.getValue("my-stage").params.getValue("orbitYaw").curve!!
+        val rekeyedYaw =
+            rekeyed.nodes
+                .getValue("my-stage")
+                .params
+                .getValue("orbitYaw")
+                .curve!!
         assertEquals(listOf(1_000_000L, 2_000_000L), rekeyedYaw.keyframes.map { it.timeUs })
         assertEquals(listOf(-45f, 20f), rekeyedYaw.keyframes.map { it.value })
 
@@ -509,6 +554,14 @@ class Task012BCreatorControlsTest {
                 fovDeg = 50f,
             )
         val seededNode = seeded.nodes.values.first { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
-        assertEquals(5f, seededNode.params.getValue("orbitYaw").curve!!.keyframes.single().value)
+        assertEquals(
+            5f,
+            seededNode.params
+                .getValue("orbitYaw")
+                .curve!!
+                .keyframes
+                .single()
+                .value,
+        )
     }
 }

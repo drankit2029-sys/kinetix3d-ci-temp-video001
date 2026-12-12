@@ -128,7 +128,10 @@ class StreamingMultiTrackDuckingTest {
         return joined
     }
 
-    private fun sampleAt(frames: FloatArray, frame: Int): Float = frames[frame * 2]
+    private fun sampleAt(
+        frames: FloatArray,
+        frame: Int,
+    ): Float = frames[frame * 2]
 
     @Test
     fun `trigger and ducked clips attenuate the ducked bus`() {
@@ -202,7 +205,12 @@ class StreamingMultiTrackDuckingTest {
         val plan = plan(listOf(track("A", listOf(clip("a", AudioDuckingRole.NONE, fadeInUs = 1_000_000L)))))
         val linear =
             renderFrames(
-                plan.copy(tracks = plan.tracks.map { t -> t.copy(clips = t.clips.map { it.copy(fadeCurve = FadeCurveType.LINEAR) }) }),
+                plan.copy(
+                    tracks =
+                        plan.tracks.map { t ->
+                            t.copy(clips = t.clips.map { it.copy(fadeCurve = FadeCurveType.LINEAR) })
+                        },
+                ),
                 mapOf("a" to 0.5f),
                 48,
             )
@@ -217,7 +225,12 @@ class StreamingMultiTrackDuckingTest {
         val plan = plan(listOf(track("A", listOf(clip("a", AudioDuckingRole.NONE, fadeInUs = 1_000_000L)))))
         val linear =
             renderFrames(
-                plan.copy(tracks = plan.tracks.map { t -> t.copy(clips = t.clips.map { it.copy(fadeCurve = FadeCurveType.LINEAR) }) }),
+                plan.copy(
+                    tracks =
+                        plan.tracks.map { t ->
+                            t.copy(clips = t.clips.map { it.copy(fadeCurve = FadeCurveType.LINEAR) })
+                        },
+                ),
                 mapOf("a" to 0.5f),
                 48,
             )
@@ -283,7 +296,13 @@ class StreamingMultiTrackDuckingTest {
                 clips = listOf(nodeClip("freeze", "A1", "asset1", 1_000_000L, 1_000_000L)),
             )
         val plan = TimelineAudioMixPlan.fromProjectState(state)
-        assertTrue(plan.tracks.first().clips.isEmpty(), "freeze-frame clip must not open an audio reader")
+        assertTrue(
+            plan.tracks
+                .first()
+                .clips
+                .isEmpty(),
+            "freeze-frame clip must not open an audio reader",
+        )
     }
 
     @Test
@@ -305,12 +324,22 @@ class StreamingMultiTrackDuckingTest {
                         ),
                 ),
             )
-        val entry = plan.tracks.first().clips.single()
+        val entry =
+            plan.tracks
+                .first()
+                .clips
+                .single()
         assertEquals(FadeCurveType.LINEAR, entry.fadeCurve)
         assertEquals(AudioDuckingRole.TRIGGER, entry.duckingRole)
         assertEquals(-20f, entry.duckGainDb, 1e-6f)
         // Defaulted lookup for an unconfigured clip.
-        val plain = TimelineAudioMixPlan.fromProjectState(state).tracks.first().clips.single()
+        val plain =
+            TimelineAudioMixPlan
+                .fromProjectState(state)
+                .tracks
+                .first()
+                .clips
+                .single()
         assertEquals(FadeCurveType.RAISED_COSINE, plain.fadeCurve)
         assertEquals(AudioDuckingRole.NONE, plain.duckingRole)
         assertEquals(-12f, plain.duckGainDb, 1e-6f)
@@ -323,7 +352,8 @@ class StreamingMultiTrackDuckingTest {
         val saved =
             mapOf(
                 "clip-a" to ClipAudioDuckingConfig(FadeCurveType.LINEAR, AudioDuckingRole.TRIGGER, -6f),
-                "clip-\"quoted\"/b" to ClipAudioDuckingConfig(FadeCurveType.RAISED_COSINE, AudioDuckingRole.DUCKED, -18.5f),
+                "clip-\"quoted\"/b" to
+                    ClipAudioDuckingConfig(FadeCurveType.RAISED_COSINE, AudioDuckingRole.DUCKED, -18.5f),
             )
         ClipAudioDuckingStore.save(dir, projectId, saved)
         assertEquals(saved, ClipAudioDuckingStore.load(dir, projectId))

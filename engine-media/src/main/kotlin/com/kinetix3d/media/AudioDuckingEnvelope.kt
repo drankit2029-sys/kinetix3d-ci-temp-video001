@@ -73,8 +73,7 @@ object AudioFadeMath {
     }
 
     /** Converts decibels to linear gain (`0 dB -> 1.0f`, `-12 dB -> ~0.251f`). */
-    fun dbToLinear(db: Float): Float =
-        if (!db.isFinite()) 1f else 10.0.pow(db.coerceIn(-60f, 12f) / 20.0).toFloat()
+    fun dbToLinear(db: Float): Float = if (!db.isFinite()) 1f else 10.0.pow(db.coerceIn(-60f, 12f) / 20.0).toFloat()
 }
 
 /**

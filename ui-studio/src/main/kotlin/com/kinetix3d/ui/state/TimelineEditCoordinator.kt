@@ -284,17 +284,24 @@ class TimelineEditCoordinator(
         val clip = composition.clips[clipId] ?: return null
         val splitPtsUs =
             when {
-                playheadUs !in clip.timelineInUs..clip.timelineOutUs ->
+                playheadUs !in clip.timelineInUs..clip.timelineOutUs -> {
                     (clip.timelineInUs + clip.timelineOutUs) / 2L
-                clip.durationUs >= 2L * MIN_CLIP_DURATION_US ->
+                }
+
+                clip.durationUs >= 2L * MIN_CLIP_DURATION_US -> {
                     playheadUs.coerceIn(
                         clip.timelineInUs + MIN_CLIP_DURATION_US,
                         clip.timelineOutUs - MIN_CLIP_DURATION_US,
                     )
-                else -> playheadUs
+                }
+
+                else -> {
+                    playheadUs
+                }
             }
         val freezeSourceUs =
-            ClipTimeRemapEvaluator.evaluateSourcePtsUs(clip, splitPtsUs)
+            ClipTimeRemapEvaluator
+                .evaluateSourcePtsUs(clip, splitPtsUs)
                 .coerceIn(clip.sourceInUs, clip.sourceOutUs)
         val hasLeft = splitPtsUs > clip.timelineInUs
         val hasRight = splitPtsUs < clip.timelineOutUs
@@ -438,7 +445,7 @@ class TimelineEditCoordinator(
         if (maxDur <= 0L) return null
         val transition =
             CutTransition(
-                transitionId = "tr_${outgoingClipId}_${incomingClipId}",
+                transitionId = "tr_${outgoingClipId}_$incomingClipId",
                 outgoingClipId = outgoingClipId,
                 incomingClipId = incomingClipId,
                 durationUs = durationUs.coerceIn(1L, maxDur),

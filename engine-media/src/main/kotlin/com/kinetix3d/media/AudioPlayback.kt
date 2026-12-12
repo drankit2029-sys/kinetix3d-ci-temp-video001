@@ -365,7 +365,8 @@ class TimelineAudioPlayback(
     /** Android context for SAF `content://` sources (null in pure-JVM tests). */
     private val context: android.content.Context? = null,
 ) : AutoCloseable {
-    private val mixer = StreamingMultiTrackMixer(initialPlan, readerFactory = { MediaClipBlockReader(it, context = context) })
+    private val mixer =
+        StreamingMultiTrackMixer(initialPlan, readerFactory = { MediaClipBlockReader(it, context = context) })
     private val seekGeneration =
         java.util.concurrent.atomic
             .AtomicLong(0L)
