@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,7 +83,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -146,12 +150,17 @@ data class TimelineClipUi(
     val assetId: String? = null,
     val sourceOutUs: Long = 0L,
     val assetDurationUs: Long = 0L,
+    val reversed: Boolean = false,
+    val isFreezeFrame: Boolean = false,
 )
 
 data class TimelineTrackUi(
     val name: String,
     val type: String,
     val clips: List<TimelineClipUi>,
+    val trackId: String = name,
+    val isMuted: Boolean = false,
+    val isSolo: Boolean = false,
 )
 
 data class TimelineProjectUi(
@@ -223,12 +232,17 @@ fun CompositionGraph.toTimelineProjectUi(
                             assetId = clip.assetId,
                             sourceOutUs = clip.sourceOutUs,
                             assetDurationUs = clip.assetId?.let { mediaNamesAssetDuration[it] } ?: 0L,
+                            reversed = clip.reversed,
+                            isFreezeFrame = clip.sourceOutUs <= clip.sourceInUs,
                         )
                     }
             TimelineTrackUi(
                 name = track.trackId,
                 type = track.type.name,
                 clips = clipsUi,
+                trackId = track.trackId,
+                isMuted = track.isMuted,
+                isSolo = track.isSolo,
             )
         }
     return TimelineProjectUi(
@@ -359,6 +373,8 @@ fun TimelinePanel(
     overlapCountProvider: () -> Int = { 0 },
     undoStackDepthProvider: () -> Int = { 0 },
     onDragMetric: ((action: String, recompDuringDrag: Int, undoDelta: Int) -> Unit)? = null,
+    onToggleTrackMute: (String) -> Unit = {},
+    onToggleTrackSolo: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var pxPerSecond by remember { mutableFloatStateOf(72f) }
@@ -392,12 +408,14 @@ fun TimelinePanel(
     val currentDurationUs by rememberUpdatedState(durationUs)
     val currentViewportWidthPx by rememberUpdatedState(viewportWidthPx)
     val currentMarkers by rememberUpdatedState(markers)
+    val currentOnToggleTrackMute by rememberUpdatedState(onToggleTrackMute)
+    val currentOnToggleTrackSolo by rememberUpdatedState(onToggleTrackSolo)
     val recompCount = remember { intArrayOf(0) }
     SideEffect {
         recompCount[0]++
         android.util.Log.d("KinetixRecomp", "scope=TimelinePanel count=${recompCount[0]}")
     }
-    val trackHeight = if (compactChrome) 40.dp else 44.dp
+    val trackHeight = 48.dp
     // TASK-008E §3.1: 36.dp visual ruler (32.dp compact) inside a 48.dp hit band.
     val rulerHeight = if (compactChrome) 32.dp else 36.dp
     val rulerTouchHeight = 48.dp
@@ -1629,7 +1647,28 @@ fun TimelinePanel(
                                                 .height(trackHeight)
                                                 .fillMaxWidth()
                                                 .background(if (index % 2 == 0) TimelineTrack else TimelineTrackAlt)
-                                                .then(
+                                                .pointerInput(track.trackId) {
+                                                    detectTapGestures(
+                                                        onTap = { currentOnToggleTrackMute(track.trackId) },
+                                                        onLongPress = { currentOnToggleTrackSolo(track.trackId) },
+                                                    )
+                                                }.semantics {
+                                                    stateDescription =
+                                                        when {
+                                                            track.isMuted && track.isSolo -> "Muted, Solo"
+                                                            track.isMuted -> "Muted"
+                                                            track.isSolo -> "Solo"
+                                                            else -> "Active"
+                                                        }
+                                                    onClick(label = "Toggle mute ${track.name}") {
+                                                        currentOnToggleTrackMute(track.trackId)
+                                                        true
+                                                    }
+                                                    onLongClick(label = "Toggle solo ${track.name}") {
+                                                        currentOnToggleTrackSolo(track.trackId)
+                                                        true
+                                                    }
+                                                }.then(
                                                     if (compactChrome) {
                                                         Modifier.padding(horizontal = 4.dp)
                                                     } else {
@@ -1678,6 +1717,19 @@ fun TimelinePanel(
                                                     softWrap = false,
                                                     overflow = TextOverflow.Clip,
                                                 )
+                                            }
+                                        }
+                                        if (track.isMuted || track.isSolo) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                if (track.isMuted) {
+                                                    TrackStatePill(label = "M", color = KinetixAmber)
+                                                }
+                                                if (track.isSolo) {
+                                                    TrackStatePill(label = "S", color = KinetixCyan)
+                                                }
                                             }
                                         }
                                     }
@@ -1864,6 +1916,29 @@ private fun TimelineDragHudOverlay(
 }
 
 @Composable
+private fun TrackStatePill(
+    label: String,
+    color: Color,
+) {
+    Box(
+        modifier =
+            Modifier
+                .clip(RoundedCornerShape(4.dp))
+                .background(color, RoundedCornerShape(4.dp))
+                .padding(horizontal = 4.dp, vertical = 1.dp),
+    ) {
+        Text(
+            text = label,
+            color = Color(0xFF0B0D12),
+            fontSize = 8.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
 private fun TimelineStaticTracksLayer(
     project: TimelineProjectUi,
     playheadUsProvider: () -> Long,
@@ -1939,13 +2014,36 @@ private fun TimelineStaticTracksLayer(
         }
     val clipLabelStyle =
         remember { TextStyle(color = InkPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium) }
+    val clipBadgeStyle =
+        remember { TextStyle(color = InkPrimary, fontSize = 8.sp, fontWeight = FontWeight.SemiBold) }
+    val revBadgeLayout =
+        remember(textMeasurer, clipBadgeStyle) { textMeasurer.measure(text = "REV", style = clipBadgeStyle) }
+    val frzBadgeLayout =
+        remember(textMeasurer, clipBadgeStyle) { textMeasurer.measure(text = "FRZ", style = clipBadgeStyle) }
     val clipLabelLayouts =
-        remember(project.tracks, rulerDurationUs, widthPx, textMeasurer, clipLabelStyle) {
+        remember(
+            project.tracks,
+            rulerDurationUs,
+            widthPx,
+            textMeasurer,
+            clipLabelStyle,
+            revBadgeLayout,
+            frzBadgeLayout,
+        ) {
             buildMap {
                 project.tracks.forEach { track ->
                     track.clips.forEach { clip ->
+                        val badgeCount = (if (clip.reversed) 1 else 0) + (if (clip.isFreezeFrame) 1 else 0)
+                        val badgeBudget =
+                            if (badgeCount == 0) {
+                                0f
+                            } else {
+                                (if (clip.reversed) revBadgeLayout.size.width else 0) +
+                                    (if (clip.isFreezeFrame) frzBadgeLayout.size.width else 0) +
+                                    badgeCount * 6f + 4f
+                            }
                         val maxW =
-                            ((clip.durationUs.toFloat() / rulerDurationUs.toFloat()) * widthPx - 14f)
+                            ((clip.durationUs.toFloat() / rulerDurationUs.toFloat()) * widthPx - 14f - badgeBudget)
                                 .toInt()
                                 .coerceAtLeast(1)
                         put(
@@ -2722,6 +2820,44 @@ private fun TimelineStaticTracksLayer(
                     }
                     clipLabelLayouts[clip.id]?.let {
                         drawText(it, topLeft = Offset(left + 8f, rectTop + 6f))
+                    }
+                    var badgeRight = (right - 3f).coerceAtMost(left + clipW)
+                    val badgeH = 12.dp.toPx()
+                    val badgeTop = rectTop + 4f
+                    if (clip.isFreezeFrame) {
+                        val w = frzBadgeLayout.size.width + 6f
+                        drawRoundRect(
+                            color = Color(0xFF312659),
+                            topLeft = Offset(badgeRight - w, badgeTop),
+                            size = Size(w, badgeH),
+                            cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                        )
+                        drawText(
+                            frzBadgeLayout,
+                            topLeft =
+                                Offset(
+                                    badgeRight - w + 3f,
+                                    badgeTop + (badgeH - frzBadgeLayout.size.height) / 2f,
+                                ),
+                        )
+                        badgeRight -= w + 4f
+                    }
+                    if (clip.reversed) {
+                        val w = revBadgeLayout.size.width + 6f
+                        drawRoundRect(
+                            color = Color(0xFF4A2B1D),
+                            topLeft = Offset(badgeRight - w, badgeTop),
+                            size = Size(w, badgeH),
+                            cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                        )
+                        drawText(
+                            revBadgeLayout,
+                            topLeft =
+                                Offset(
+                                    badgeRight - w + 3f,
+                                    badgeTop + (badgeH - revBadgeLayout.size.height) / 2f,
+                                ),
+                        )
                     }
                 }
         }

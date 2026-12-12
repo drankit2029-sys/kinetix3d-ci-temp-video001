@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.media.AllIntraProxyWorker
+import com.kinetix3d.media.ClipAudioDuckingStore
 import com.kinetix3d.media.DecoderPoolManager
 import com.kinetix3d.media.MasterDspConfig
 import com.kinetix3d.media.MediaSourcePathValidator
@@ -113,6 +114,7 @@ import com.kinetix3d.platform.project.ImportArchiveResult
 import com.kinetix3d.platform.project.LoadResult
 import com.kinetix3d.platform.project.ProjectStore
 import com.kinetix3d.platform.project.ProjectSummary
+import com.kinetix3d.render.BlendModeMapper
 import com.kinetix3d.render.KinetixRenderView
 import com.kinetix3d.render.LoupeSpec
 import com.kinetix3d.render.OnionSkinConfig
@@ -135,6 +137,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
@@ -190,6 +194,12 @@ data class DebugAutomationConfig(
     val runMotionTrack: String? = null,
     val runSubjectMatte: Boolean = false,
     val openFxSheet: Boolean = false,
+    // TASK-012B automation extras (FLAG_DEBUGGABLE-gated, parsed in :app).
+    val applyBlendMode: String? = null,
+    val applyTransition: String? = null,
+    val toggleReverse: Boolean = false,
+    val insertFreeze: Boolean = false,
+    val expandTimingCard: Boolean = false,
     val nonce: Long = System.nanoTime(),
 )
 
@@ -327,6 +337,38 @@ fun KinetixStudioApp(
     var eqHighDb by holder.eqHighDbState
     var renderView by holder.renderViewState
     var activeMediaPath by media.activeMediaPathState
+
+    // TASK-012B: StrictMode-safe projects dir (pure path math, zero main-thread syscall).
+    val projectsDir = remember(context) { File(File(context.applicationInfo.dataDir, "files"), "projects") }
+    val exportFlushMutex = remember { Mutex() }
+    val isFlushingExport =
+        remember {
+            java.util.concurrent.atomic
+                .AtomicBoolean(false)
+        }
+    val onFlushBeforeExport: suspend () -> Unit = {
+        exportFlushMutex.withLock {
+            val stateSnapshot = timeline.demoState
+            val duckingSnapshot = timeline.clipDuckingByClipIdState.value
+            withContext(Dispatchers.IO) {
+                runCatching { projectStore?.recordSnapshot(stateSnapshot) }
+                runCatching { ClipAudioDuckingStore.save(projectsDir, stateSnapshot.projectId, duckingSnapshot) }
+            }
+        }
+    }
+    val onExportWithFlush: (ExportRequest) -> Unit = { request ->
+        if (isFlushingExport.compareAndSet(false, true)) {
+            scope.launch {
+                try {
+                    onFlushBeforeExport()
+                    export.dispatchExport(request)
+                } finally {
+                    isFlushingExport.set(false)
+                }
+            }
+        }
+    }
+    val timingCardExpandedState = remember { mutableStateOf(false) }
 
     /**
      * TASK-012A: centralized .glb / AI state resync. Always mirrors the clip
@@ -651,11 +693,17 @@ fun KinetixStudioApp(
         }
 
         timeline.onPersist = { state, message ->
+            val duckingSnapshot = timeline.clipDuckingByClipIdState.value
             projectStore?.let { store ->
                 scope.launch {
                     runCatching { store.recordSnapshot(state) }
                         .onSuccess { persistenceStatus = message }
                         .onFailure { persistenceStatus = "save failed" }
+                    exportFlushMutex.withLock {
+                        withContext(Dispatchers.IO) {
+                            runCatching { ClipAudioDuckingStore.save(projectsDir, state.projectId, duckingSnapshot) }
+                        }
+                    }
                 }
             }
         }
@@ -684,6 +732,8 @@ fun KinetixStudioApp(
                 restoredClipId?.let { comp.clips[it] }
                     ?: comp.clips.values.firstOrNull { comp.trackById(it.trackId)?.type == TrackType.VIDEO }
             syncNodeGraphFromClip(nodeGraph, restoredClip?.nodeGraph)
+            nodeGraph.compositeBlendModeState.intValue =
+                restoredClip?.blendMode?.let(BlendModeMapper::toShaderMode) ?: BlendModeMapper.MODE_NORMAL
             resyncGlbAndAiState(restoredClip?.nodeGraph, clearStatusMessages = true)
             val restoredFxCount = restoredClip?.nodeGraph?.let(StudioClipboardHelper::countEffects) ?: 0
             runCatching {
@@ -723,7 +773,20 @@ fun KinetixStudioApp(
         onRegisterArchiveStateProvider { holder.timeline.demoState }
         onRegisterImportedArchiveHandler { result ->
             holder.timeline.applyEdit(result.projectState)
-            scope.launch { media.verifyProxies() }
+            holder.timeline.clipDuckingByClipIdState.value = emptyMap()
+            scope.launch {
+                val loaded =
+                    withContext(Dispatchers.IO) {
+                        ClipAudioDuckingStore.load(projectsDir, result.projectState.projectId)
+                    }
+                if (holder.timeline.demoState.projectId == result.projectState.projectId &&
+                    holder.timeline.clipDuckingByClipIdState.value
+                        .isEmpty()
+                ) {
+                    holder.timeline.clipDuckingByClipIdState.value = loaded
+                }
+                media.verifyProxies()
+            }
         }
     }
 
@@ -818,20 +881,23 @@ fun KinetixStudioApp(
     LaunchedEffect(Unit) {
         var lastAppliedPlan: TimelineAudioMixPlan? = null
         try {
-            snapshotFlow { demoState }.distinctUntilChanged().collect { state ->
-                val timelineAudio =
-                    playback.timelineAudioState.value ?: playback.openTimelineAudio(state)
-                val newPlan = TimelineAudioMixPlan.fromProjectState(state)
-                // Node-graph-only commits (e.g. audio presets) recompute an
-                // equal plan; pushing it would churn mixer readers/codecs.
-                // TimelineAudioMixPlan is a data class with deep equals, so
-                // only apply when the audio plan actually changed.
-                if (newPlan != lastAppliedPlan) {
-                    timelineAudio.updateMixPlan(newPlan)
-                    lastAppliedPlan = newPlan
+            snapshotFlow { demoState to timeline.clipDuckingByClipIdState.value }
+                .distinctUntilChanged()
+                .collect { (state, ducking) ->
+                    val timelineAudio =
+                        playback.timelineAudioState.value
+                            ?: playback.openTimelineAudio(state, context.applicationContext, ducking)
+                    val newPlan = TimelineAudioMixPlan.fromProjectState(state, ducking)
+                    // Node-graph-only commits (e.g. audio presets) recompute an
+                    // equal plan; pushing it would churn mixer readers/codecs.
+                    // TimelineAudioMixPlan is a data class with deep equals, so
+                    // only apply when the audio plan actually changed.
+                    if (newPlan != lastAppliedPlan) {
+                        timelineAudio.updateMixPlan(newPlan)
+                        lastAppliedPlan = newPlan
+                    }
+                    timelineAudio.updateMasterDsp(MasterDspConfig.fromBus(state.activeComposition().masterAudio))
                 }
-                timelineAudio.updateMasterDsp(MasterDspConfig.fromBus(state.activeComposition().masterAudio))
-            }
         } finally {
             playback.closeTimelineAudio()
         }
@@ -866,7 +932,7 @@ fun KinetixStudioApp(
         if (isPlaying) timelineAudio.start(playheadUsState.longValue) else timelineAudio.pause()
     }
     LaunchedEffect(muted) {
-        playback.timelineAudioState.value?.setVolume(if (muted) 0f else 1f)
+        playback.timelineAudioState.value?.setGlobalMuted(muted)
     }
     // Scrubbing while paused re-seeks the preview mixer (never during playback:
     // the audio thread owns the clock then).
@@ -922,8 +988,19 @@ fun KinetixStudioApp(
         holder.cancelAiJobs()
         holder.audioBandsState.value = null
         resyncGlbAndAiState(null, clearStatusMessages = true)
+        timeline.clipDuckingByClipIdState.value = emptyMap()
         val store = projectStore ?: return@LaunchedEffect
         persistenceStatus = export.restoreProject(store, timeline, media)
+        val targetProjectId = timeline.demoState.projectId
+        val loadedDucking =
+            withContext(Dispatchers.IO) {
+                ClipAudioDuckingStore.load(projectsDir, targetProjectId)
+            }
+        if (timeline.demoState.projectId == targetProjectId &&
+            timeline.clipDuckingByClipIdState.value.isEmpty()
+        ) {
+            timeline.clipDuckingByClipIdState.value = loadedDucking
+        }
         val restoredClipId = holder.selectedClipIdState.value
         val restoredGraph =
             restoredClipId?.let {
@@ -972,6 +1049,7 @@ fun KinetixStudioApp(
         resyncGlbAndAiState(selectedClip.nodeGraph, clearStatusMessages = true)
         if (selectedClip.payload is AudioClipPayload) return@LaunchedEffect
         syncNodeGraphFromClip(nodeGraph, selectedClip.nodeGraph)
+        nodeGraph.compositeBlendModeState.intValue = BlendModeMapper.toShaderMode(selectedClip.blendMode)
         runCatching {
             Log.i(
                 "KinetixWorkflow",
@@ -1119,6 +1197,8 @@ fun KinetixStudioApp(
         overlaySourcePathProvider = overlaySourcePathProvider,
         debugImportCompletedNonce = debugImportCompletedNonce,
         platformApi = platformApi,
+        onFlushBeforeExport = onFlushBeforeExport,
+        timingCardExpandedState = timingCardExpandedState,
     )
 
     KinetixTheme {
@@ -1283,6 +1363,8 @@ fun KinetixStudioApp(
                                 onRequestPermission = onRequestPermission,
                                 beatDetectionScope = scope,
                                 platformApi = platformApi,
+                                onExportWithFlush = onExportWithFlush,
+                                timingCardExpandedState = timingCardExpandedState,
                             )
                         },
                         telemetrySlot = { mod ->
@@ -1321,6 +1403,8 @@ fun KinetixStudioApp(
                                     onDismissPermissionGuide = onDismissPermissionGuide,
                                     onRequestPermission = onRequestPermission,
                                     platformApi = platformApi,
+                                    onExportWithFlush = onExportWithFlush,
+                                    timingCardExpandedState = timingCardExpandedState,
                                 )
                             }
                         },
@@ -1660,6 +1744,7 @@ fun KinetixStudioApp(
                     },
                     onExportProjectArchive = onExportProjectArchive,
                     onImportProjectArchive = onImportProjectArchive,
+                    onExportWithFlush = onExportWithFlush,
                 )
 
                 // TASK-007I-E §1: zero-recomposition leaf starter sheet.
