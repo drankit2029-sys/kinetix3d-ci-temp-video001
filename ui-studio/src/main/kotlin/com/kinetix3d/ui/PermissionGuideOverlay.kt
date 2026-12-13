@@ -17,7 +17,6 @@ package com.kinetix3d.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,6 +30,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,10 +54,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 
 /**
  * Root-leaf permission guide. Draw-phase animated (350 ms tween), parked at
@@ -149,6 +150,7 @@ fun PermissionGuideOverlay(
                             }
                         }
                     }.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             PermissionGuideCard(
                 kind = kind,
@@ -180,8 +182,10 @@ private fun PermissionGuideCard(
     Column(
         modifier =
             Modifier
+                .widthIn(max = 360.dp)
                 .fillMaxWidth()
-                .background(scheme.surface, RoundedCornerShape(16.dp))
+                .wrapContentHeight()
+                .background(scheme.surface, RoundedCornerShape(StudioShapeTokens.radiusLg))
                 .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -197,8 +201,7 @@ private fun PermissionGuideCard(
             Text(
                 text = if (isNotifications) "Export notifications" else "Gallery storage",
                 color = scheme.onSurface,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp,
+                style = MaterialTheme.typography.titleMedium,
             )
         }
         Text(
@@ -225,14 +228,14 @@ private fun PermissionGuideCard(
                     }
                 },
             color = scheme.onSurfaceVariant,
-            fontSize = 13.sp,
+            style = MaterialTheme.typography.bodyMedium,
         )
         if (permanentlyDenied) {
             Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .background(scheme.surfaceVariant, RoundedCornerShape(10.dp))
+                        .background(scheme.surfaceVariant, RoundedCornerShape(StudioShapeTokens.radiusMd))
                         .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -242,7 +245,7 @@ private fun PermissionGuideCard(
                     if (isNotifications) "3. Enable Notifications" else "3. Enable Storage",
                     "4. Return to Kinetix3D",
                 ).forEach { step ->
-                    Text(step, color = scheme.onSurfaceVariant, fontSize = 12.sp)
+                    Text(step, color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -274,7 +277,12 @@ private fun PermissionGuideCard(
                 Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 48.dp),
-            border = BorderStroke(1.dp, scheme.outlineVariant),
+            border = null,
+            colors =
+                ButtonDefaults.outlinedButtonColors(
+                    containerColor = scheme.surfaceVariant,
+                    contentColor = scheme.onSurface,
+                ),
         ) {
             Text(
                 text =
@@ -292,7 +300,7 @@ private fun PermissionGuideCard(
                     .height(2.dp)
                     .background(
                         LocalKinetixColors.current.semanticSuccess.copy(alpha = 0.7f),
-                        RoundedCornerShape(1.dp),
+                        RoundedCornerShape(StudioShapeTokens.radiusPill),
                     ),
         )
     }

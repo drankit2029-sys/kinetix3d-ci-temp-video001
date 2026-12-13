@@ -1,7 +1,6 @@
 package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -24,9 +24,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioIcons
@@ -62,7 +60,7 @@ fun AppearanceSettingsCard(
         Text(
             text = "Appearance",
             color = colors.inkSecondary,
-            fontSize = 11.sp,
+            style = MaterialTheme.typography.labelMedium,
         )
         StudioThemeId.entries.forEach { option ->
             val palette = studioPaletteFor(option)
@@ -72,17 +70,11 @@ fun AppearanceSettingsCard(
                     Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
-                        .then(
-                            if (isSelected) {
-                                Modifier.border(1.8.dp, palette.accentPrimary, cardShape)
-                            } else {
-                                Modifier
-                            },
-                        ).semantics(mergeDescendants = true) {
+                        .semantics(mergeDescendants = true) {
                             selected = isSelected
                             stateDescription = if (isSelected) "Selected" else "Not selected"
                         },
-                containerColor = palette.surfaceElevated,
+                containerColor = if (isSelected) palette.surfaceControl else palette.surfaceElevated,
                 shape = cardShape,
                 contentPadding = PaddingValues(10.dp),
                 onClick = { onSelectTheme(option) },
@@ -101,14 +93,13 @@ fun AppearanceSettingsCard(
                         Text(
                             text = option.displayName,
                             color = palette.inkPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                         )
                         Text(
                             text = option.subtitle,
                             color = palette.inkSecondary,
-                            fontSize = 11.sp,
+                            style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,
                         )
                     }
@@ -135,13 +126,12 @@ fun AppearanceSettingsCard(
                 Text(
                     text = "Reduce motion",
                     color = colors.inkPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
                     text = reduceMotionSubtitle(reduceMotionOverride, osReduceMotion),
                     color = colors.inkSecondary,
-                    fontSize = 11.sp,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
             StudioSwitch(
@@ -169,7 +159,7 @@ private fun MiniPaletteChip(color: Color) {
         modifier =
             Modifier
                 .size(width = 18.dp, height = 24.dp)
-                .clip(RoundedCornerShape(StudioShapeTokens.radiusXs))
-                .background(color, RoundedCornerShape(StudioShapeTokens.radiusXs)),
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
+                .background(color, RoundedCornerShape(StudioShapeTokens.radiusSm)),
     )
 }

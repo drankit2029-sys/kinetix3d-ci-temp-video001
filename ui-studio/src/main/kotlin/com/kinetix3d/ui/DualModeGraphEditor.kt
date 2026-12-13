@@ -2,7 +2,6 @@ package com.kinetix3d.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,7 +43,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kinetix3d.evaluator.SpringConfig
 import com.kinetix3d.model.Easing
 import com.kinetix3d.model.Keyframe
@@ -51,6 +50,7 @@ import com.kinetix3d.model.KeyframeCurve
 import com.kinetix3d.platform.api.HapticsAndInputApiManager
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioTimecodeStyle
 import kotlin.math.abs
 
@@ -147,9 +147,10 @@ fun DualModeGraphEditor(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .background(LocalKinetixColors.current.surfaceChrome, RoundedCornerShape(12.dp))
-                    .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(12.dp))
-                    .verticalScroll(rememberScrollState())
+                    .background(
+                        LocalKinetixColors.current.surfaceChrome,
+                        RoundedCornerShape(StudioShapeTokens.radiusMd),
+                    ).verticalScroll(rememberScrollState())
                     .padding(rootPadding),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -253,7 +254,7 @@ fun DualModeGraphEditor(
                         .fillMaxWidth()
                         .height(canvasHeight)
                         .semantics { contentDescription = "curve_graph_canvas" }
-                        .background(LocalKinetixColors.current.canvas, RoundedCornerShape(8.dp)),
+                        .background(LocalKinetixColors.current.canvas, RoundedCornerShape(StudioShapeTokens.radiusSm)),
             ) {
                 GraphCanvas(
                     modifier = Modifier.matchParentSize(),
@@ -934,13 +935,13 @@ private fun GraphCanvas(
                     drawCircle(graphColors.accentPrimary, r, Offset(handles.inX, handles.inY))
                     if (seg == selectedSegmentIndex) {
                         drawCircle(
-                            androidx.compose.ui.graphics.Color.White,
+                            graphColors.inkPrimary,
                             r,
                             Offset(handles.outX, handles.outY),
                             style = Stroke(width = 1.dp.toPx()),
                         )
                         drawCircle(
-                            androidx.compose.ui.graphics.Color.White,
+                            graphColors.inkPrimary,
                             r,
                             Offset(handles.inX, handles.inY),
                             style = Stroke(width = 1.dp.toPx()),
@@ -962,7 +963,7 @@ private fun GraphCanvas(
                 drawPath(diamond, graphColors.accentPrimary)
                 if (i == selectedKeyIndex) {
                     drawCircle(
-                        androidx.compose.ui.graphics.Color.White,
+                        graphColors.inkPrimary,
                         r + 2.dp.toPx(),
                         Offset(px, py),
                         style = Stroke(width = 1.dp.toPx()),
@@ -1029,8 +1030,7 @@ private fun SpringXyPad(
                 Modifier
                     .fillMaxWidth()
                     .height(120.dp)
-                    .background(LocalKinetixColors.current.canvas, RoundedCornerShape(8.dp))
-                    .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
+                    .background(LocalKinetixColors.current.canvas, RoundedCornerShape(StudioShapeTokens.radiusSm))
                     .pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {
@@ -1103,15 +1103,7 @@ private fun EasingChip(
                     } else {
                         androidx.compose.ui.graphics.Color.Transparent
                     },
-                    RoundedCornerShape(8.dp),
-                ).border(
-                    1.dp,
-                    if (selected) {
-                        LocalKinetixColors.current.accentPrimary
-                    } else {
-                        LocalKinetixColors.current.dividerHairline
-                    },
-                    RoundedCornerShape(8.dp),
+                    RoundedCornerShape(StudioShapeTokens.radiusSm),
                 ).clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
@@ -1119,7 +1111,7 @@ private fun EasingChip(
         Text(
             label,
             color = if (selected) LocalKinetixColors.current.accentPrimary else LocalKinetixColors.current.inkSecondary,
-            style = studioTimecodeStyle(),
+            style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
         )
     }

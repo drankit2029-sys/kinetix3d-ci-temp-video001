@@ -11,27 +11,29 @@
 package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.StudioBottomSheet
+import com.kinetix3d.ui.theme.StudioShapeTokens
 
 private data class PrivacyCommitment(
     val title: String,
@@ -69,15 +71,19 @@ fun PrivacyComplianceSheet(
     onShareDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = LocalKinetixColors.current
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
     StudioBottomSheet(
         show = visible,
         onDismiss = onDismiss,
         title = "Privacy & Data Safety",
+        maxHeightFraction = 0.55f,
     ) {
         Column(
             modifier =
                 modifier
                     .fillMaxWidth()
+                    .heightIn(max = minOf(360.dp, (screenHeightDp * 0.48f).dp))
                     .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -85,34 +91,32 @@ fun PrivacyComplianceSheet(
                 text =
                     "Kinetix3D Studio is offline-first. Your media, presets, and project " +
                         "files stay on this device unless you explicitly share them.",
-                color = LocalKinetixColors.current.inkSecondary,
-                fontSize = 12.sp,
+                color = colors.inkSecondary,
+                style = MaterialTheme.typography.bodySmall,
             )
             PrivacyCommitments.forEach { commitment ->
                 Box(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
-                            .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
+                            .background(colors.surfaceElevated, RoundedCornerShape(StudioShapeTokens.radiusMd))
                             .padding(10.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = commitment.title,
-                            color = LocalKinetixColors.current.inkPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            color = colors.inkPrimary,
+                            style = MaterialTheme.typography.labelLarge,
                         )
                         Text(
                             text = commitment.body,
-                            color = LocalKinetixColors.current.inkSecondary,
-                            fontSize = 11.sp,
+                            color = colors.inkSecondary,
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 }
             }
-            ObsidianPillBadge(text = "NO NETWORK PERMISSIONS", statusColor = LocalKinetixColors.current.accentPrimary)
+            ObsidianPillBadge(text = "NO NETWORK PERMISSIONS", statusColor = colors.accentPrimary)
             Button(
                 onClick = onShareDiagnostics,
                 modifier =
@@ -121,11 +125,15 @@ fun PrivacyComplianceSheet(
                         .defaultMinSize(minHeight = 44.dp),
                 colors =
                     ButtonDefaults.buttonColors(
-                        containerColor = LocalKinetixColors.current.accentPrimary,
-                        contentColor = LocalKinetixColors.current.onAccent,
+                        containerColor = colors.accentPrimary,
+                        contentColor = colors.onAccent,
                     ),
             ) {
-                Text(text = "Share PII-Redacted Diagnostics", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "Share PII-Redacted Diagnostics",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }

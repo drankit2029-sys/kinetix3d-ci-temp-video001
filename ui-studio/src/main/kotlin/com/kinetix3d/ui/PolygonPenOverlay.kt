@@ -2,7 +2,6 @@ package com.kinetix3d.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,10 +41,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianProPalette
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlin.math.hypot
 
 /** Draggable vertex / handle hit radius (>= 28.dp). */
@@ -317,9 +317,10 @@ private fun BoxScope.PenActionPads(
         modifier =
             modifier
                 .horizontalScroll(rememberScrollState())
-                .background(LocalKinetixColors.current.surfaceChrome.copy(alpha = 0.92f), RoundedCornerShape(10.dp))
-                .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(10.dp))
-                .padding(6.dp),
+                .background(
+                    LocalKinetixColors.current.surfaceChrome.copy(alpha = 0.92f),
+                    RoundedCornerShape(StudioShapeTokens.radiusMd),
+                ).padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -338,8 +339,7 @@ private fun BoxScope.PenActionPads(
                 Modifier
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .semantics { contentDescription = "Pen Done" }
-                    .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
-                    .border(1.dp, LocalKinetixColors.current.accentPrimary, RoundedCornerShape(8.dp))
+                    .background(LocalKinetixColors.current.accentSoft, RoundedCornerShape(StudioShapeTokens.radiusSm))
                     .clickable(role = Role.Button, onClick = onDone)
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -348,10 +348,10 @@ private fun BoxScope.PenActionPads(
             Text(
                 "Done",
                 color = LocalKinetixColors.current.accentPrimary,
+                style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
-                fontSize = 11.sp,
             )
         }
     }
@@ -370,15 +370,7 @@ private fun PenActionPad(
                 .defaultMinSize(minWidth = PEN_ACTION_PAD_MIN_TOUCH_TARGET, minHeight = PEN_ACTION_PAD_MIN_TOUCH_TARGET)
                 .background(
                     if (active) LocalKinetixColors.current.surfaceElevated else Color.Transparent,
-                    RoundedCornerShape(8.dp),
-                ).border(
-                    1.dp,
-                    if (active) {
-                        LocalKinetixColors.current.accentPrimary
-                    } else {
-                        LocalKinetixColors.current.dividerHairline
-                    },
-                    RoundedCornerShape(8.dp),
+                    RoundedCornerShape(StudioShapeTokens.radiusSm),
                 ).clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -393,10 +385,10 @@ private fun PenActionPad(
         Text(
             label,
             color = if (active) LocalKinetixColors.current.accentPrimary else LocalKinetixColors.current.inkPrimary,
+            style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
-            fontSize = 11.sp,
         )
     }
 }
