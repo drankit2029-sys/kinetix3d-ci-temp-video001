@@ -1406,6 +1406,13 @@ adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
   --grant-read-uri-permission -d "$STEADY_30S_URI" -t "video/mp4" \
   --es kinetix_import_uri "$STEADY_30S_URI" --ez kinetix_autoplay true >/dev/null
 wait_for_latched_frames 25 >/dev/null
+for _ in $(seq 1 45); do
+  if adb -s "$PHONE" logcat -d -s KinetixProxy:V 2>/dev/null | grep -qi "proxy ready"; then
+    break
+  fi
+  sleep 1
+done
+sleep 1
 RECOMP_PID="$(adb -s "$PHONE" shell pidof -s "$PKG" | tr -d '\r')"
 test -n "$RECOMP_PID" || { log_assert "RECOMP_PID_UNRESOLVED"; exit 1; }
 adb -s "$PHONE" logcat -d --pid="$RECOMP_PID" -s KinetixRecomp:D | grep -q 'scope=' || {
