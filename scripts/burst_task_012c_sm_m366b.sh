@@ -1368,6 +1368,8 @@ for theme_key in obsidian_pro graphite_mono cinema_tungsten; do
   adb -s "$PHONE" shell am force-stop "$PKG" >/dev/null 2>&1 || true
   adb -s "$PHONE" logcat -c
   adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
+    --grant-read-uri-permission -d "$STEADY_30S_URI" -t "video/mp4" \
+    --es kinetix_import_uri "$STEADY_30S_URI" --ez kinetix_autoplay true \
     --es kinetix_debug_theme "$theme_key" >/dev/null
   wait_for_latched_frames 25 >/dev/null
   adb -s "$PHONE" exec-out screencap -p > "$SHOT_DIR/${theme_shot_index}_d0_theme_${theme_key}.png"
