@@ -10,7 +10,6 @@ package com.kinetix3d.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -52,7 +50,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.Color4f
@@ -61,7 +58,9 @@ import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioBottomSheet
+import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -220,6 +219,7 @@ fun ObsidianColorPickerSheet(
         onDismiss = ::dismiss,
         title = "Color",
         sheetGesturesEnabled = false,
+        maxHeightFraction = 0.50f,
     ) {
         Column(modifier = modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -227,14 +227,13 @@ fun ObsidianColorPickerSheet(
                     icon = StudioIcons.Close,
                     contentDescription = "Close color picker",
                     onClick = ::dismiss,
-                    minTouchTarget = 44.dp,
+                    minTouchTarget = 48.dp,
                 )
                 Box(
                     modifier =
                         Modifier
                             .size(28.dp)
-                            .background(composeColorToCompose(current), RoundedCornerShape(6.dp))
-                            .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(6.dp)),
+                            .background(composeColorToCompose(current), RoundedCornerShape(StudioShapeTokens.radiusSm)),
                 )
                 Text(
                     text = hexText,
@@ -260,7 +259,7 @@ fun ObsidianColorPickerSheet(
                             mode = idx
                         }
                     },
-                    minTouchTarget = 44.dp,
+                    minTouchTarget = 48.dp,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (mode == 0) {
@@ -311,8 +310,8 @@ fun ObsidianColorPickerSheet(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                                 .testTag("color_picker_hue_bar")
                                 .pointerInput(Unit) {
                                     awaitPointerEventScope {
@@ -372,29 +371,24 @@ fun ObsidianColorPickerSheet(
                         onChange = { oklH = it },
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Alpha", color = LocalKinetixColors.current.inkSecondary, fontSize = 12.sp, maxLines = 1)
-                    Slider(
-                        value = alpha,
-                        onValueChange = { alpha = it },
-                        valueRange = 0f..1f,
-                        modifier = Modifier.weight(1f).padding(start = 8.dp),
-                    )
-                    Text(
-                        text = "${(alpha * 100).roundToInt()}%",
-                        color = LocalKinetixColors.current.inkPrimary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                    )
-                }
+                StudioCapsuleSlider(
+                    label = "Alpha",
+                    value = alpha,
+                    valueRange = 0f..1f,
+                    formattedValue = "${(alpha * 100).roundToInt()}%",
+                    onValueChange = { alpha = it },
+                    onValueChangeFinished = {},
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Box(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 44.dp)
-                            .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
-                            .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                            .heightIn(min = 48.dp)
+                            .background(
+                                LocalKinetixColors.current.surfaceChrome,
+                                RoundedCornerShape(StudioShapeTokens.radiusMd),
+                            ).padding(horizontal = 10.dp, vertical = 10.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     BasicTextField(
@@ -422,14 +416,10 @@ fun ObsidianColorPickerSheet(
                                 Box(
                                     modifier =
                                         Modifier
-                                            .size(44.dp)
+                                            .size(48.dp)
                                             .background(
                                                 composeColorToCompose(preset),
-                                                RoundedCornerShape(8.dp),
-                                            ).border(
-                                                1.dp,
-                                                LocalKinetixColors.current.dividerHairline,
-                                                RoundedCornerShape(8.dp),
+                                                RoundedCornerShape(StudioShapeTokens.radiusMd),
                                             ).clickable(role = Role.Button) { syncFromColor(preset) },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -484,22 +474,15 @@ private fun PickerSlider(
     valueRange: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = label,
-            color = LocalKinetixColors.current.inkSecondary,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.defaultMinSize(minWidth = 84.dp),
-        )
-        Slider(
-            value = value.coerceIn(valueRange),
-            onValueChange = onChange,
-            valueRange = valueRange,
-            modifier = Modifier.weight(1f),
-        )
-    }
+    StudioCapsuleSlider(
+        label = label,
+        value = value.coerceIn(valueRange),
+        valueRange = valueRange,
+        formattedValue = "%.2f".format(value.coerceIn(valueRange)),
+        onValueChange = onChange,
+        onValueChangeFinished = {},
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -512,18 +495,10 @@ private fun PickerFooterButton(
     Box(
         modifier =
             modifier
-                .defaultMinSize(minHeight = 44.dp)
+                .defaultMinSize(minHeight = 48.dp)
                 .background(
                     if (accent) LocalKinetixColors.current.accentPrimary else LocalKinetixColors.current.surfaceControl,
-                    RoundedCornerShape(8.dp),
-                ).border(
-                    1.dp,
-                    if (accent) {
-                        LocalKinetixColors.current.accentPrimary
-                    } else {
-                        LocalKinetixColors.current.dividerHairline
-                    },
-                    RoundedCornerShape(8.dp),
+                    RoundedCornerShape(StudioShapeTokens.radiusMd),
                 ).clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,

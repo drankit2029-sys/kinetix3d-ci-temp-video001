@@ -9,7 +9,6 @@ package com.kinetix3d.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -28,12 +26,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -43,7 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -63,8 +60,10 @@ import com.kinetix3d.model.UnitType
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
-import com.kinetix3d.ui.theme.StudioCard
+import com.kinetix3d.ui.theme.StudioCapsuleSlider
+import com.kinetix3d.ui.theme.StudioDensityTokens
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -91,94 +90,100 @@ fun OperatorInspectorPanel(
     onToggleKeyframe: (String, String, Float) -> Unit = { _, _, _ -> },
     onColorPickRequest: (Color4f, (Color4f) -> Unit, (Color4f) -> Unit) -> Unit = { _, _, _ -> },
     onTextInputOrModalActiveChange: (Boolean) -> Unit = {},
+    showHeader: Boolean = true,
 ) {
     val schema = KinetixOperatorCatalog.byId(node.schemaId)
     var menuOpen by remember(node.nodeId) { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = schema?.displayName ?: node.schemaId,
-                color = LocalKinetixColors.current.inkPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            ObsidianIconButton(
-                icon = if (node.enabled) StudioIcons.EyeOpen else StudioIcons.EyeClosed,
-                contentDescription =
-                    if (node.enabled) {
-                        "Bypass ${schema?.displayName ?: node.schemaId}"
-                    } else {
-                        "Enable ${schema?.displayName ?: node.schemaId}"
-                    },
-                onClick = { onToggleBypass(node.nodeId) },
-                minTouchTarget = 44.dp,
-                tint =
-                    if (node.enabled) {
-                        LocalKinetixColors.current.accentPrimary
-                    } else {
-                        LocalKinetixColors.current.inkSecondary
-                    },
-            )
-            Box {
-                ObsidianIconButton(
-                    icon = StudioIcons.MoreVert,
-                    contentDescription = "More actions",
-                    onClick = { menuOpen = true },
-                    minTouchTarget = 44.dp,
+    Column(
+        modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap),
+    ) {
+        if (showHeader) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = schema?.displayName ?: node.schemaId,
+                    color = LocalKinetixColors.current.inkPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Move Up", maxLines = 1) },
-                        onClick = {
-                            menuOpen = false
-                            onMoveNode(node.nodeId, -1)
+                ObsidianIconButton(
+                    icon = if (node.enabled) StudioIcons.EyeOpen else StudioIcons.EyeClosed,
+                    contentDescription =
+                        if (node.enabled) {
+                            "Bypass ${schema?.displayName ?: node.schemaId}"
+                        } else {
+                            "Enable ${schema?.displayName ?: node.schemaId}"
                         },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Move Down", maxLines = 1) },
-                        onClick = {
-                            menuOpen = false
-                            onMoveNode(node.nodeId, 1)
+                    onClick = { onToggleBypass(node.nodeId) },
+                    minTouchTarget = 48.dp,
+                    tint =
+                        if (node.enabled) {
+                            LocalKinetixColors.current.accentPrimary
+                        } else {
+                            LocalKinetixColors.current.inkSecondary
                         },
+                )
+                Box {
+                    ObsidianIconButton(
+                        icon = StudioIcons.MoreVert,
+                        contentDescription = "More actions",
+                        onClick = { menuOpen = true },
+                        minTouchTarget = 48.dp,
                     )
-                    DropdownMenuItem(
-                        text = { Text("Copy FX", maxLines = 1) },
-                        onClick = {
-                            menuOpen = false
-                            onCopyFx(node.nodeId)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Reset Defaults", maxLines = 1) },
-                        onClick = {
-                            menuOpen = false
-                            onResetParams(node.nodeId)
-                        },
-                    )
-                    if (node.schemaId == Stage3DAndSimSchemas.GLSL_SANDBOX_ID) {
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
-                            text = { Text("GLSL Code", maxLines = 1) },
+                            text = { Text("Move Up", maxLines = 1) },
                             onClick = {
                                 menuOpen = false
-                                onOpenGlslEditor()
+                                onMoveNode(node.nodeId, -1)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Move Down", maxLines = 1) },
+                            onClick = {
+                                menuOpen = false
+                                onMoveNode(node.nodeId, 1)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Copy FX", maxLines = 1) },
+                            onClick = {
+                                menuOpen = false
+                                onCopyFx(node.nodeId)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Reset Defaults", maxLines = 1) },
+                            onClick = {
+                                menuOpen = false
+                                onResetParams(node.nodeId)
+                            },
+                        )
+                        if (node.schemaId == Stage3DAndSimSchemas.GLSL_SANDBOX_ID) {
+                            DropdownMenuItem(
+                                text = { Text("GLSL Code", maxLines = 1) },
+                                onClick = {
+                                    menuOpen = false
+                                    onOpenGlslEditor()
+                                },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Delete", color = LocalKinetixColors.current.semanticDanger, maxLines = 1) },
+                            onClick = {
+                                menuOpen = false
+                                onDeleteNode(node.nodeId)
                             },
                         )
                     }
-                    DropdownMenuItem(
-                        text = { Text("Delete", color = LocalKinetixColors.current.semanticDanger, maxLines = 1) },
-                        onClick = {
-                            menuOpen = false
-                            onDeleteNode(node.nodeId)
-                        },
-                    )
                 }
             }
         }
@@ -188,11 +193,12 @@ fun OperatorInspectorPanel(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 44.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(LocalKinetixColors.current.surfaceControl, RoundedCornerShape(8.dp))
-                        .border(1.dp, LocalKinetixColors.current.accentPrimary, RoundedCornerShape(8.dp))
-                        .clickable(role = Role.Button, onClick = onOpenGlslEditor)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
+                        .background(
+                            LocalKinetixColors.current.accentSoft,
+                            RoundedCornerShape(StudioShapeTokens.radiusMd),
+                        ).clickable(role = Role.Button, onClick = onOpenGlslEditor)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -237,7 +243,7 @@ fun OperatorInspectorPanel(
                 items = labels,
                 selectedIndex = selected,
                 onSelect = { idx -> onModeChanged(node.nodeId, schema.modes[idx].modeId) },
-                minTouchTarget = 44.dp,
+                minTouchTarget = 48.dp,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -387,7 +393,7 @@ private fun InspectorControl(
                                 mapOf(control.key to ParamChannel.constant((control.min + idx).toFloat())),
                             )
                         },
-                        minTouchTarget = 44.dp,
+                        minTouchTarget = 48.dp,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
@@ -401,23 +407,15 @@ private fun InspectorControl(
                             Box(
                                 modifier =
                                     Modifier
-                                        .defaultMinSize(minHeight = 44.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                                         .background(
                                             if (selected) {
                                                 LocalKinetixColors.current.accentPrimary
                                             } else {
                                                 LocalKinetixColors.current.surfaceControl
                                             },
-                                            RoundedCornerShape(8.dp),
-                                        ).border(
-                                            1.dp,
-                                            if (selected) {
-                                                LocalKinetixColors.current.accentPrimary
-                                            } else {
-                                                LocalKinetixColors.current.dividerHairline
-                                            },
-                                            RoundedCornerShape(8.dp),
+                                            RoundedCornerShape(StudioShapeTokens.radiusSm),
                                         ).clickable(role = Role.Button) {
                                             onCommitChannels(
                                                 node.nodeId,
@@ -502,8 +500,8 @@ private fun InspectorControl(
                 Box(
                     modifier =
                         Modifier
-                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                             .background(
                                 Color(
                                     color.r.coerceIn(0f, 1f),
@@ -511,9 +509,8 @@ private fun InspectorControl(
                                     color.b.coerceIn(0f, 1f),
                                     color.a.coerceIn(0f, 1f),
                                 ),
-                                RoundedCornerShape(8.dp),
-                            ).border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
-                            .clickable(role = Role.Button) {
+                                RoundedCornerShape(StudioShapeTokens.radiusSm),
+                            ).clickable(role = Role.Button) {
                                 onColorPickRequest(
                                     color,
                                     { picked ->
@@ -563,55 +560,69 @@ private fun InspectorControl(
             val channel = node.params[control.key]
             val x = channel?.value ?: control.defaultX
             val y = channel?.valueY ?: control.defaultY
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                InspectorParamSlider(
-                    pointerKey = node.nodeId to "${control.key}.x",
-                    tagKey = control.key,
-                    label = "${control.label}.x",
-                    valueText = OperatorInspectorModel.formatParamValue(x, control.unit),
-                    min = minOf(control.defaultX, x) - 1f,
-                    max = maxOf(control.defaultX, x) + 1f,
-                    currentValue = x,
-                    isInt = false,
-                    keyframeTint = KEYFRAME_TINT_NONE,
-                    showKeyframe = false,
-                    onPreview = { v -> onPreviewOverrides(mapOf(OverrideKey(node.nodeId, control.key) to v)) },
-                    onCommit = { v ->
-                        onCommitChannels(node.nodeId, mapOf(control.key to ParamChannel.constant(v, y)))
-                    },
-                    onReset = {
-                        onCommitChannels(
-                            node.nodeId,
-                            mapOf(control.key to ParamChannel.constant(control.defaultX, y)),
-                        )
-                    },
-                    onToggleKeyframe = {},
-                    onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+            Column(verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap)) {
+                Text(
+                    text = control.label,
+                    color = LocalKinetixColors.current.inkSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                InspectorParamSlider(
-                    pointerKey = node.nodeId to "${control.key}.y",
-                    tagKey = "${control.key}.y",
-                    label = "${control.label}.y",
-                    valueText = OperatorInspectorModel.formatParamValue(y, control.unit),
-                    min = minOf(control.defaultY, y) - 1f,
-                    max = maxOf(control.defaultY, y) + 1f,
-                    currentValue = y,
-                    isInt = false,
-                    keyframeTint = KEYFRAME_TINT_NONE,
-                    showKeyframe = false,
-                    onPreview = { v -> onPreviewOverrides(mapOf(OverrideKey(node.nodeId, "${control.key}.y") to v)) },
-                    onCommit = { v ->
-                        onCommitChannels(node.nodeId, mapOf(control.key to ParamChannel.constant(x, v)))
-                    },
-                    onReset = {
-                        onCommitChannels(
-                            node.nodeId,
-                            mapOf(control.key to ParamChannel.constant(x, control.defaultY)),
-                        )
-                    },
-                    onToggleKeyframe = {},
-                    onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(start = StudioDensityTokens.childIndent),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    InspectorParamSlider(
+                        pointerKey = node.nodeId to "${control.key}.x",
+                        tagKey = control.key,
+                        label = "${control.label}.x",
+                        valueText = OperatorInspectorModel.formatParamValue(x, control.unit),
+                        min = minOf(control.defaultX, x) - 1f,
+                        max = maxOf(control.defaultX, x) + 1f,
+                        currentValue = x,
+                        isInt = false,
+                        keyframeTint = KEYFRAME_TINT_NONE,
+                        showKeyframe = false,
+                        onPreview = { v -> onPreviewOverrides(mapOf(OverrideKey(node.nodeId, control.key) to v)) },
+                        onCommit = { v ->
+                            onCommitChannels(node.nodeId, mapOf(control.key to ParamChannel.constant(v, y)))
+                        },
+                        onReset = {
+                            onCommitChannels(
+                                node.nodeId,
+                                mapOf(control.key to ParamChannel.constant(control.defaultX, y)),
+                            )
+                        },
+                        onToggleKeyframe = {},
+                        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+                    )
+                    InspectorParamSlider(
+                        pointerKey = node.nodeId to "${control.key}.y",
+                        tagKey = "${control.key}.y",
+                        label = "${control.label}.y",
+                        valueText = OperatorInspectorModel.formatParamValue(y, control.unit),
+                        min = minOf(control.defaultY, y) - 1f,
+                        max = maxOf(control.defaultY, y) + 1f,
+                        currentValue = y,
+                        isInt = false,
+                        keyframeTint = KEYFRAME_TINT_NONE,
+                        showKeyframe = false,
+                        onPreview = { v ->
+                            onPreviewOverrides(mapOf(OverrideKey(node.nodeId, "${control.key}.y") to v))
+                        },
+                        onCommit = { v ->
+                            onCommitChannels(node.nodeId, mapOf(control.key to ParamChannel.constant(x, v)))
+                        },
+                        onReset = {
+                            onCommitChannels(
+                                node.nodeId,
+                                mapOf(control.key to ParamChannel.constant(x, control.defaultY)),
+                            )
+                        },
+                        onToggleKeyframe = {},
+                        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+                    )
+                }
             }
         }
 
@@ -620,61 +631,85 @@ private fun InspectorControl(
             val x = channel?.value ?: control.defaultX
             val y = channel?.valueY ?: control.defaultY
             val z = node.params["${control.key}.z"]?.value ?: control.defaultZ
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                VecComponentSlider(
-                    nodeId = node.nodeId,
-                    tagKey = control.key,
-                    label = "${control.label}.x",
-                    value = x,
-                    unit = control.unit,
-                    onPreviewOverrides = onPreviewOverrides,
-                    onCommitChannels = onCommitChannels,
-                    channelsFor = { v -> mapOf(control.key to ParamChannel.constant(v, y)) },
-                    onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+            Column(verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap)) {
+                Text(
+                    text = control.label,
+                    color = LocalKinetixColors.current.inkSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                VecComponentSlider(
-                    nodeId = node.nodeId,
-                    tagKey = "${control.key}.y",
-                    label = "${control.label}.y",
-                    value = y,
-                    unit = control.unit,
-                    overrideKey = "${control.key}.y",
-                    onPreviewOverrides = onPreviewOverrides,
-                    onCommitChannels = onCommitChannels,
-                    channelsFor = { v -> mapOf(control.key to ParamChannel.constant(x, v)) },
-                    onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-                )
-                VecComponentSlider(
-                    nodeId = node.nodeId,
-                    tagKey = "${control.key}.z",
-                    label = "${control.label}.z",
-                    value = z,
-                    unit = control.unit,
-                    overrideKey = "${control.key}.z",
-                    onPreviewOverrides = onPreviewOverrides,
-                    onCommitChannels = onCommitChannels,
-                    channelsFor = { v -> mapOf("${control.key}.z" to ParamChannel.constant(v)) },
-                    onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(start = StudioDensityTokens.childIndent),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    VecComponentSlider(
+                        nodeId = node.nodeId,
+                        tagKey = control.key,
+                        label = "${control.label}.x",
+                        value = x,
+                        unit = control.unit,
+                        onPreviewOverrides = onPreviewOverrides,
+                        onCommitChannels = onCommitChannels,
+                        channelsFor = { v -> mapOf(control.key to ParamChannel.constant(v, y)) },
+                        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+                    )
+                    VecComponentSlider(
+                        nodeId = node.nodeId,
+                        tagKey = "${control.key}.y",
+                        label = "${control.label}.y",
+                        value = y,
+                        unit = control.unit,
+                        overrideKey = "${control.key}.y",
+                        onPreviewOverrides = onPreviewOverrides,
+                        onCommitChannels = onCommitChannels,
+                        channelsFor = { v -> mapOf(control.key to ParamChannel.constant(x, v)) },
+                        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+                    )
+                    VecComponentSlider(
+                        nodeId = node.nodeId,
+                        tagKey = "${control.key}.z",
+                        label = "${control.label}.z",
+                        value = z,
+                        unit = control.unit,
+                        overrideKey = "${control.key}.z",
+                        onPreviewOverrides = onPreviewOverrides,
+                        onCommitChannels = onCommitChannels,
+                        channelsFor = { v -> mapOf("${control.key}.z" to ParamChannel.constant(v)) },
+                        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+                    )
+                }
             }
         }
 
         is InspectorControlSpec.EulerAnglesControl -> {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                for (axis in listOf("x", "y", "z")) {
-                    val v = node.params["${control.key}.$axis"]?.value ?: 0f
-                    VecComponentSlider(
-                        nodeId = node.nodeId,
-                        tagKey = "${control.key}.$axis",
-                        label = "${control.label}.$axis",
-                        value = v,
-                        unit = UnitType.DEGREES,
-                        overrideKey = "${control.key}.$axis",
-                        onPreviewOverrides = onPreviewOverrides,
-                        onCommitChannels = onCommitChannels,
-                        channelsFor = { nv -> mapOf("${control.key}.$axis" to ParamChannel.constant(nv)) },
-                        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap)) {
+                Text(
+                    text = control.label,
+                    color = LocalKinetixColors.current.inkSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(start = StudioDensityTokens.childIndent),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    for (axis in listOf("x", "y", "z")) {
+                        val v = node.params["${control.key}.$axis"]?.value ?: 0f
+                        VecComponentSlider(
+                            nodeId = node.nodeId,
+                            tagKey = "${control.key}.$axis",
+                            label = "${control.label}.$axis",
+                            value = v,
+                            unit = UnitType.DEGREES,
+                            overrideKey = "${control.key}.$axis",
+                            onPreviewOverrides = onPreviewOverrides,
+                            onCommitChannels = onCommitChannels,
+                            channelsFor = { nv -> mapOf("${control.key}.$axis" to ParamChannel.constant(nv)) },
+                            onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+                        )
+                    }
                 }
             }
         }
@@ -684,11 +719,12 @@ private fun InspectorControl(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 44.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(LocalKinetixColors.current.surfaceControl, RoundedCornerShape(8.dp))
-                        .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
-                        .clickable(role = Role.Button) {
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
+                        .background(
+                            LocalKinetixColors.current.surfaceControl,
+                            RoundedCornerShape(StudioShapeTokens.radiusMd),
+                        ).clickable(role = Role.Button) {
                             onSelectNode(node.nodeId)
                             onSplineAction()
                         }.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -771,9 +807,9 @@ private fun keyframeTint(
 }
 
 /**
- * Pointer-stable parameter slider: [pointerInput] keys only on node+param
- * identity (never the live value); drags preview transiently, pointer-up
- * commits exactly once, double-tap resets to the spec default.
+ * Pointer-stable parameter slider: single-row 44.dp [StudioCapsuleSlider] with the embedded
+ * label + tabular value readout, plus an optional trailing keyframe diamond (>= 48.dp target).
+ * Drags preview transiently; pointer release commits exactly once.
  */
 @Composable
 internal fun InspectorParamSlider(
@@ -793,126 +829,49 @@ internal fun InspectorParamSlider(
     onToggleKeyframe: () -> Unit,
     onTextInputOrModalActiveChange: (Boolean) -> Unit,
 ) {
-    val range = (max - min).takeIf { it > 0f } ?: 1f
-
-    fun fractionOf(v: Float): Float = ((v - min) / range).coerceIn(0f, 1f)
-
-    fun valueFor(f: Float): Float {
-        val v = min + f.coerceIn(0f, 1f) * range
-        return if (isInt) v.roundToInt().toFloat() else v
-    }
-    var frac by remember(pointerKey) { mutableFloatStateOf(fractionOf(currentValue)) }
+    var draft by remember(pointerKey) { mutableFloatStateOf(currentValue) }
     var dragging by remember(pointerKey) { mutableStateOf(false) }
-    var lastTapUptime by remember(pointerKey) { mutableLongStateOf(0L) }
     LaunchedEffect(currentValue, min, max) {
-        if (!dragging) frac = fractionOf(currentValue)
+        if (!dragging) draft = currentValue
     }
     val livePreview by rememberUpdatedState(onPreview)
     val liveCommit by rememberUpdatedState(onCommit)
-    val liveReset by rememberUpdatedState(onReset)
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = label,
-                color = LocalKinetixColors.current.inkPrimary,
-                fontSize = 12.sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        StudioCapsuleSlider(
+            label = label,
+            value = draft,
+            valueRange = min..max,
+            formattedValue = valueText,
+            onValueChange = { raw ->
+                dragging = true
+                val normalized = if (isInt) raw.roundToInt().toFloat() else raw
+                draft = normalized
+                livePreview(normalized)
+            },
+            onValueChangeFinished = {
+                dragging = false
+                liveCommit(draft)
+            },
+            modifier = Modifier.weight(1f).testTag("inspector_slider_$tagKey"),
+        )
+        if (showKeyframe) {
+            val tint =
+                when (keyframeTint) {
+                    KEYFRAME_TINT_CYAN -> LocalKinetixColors.current.accentPrimary
+                    KEYFRAME_TINT_AMBER -> LocalKinetixColors.current.semanticWarn
+                    else -> LocalKinetixColors.current.inkSecondary
+                }
+            ObsidianIconButton(
+                icon = StudioIcons.KeyframeDiamond,
+                contentDescription = "Toggle keyframe for $label",
+                onClick = onToggleKeyframe,
+                minTouchTarget = 48.dp,
+                tint = tint,
             )
-            PrecisionValuePill(
-                label = label,
-                valueText = valueText,
-                showLabel = false,
-                minTouchTarget = 44.dp,
-                onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-                onCommit = { text ->
-                    text.toFloatOrNull()?.let { parsed -> liveCommit(parsed.coerceIn(min, max)) }
-                },
-            )
-            if (showKeyframe) {
-                val tint =
-                    when (keyframeTint) {
-                        KEYFRAME_TINT_CYAN -> LocalKinetixColors.current.accentPrimary
-                        KEYFRAME_TINT_AMBER -> LocalKinetixColors.current.semanticWarn
-                        else -> LocalKinetixColors.current.inkSecondary
-                    }
-                ObsidianIconButton(
-                    icon = StudioIcons.KeyframeDiamond,
-                    contentDescription = "Toggle keyframe for $label",
-                    onClick = onToggleKeyframe,
-                    minTouchTarget = 44.dp,
-                    tint = tint,
-                )
-            }
-        }
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .testTag("inspector_slider_$tagKey")
-                    .pointerInput(pointerKey) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            down.consume()
-                            val w = size.width.toFloat().coerceAtLeast(1f)
-                            val downUptime = down.uptimeMillis
-                            var f = (down.position.x / w).coerceIn(0f, 1f)
-                            frac = f
-                            dragging = true
-                            livePreview(valueFor(f))
-                            var movedFar = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.pressed } ?: break
-                                f = (change.position.x / w).coerceIn(0f, 1f)
-                                if (abs(change.position.x - down.position.x) > 24f) movedFar = true
-                                frac = f
-                                livePreview(valueFor(f))
-                                change.consume()
-                            }
-                            dragging = false
-                            val isDoubleTap =
-                                !movedFar &&
-                                    (downUptime - lastTapUptime) in 0..400 &&
-                                    lastTapUptime != 0L
-                            lastTapUptime = downUptime
-                            if (isDoubleTap) {
-                                liveReset()
-                            } else {
-                                liveCommit(valueFor(f))
-                            }
-                        }
-                    },
-        ) {
-            val inspectorSliderColors = LocalKinetixColors.current
-            Canvas(Modifier.matchParentSize()) {
-                val cy = size.height / 2f
-                val thumbX = frac * size.width
-                drawLine(
-                    color = inspectorSliderColors.dividerHairline,
-                    start = Offset(0f, cy),
-                    end = Offset(size.width, cy),
-                    strokeWidth = 6f,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = inspectorSliderColors.accentPrimary,
-                    start = Offset(0f, cy),
-                    end = Offset(thumbX, cy),
-                    strokeWidth = 6f,
-                    cap = StrokeCap.Round,
-                )
-                drawCircle(color = inspectorSliderColors.accentPrimary, radius = 11f, center = Offset(thumbX, cy))
-                drawCircle(color = inspectorSliderColors.onAccent, radius = 5f, center = Offset(thumbX, cy))
-            }
         }
     }
 }
@@ -952,12 +911,20 @@ private fun ColorWheelsSection(
         )
     }
 
-    StudioCard(modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
+                .background(LocalKinetixColors.current.surfaceControl)
+                .padding(StudioDensityTokens.groupPaddingH),
+        verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap),
+    ) {
         ObsidianSegmentedBar(
             items = listOf("Lift", "Gamma", "Gain"),
             selectedIndex = wheelIndex,
             onSelect = { wheelIndex = it },
-            minTouchTarget = 44.dp,
+            minTouchTarget = 48.dp,
             modifier = Modifier.fillMaxWidth(),
         )
         val previewState by rememberUpdatedState(onPreviewOverrides)

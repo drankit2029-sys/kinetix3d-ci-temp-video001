@@ -54,8 +54,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,13 +64,17 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -81,6 +83,7 @@ import com.kinetix3d.model.StarterTemplateCatalog
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.StudioCard
+import com.kinetix3d.ui.theme.StudioShapeTokens
 
 @Composable
 fun StarterTemplateGallerySheet(
@@ -127,6 +130,7 @@ fun StarterTemplateGallerySheet(
             { StarterTemplateCardsContent(templates, guardedOnSelect) }
         }
 
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
     Box(
         modifier =
             modifier
@@ -172,10 +176,14 @@ fun StarterTemplateGallerySheet(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .heightIn(max = (screenHeightDp * 0.55f).dp)
                     .graphicsLayer { translationY = (1f - progressState.value) * 96.dp.toPx() }
                     .background(
                         LocalKinetixColors.current.surfaceChrome,
-                        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                        RoundedCornerShape(
+                            topStart = StudioShapeTokens.radiusLg,
+                            topEnd = StudioShapeTokens.radiusLg,
+                        ),
                     ).navigationBarsPadding()
                     // Constant pointer consumption (no visibility-conditional
                     // modifier node): children (scroll, Use Template buttons)
@@ -204,7 +212,10 @@ fun StarterTemplateGallerySheet(
                         .padding(top = 10.dp, bottom = 6.dp)
                         .width(36.dp)
                         .height(4.dp)
-                        .background(LocalKinetixColors.current.dividerHairline, RoundedCornerShape(2.dp)),
+                        .background(
+                            LocalKinetixColors.current.inkMuted,
+                            RoundedCornerShape(StudioShapeTokens.radiusPill),
+                        ),
             )
             Text(
                 text = "Starter Templates",
@@ -215,14 +226,13 @@ fun StarterTemplateGallerySheet(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 480.dp)
+                        .heightIn(max = minOf(360.dp, (screenHeightDp * 0.45f).dp))
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 cardsContent()
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -286,28 +296,33 @@ private fun StarterTemplateCardsContent(
                 color = LocalKinetixColors.current.inkPrimary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = template.description,
                 color = LocalKinetixColors.current.inkSecondary,
                 fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            Button(
-                onClick = { onSelect(template) },
+            Box(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 44.dp),
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = LocalKinetixColors.current.accentPrimary,
-                        contentColor = LocalKinetixColors.current.onAccent,
-                    ),
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
+                        .background(LocalKinetixColors.current.accentPrimary)
+                        .clickable(role = Role.Button) { onSelect(template) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "Use Template",
+                    color = LocalKinetixColors.current.onAccent,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                 )
             }
         }

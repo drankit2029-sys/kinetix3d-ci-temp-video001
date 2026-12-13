@@ -1,7 +1,6 @@
 package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,13 +35,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.theme.LocalKinetixColors
-import com.kinetix3d.ui.theme.ObsidianDialog
 import com.kinetix3d.ui.theme.ObsidianIconButton
+import com.kinetix3d.ui.theme.StudioDialog
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioTimecodeStyle
 
 /** Minimum touch target (>= 44.dp primary; >= 24.dp absolute floor). */
-val PRECISION_PILL_MIN_TOUCH_TARGET: Dp = 44.dp
+val PRECISION_PILL_MIN_TOUCH_TARGET: Dp = 48.dp
 
 internal enum class PrecisionPillLayoutMode {
     VALUE_ONLY,
@@ -62,9 +62,9 @@ internal fun resolvePrecisionPillLayout(
 
 /**
  * Tappable Obsidian numeric pill ([studioTimecodeStyle()] `tnum`,
- * [LocalKinetixColors.current.surfaceElevated]/[LocalKinetixColors.current.dividerHairline] border).
+ * [LocalKinetixColors.current.surfaceElevated] tonal fill).
  *
- * Tapping opens a dark numeric-entry [ObsidianDialog] with keypad + field.
+ * Tapping opens a compact borderless OLED [StudioDialog] with keypad + field.
  * Exposes [onTextInputOrModalActiveChange]: emits `true` when open/focused,
  * `false` on commit/dismiss/dispose (so `4C` wires it into `hasModalDialog` &
  * `isTextInputFocused` guards).
@@ -97,8 +97,7 @@ fun PrecisionValuePill(
     val pillModifier =
         modifier
             .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
-            .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
-            .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
+            .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(StudioShapeTokens.radiusMd))
             .clickable(role = Role.Button) {
                 draft = sanitizeNumeric(valueText)
                 open = true
@@ -178,7 +177,7 @@ fun PrecisionValuePill(
     }
 
     if (open) {
-        ObsidianDialog(
+        StudioDialog(
             onDismissRequest = {
                 open = false
                 emitActive(false)
@@ -192,9 +191,10 @@ fun PrecisionValuePill(
                             Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .background(LocalKinetixColors.current.surfaceChrome, RoundedCornerShape(8.dp))
-                                .border(1.dp, LocalKinetixColors.current.accentPrimary, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 12.dp),
+                                .background(
+                                    LocalKinetixColors.current.surfaceChrome,
+                                    RoundedCornerShape(StudioShapeTokens.radiusSm),
+                                ).padding(horizontal = 12.dp),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
                         BasicTextField(
@@ -323,8 +323,7 @@ private fun KeypadButton(
         modifier =
             modifier
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
-                .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
+                .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(8.dp),
         contentAlignment = Alignment.Center,

@@ -9,7 +9,6 @@
 package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +49,7 @@ import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioCard
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlinx.coroutines.delay
 
 private enum class TextColorField { FILL, STROKE, SHADOW, BACKGROUND }
@@ -94,9 +94,10 @@ fun TextInspectorPanel(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
-                    .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                    .background(
+                        LocalKinetixColors.current.surfaceChrome,
+                        RoundedCornerShape(StudioShapeTokens.radiusMd),
+                    ).padding(horizontal = 10.dp, vertical = 10.dp),
         ) {
             if (draftText.isEmpty()) {
                 Text("Title text", color = LocalKinetixColors.current.inkSecondary, fontSize = 13.sp, maxLines = 1)
@@ -172,7 +173,7 @@ fun TextInspectorPanel(
                     }
                 commit { it.copy(alignment = alignment) }
             },
-            minTouchTarget = 44.dp,
+            minTouchTarget = 48.dp,
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -363,7 +364,7 @@ fun TextInspectorPanel(
                         }
                     commit { it.copy(rangeMode = mode) }
                 },
-                minTouchTarget = 44.dp,
+                minTouchTarget = 48.dp,
                 modifier = Modifier.fillMaxWidth(),
             )
             TextSlider(
@@ -407,7 +408,7 @@ fun TextInspectorPanel(
                         mapOf("staggerMode" to ParamChannel.constant(idx.toFloat())),
                     )
                 },
-                minTouchTarget = 44.dp,
+                minTouchTarget = 48.dp,
                 modifier = Modifier.fillMaxWidth(),
             )
             TextNodeSlider(
@@ -509,22 +510,14 @@ private fun TextChip(
     Box(
         modifier =
             Modifier
-                .defaultMinSize(minHeight = 44.dp)
+                .defaultMinSize(minHeight = 48.dp)
                 .background(
                     if (selected) {
                         LocalKinetixColors.current.accentPrimary
                     } else {
                         LocalKinetixColors.current.surfaceControl
                     },
-                    RoundedCornerShape(8.dp),
-                ).border(
-                    1.dp,
-                    if (selected) {
-                        LocalKinetixColors.current.accentPrimary
-                    } else {
-                        LocalKinetixColors.current.dividerHairline
-                    },
-                    RoundedCornerShape(8.dp),
+                    RoundedCornerShape(StudioShapeTokens.radiusSm),
                 ).clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -557,7 +550,7 @@ private fun ColorRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 44.dp)
+                .defaultMinSize(minHeight = 48.dp)
                 .clickable(role = Role.Button, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -573,7 +566,7 @@ private fun ColorRow(
         Box(
             modifier =
                 Modifier
-                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .background(
                         androidx.compose.ui.graphics.Color(
                             color.r.coerceIn(0f, 1f),
@@ -581,8 +574,8 @@ private fun ColorRow(
                             color.b.coerceIn(0f, 1f),
                             color.a.coerceIn(0f, 1f),
                         ),
-                        RoundedCornerShape(8.dp),
-                    ).border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp)),
+                        RoundedCornerShape(StudioShapeTokens.radiusSm),
+                    ),
         )
     }
 }
