@@ -9,7 +9,6 @@ package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -55,17 +54,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kinetix3d.ui.theme.InkMuted
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianElevated
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
+import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioSliderTouchBox
+import com.kinetix3d.ui.theme.studioSurfaceClickable
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -135,18 +129,19 @@ fun Stage3DInspectorPanel(
     }
     val onSliderFinished: () -> Unit = { currentOnStateCommit(latestState[0]) }
     val effectiveWboit = state.wboitEnabled && !isTier3
+    val colors = LocalKinetixColors.current
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ObsidianCard {
+        StudioCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SectionLabel("STAGE 3D")
                 Spacer(Modifier.weight(1f))
                 ObsidianPillBadge(
                     text = if (isTier3) "TIER-3" else "TIER-1",
-                    statusColor = if (isTier3) KinetixAmber else KinetixCyan,
+                    statusColor = if (isTier3) colors.semanticWarn else colors.accentPrimary,
                 )
             }
             if (loadedModelName != null) {
@@ -157,7 +152,7 @@ fun Stage3DInspectorPanel(
                 ) {
                     Text(
                         text = loadedModelName,
-                        color = InkPrimary,
+                        color = colors.inkPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -165,8 +160,8 @@ fun Stage3DInspectorPanel(
                         modifier =
                             Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(ObsidianElevated)
-                                .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
+                                .background(colors.surfaceControl)
+                                .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                     Box(
@@ -177,15 +172,18 @@ fun Stage3DInspectorPanel(
                                     contentDescription = "Replace GLB 3D model"
                                 }.testTag("stage3d_replace_glb")
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(ObsidianElevated)
-                                .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
-                                .clickable(role = Role.Button, onClick = onImportGlb)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .background(colors.surfaceControl)
+                                .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
+                                .studioSurfaceClickable(
+                                    shape = RoundedCornerShape(8.dp),
+                                    role = Role.Button,
+                                    onClick = onImportGlb,
+                                ).padding(horizontal = 10.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "Replace .glb",
-                            color = InkPrimary,
+                            color = colors.inkPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -201,15 +199,18 @@ fun Stage3DInspectorPanel(
                                         contentDescription = "Clear GLB 3D model"
                                     }.testTag("stage3d_clear_glb")
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(ObsidianElevated)
-                                    .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
-                                    .clickable(role = Role.Button, onClick = onRemoveGlb)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    .background(colors.surfaceControl)
+                                    .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
+                                    .studioSurfaceClickable(
+                                        shape = RoundedCornerShape(8.dp),
+                                        role = Role.Button,
+                                        onClick = onRemoveGlb,
+                                    ).padding(horizontal = 10.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = "Clear",
-                                color = InkPrimary,
+                                color = colors.inkPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -228,22 +229,25 @@ fun Stage3DInspectorPanel(
                                 contentDescription = "Import GLB 3D model"
                             }.testTag("stage3d_import_glb")
                             .clip(RoundedCornerShape(8.dp))
-                            .background(ObsidianElevated)
-                            .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
-                            .clickable(role = Role.Button, onClick = onImportGlb)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .background(colors.surfaceControl)
+                            .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
+                            .studioSurfaceClickable(
+                                shape = RoundedCornerShape(8.dp),
+                                role = Role.Button,
+                                onClick = onImportGlb,
+                            ).padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
                         imageVector = StudioIcons.Add,
                         contentDescription = null,
-                        tint = KinetixCyan,
+                        tint = colors.accentPrimary,
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
                         text = "Import .glb",
-                        color = InkPrimary,
+                        color = colors.inkPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -259,7 +263,7 @@ fun Stage3DInspectorPanel(
                 ) {
                     Text(
                         text = "Invalid GLB file: $glbError",
-                        color = KinetixAmber,
+                        color = colors.semanticWarn,
                         fontSize = 11.sp,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
@@ -276,15 +280,18 @@ fun Stage3DInspectorPanel(
                                     contentDescription = "Dismiss 3D model error"
                                 }.testTag("stage3d_dismiss_glb_error")
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(ObsidianElevated)
-                                .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
-                                .clickable(role = Role.Button, onClick = onDismissGlbError)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .background(colors.surfaceControl)
+                                .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
+                                .studioSurfaceClickable(
+                                    shape = RoundedCornerShape(8.dp),
+                                    role = Role.Button,
+                                    onClick = onDismissGlbError,
+                                ).padding(horizontal = 10.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "Dismiss",
-                            color = InkPrimary,
+                            color = colors.inkPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -302,9 +309,9 @@ fun Stage3DInspectorPanel(
                             contentDescription = "Reset 3D stage camera"
                         }.testTag("stage3d_reset_camera")
                         .clip(RoundedCornerShape(8.dp))
-                        .background(ObsidianElevated)
-                        .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
-                        .clickable(role = Role.Button) {
+                        .background(colors.surfaceControl)
+                        .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
+                        .studioSurfaceClickable(shape = RoundedCornerShape(8.dp), role = Role.Button) {
                             val defaults = Stage3DInspectorState()
                             update(defaults)
                             currentOnStateCommit(defaults)
@@ -314,7 +321,7 @@ fun Stage3DInspectorPanel(
             ) {
                 Text(
                     text = "Reset Camera",
-                    color = InkPrimary,
+                    color = colors.inkPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -323,7 +330,7 @@ fun Stage3DInspectorPanel(
             }
         }
 
-        ObsidianCard {
+        StudioCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -335,26 +342,42 @@ fun Stage3DInspectorPanel(
                         Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (hasCameraKeyframes) KinetixCyan else ObsidianElevated)
+                            .background(if (hasCameraKeyframes) colors.accentPrimary else colors.surfaceControl)
                             .border(
                                 width = if (hasCameraKeyframes) 2.dp else 1.dp,
-                                color = if (hasCameraKeyframes) KinetixCyan else ObsidianHairline,
+                                color = if (hasCameraKeyframes) colors.accentPrimary else colors.dividerHairline,
                                 shape = RoundedCornerShape(8.dp),
-                            ).clickable(role = Role.Button, onClick = onKeyCamera)
-                            .semantics {
+                            ).studioSurfaceClickable(
+                                shape = RoundedCornerShape(8.dp),
+                                role = Role.Button,
+                                onClick = onKeyCamera,
+                            ).semantics {
                                 contentDescription = "Insert 3D camera keyframe"
                                 stateDescription = if (hasCameraKeyframes) "Keyframed" else "Not keyframed"
                             }.padding(horizontal = 10.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = if (hasCameraKeyframes) "◆ Key Camera" else "Key Camera",
-                        color = if (hasCameraKeyframes) KinetixOnCyan else InkPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (hasCameraKeyframes) {
+                            Icon(
+                                imageVector = StudioIcons.KeyframeDiamond,
+                                contentDescription = null,
+                                tint = colors.onAccent,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                        Text(
+                            text = "Key Camera",
+                            color = if (hasCameraKeyframes) colors.onAccent else colors.inkPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
             InspectorSliderRow(
@@ -399,13 +422,13 @@ fun Stage3DInspectorPanel(
             )
         }
 
-        ObsidianCard {
+        StudioCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SectionLabel("PBR LIGHT RIG")
                 Spacer(Modifier.weight(1f))
                 ObsidianPillBadge(
                     text = if (state.autoIbl) "AUTO-IBL" else "MANUAL IBL",
-                    statusColor = if (state.autoIbl) KinetixCyan else InkMuted,
+                    statusColor = if (state.autoIbl) colors.accentPrimary else colors.inkMuted,
                 )
             }
             InspectorSliderRow(
@@ -460,12 +483,12 @@ fun Stage3DInspectorPanel(
             )
         }
 
-        ObsidianCard {
+        StudioCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { SectionLabel("TRANSPARENCY") }
                 ObsidianPillBadge(
                     text = if (effectiveWboit) "WBOIT" else "TIER-3 DEPTH-SORT",
-                    statusColor = if (effectiveWboit) KinetixCyan else KinetixAmber,
+                    statusColor = if (effectiveWboit) colors.accentPrimary else colors.semanticWarn,
                 )
             }
             InspectorToggleRow(
@@ -491,9 +514,10 @@ fun Stage3DInspectorPanel(
 
 @Composable
 private fun SectionLabel(text: String) {
+    val colors = LocalKinetixColors.current
     Text(
         text = text,
-        color = InkSecondary,
+        color = colors.inkSecondary,
         fontSize = 10.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.8.sp,
@@ -512,31 +536,38 @@ private fun InspectorToggleRow(
     enabled: Boolean = true,
     supporting: String? = null,
 ) {
+    val colors = LocalKinetixColors.current
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = minTouchTarget)
                 .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
-                .padding(horizontal = 4.dp, vertical = 6.dp),
+                .studioSurfaceClickable(
+                    shape = RoundedCornerShape(8.dp),
+                    minTouchH = minTouchTarget,
+                    enabled = enabled,
+                    role = Role.Switch,
+                ) {
+                    onCheckedChange(!checked)
+                }.padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
-                color = if (enabled) InkPrimary else InkMuted,
+                color = if (enabled) colors.inkPrimary else colors.inkMuted,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
             )
             if (supporting != null) {
-                Text(text = supporting, color = InkSecondary, fontSize = 10.sp, maxLines = 2)
+                Text(text = supporting, color = colors.inkSecondary, fontSize = 10.sp, maxLines = 2)
             }
         }
         ObsidianPillBadge(
             text = if (checked) "ON" else "OFF",
-            statusColor = if (checked) KinetixCyan else InkMuted,
+            statusColor = if (checked) colors.accentPrimary else colors.inkMuted,
         )
     }
 }
@@ -552,9 +583,10 @@ private fun InspectorSliderRow(
     onDragStateChanged: (Boolean) -> Unit = {},
     minTouchTarget: Dp,
 ) {
+    val colors = LocalKinetixColors.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text = label, color = InkPrimary, fontSize = 12.sp)
+            Text(text = label, color = colors.inkPrimary, fontSize = 12.sp)
             Spacer(Modifier.weight(1f))
             ObsidianPillBadge(text = valueText)
         }
@@ -578,109 +610,113 @@ private fun InspectorSlider(
     onDragStateChanged: (Boolean) -> Unit = {},
     minTouchTarget: Dp,
 ) {
+    val colors = LocalKinetixColors.current
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
     val currentOnDragStateChanged by rememberUpdatedState(onDragStateChanged)
-    BoxWithConstraints(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = minTouchTarget)
-                .pointerInput(valueRange) {
-                    awaitEachGesture {
-                        if (size.width <= 0) return@awaitEachGesture
-                        val widthPx = size.width.toFloat()
-                        var enteredDrag = false
-                        try {
-                            val down = awaitFirstDown(requireUnconsumed = true)
-                            if (down.isConsumed) return@awaitEachGesture
+    StudioSliderTouchBox(
+        minHeight = minTouchTarget,
+        modifier = Modifier.fillMaxWidth(),
+        scrubPointerModifier =
+            Modifier.pointerInput(valueRange) {
+                awaitEachGesture {
+                    if (size.width <= 0) return@awaitEachGesture
+                    val widthPx = size.width.toFloat()
+                    var enteredDrag = false
+                    try {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        if (down.isConsumed) return@awaitEachGesture
 
-                            fun emit(x: Float) {
-                                val raw = valueRange.start + (x / widthPx).coerceIn(0f, 1f) * span
-                                currentOnValueChange(raw.coerceIn(valueRange.start, valueRange.endInclusive))
-                            }
-                            var isHorizontalDrag = false
-                            var finished = false
-                            val touchSlopPx = viewConfiguration.touchSlop
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                val dx = change.position.x - down.position.x
-                                val dy = change.position.y - down.position.y
-                                if (!isHorizontalDrag) {
-                                    // Vertical intent wins: exit without consuming,
-                                    // emitting, or entering drag state so the parent
-                                    // verticalScroll is never trapped.
-                                    if (abs(dy) > abs(dx) && abs(dy) > touchSlopPx) {
-                                        break
-                                    }
-                                    if (abs(dx) >= abs(dy) && abs(dx) > touchSlopPx) {
-                                        if (change.isConsumed) break
-                                        isHorizontalDrag = true
-                                        enteredDrag = true
-                                        // FIX-005: block external `initial` sync for the gesture.
-                                        currentOnDragStateChanged(true)
-                                        down.consume()
-                                        change.consume()
-                                        emit(change.position.x)
-                                        continue
-                                    }
-                                    if (!change.pressed) {
-                                        // Clean tap release within touchSlop.
-                                        if (change.isConsumed) break
-                                        enteredDrag = true
-                                        currentOnDragStateChanged(true)
-                                        down.consume()
-                                        change.consume()
-                                        emit(down.position.x)
-                                        currentOnValueChangeFinished()
-                                        finished = true
-                                        break
-                                    }
-                                    // Gesture intent not yet disambiguated: keep awaiting.
-                                } else {
-                                    if (!change.pressed) break
+                        fun emit(x: Float) {
+                            val raw = valueRange.start + (x / widthPx).coerceIn(0f, 1f) * span
+                            currentOnValueChange(raw.coerceIn(valueRange.start, valueRange.endInclusive))
+                        }
+                        var isHorizontalDrag = false
+                        var finished = false
+                        val touchSlopPx = viewConfiguration.touchSlop
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val dx = change.position.x - down.position.x
+                            val dy = change.position.y - down.position.y
+                            if (!isHorizontalDrag) {
+                                // Vertical intent wins: exit without consuming,
+                                // emitting, or entering drag state so the parent
+                                // verticalScroll is never trapped.
+                                if (abs(dy) > abs(dx) && abs(dy) > touchSlopPx) {
+                                    break
+                                }
+                                if (abs(dx) >= abs(dy) && abs(dx) > touchSlopPx) {
                                     if (change.isConsumed) break
+                                    isHorizontalDrag = true
+                                    enteredDrag = true
+                                    // FIX-005: block external `initial` sync for the gesture.
+                                    currentOnDragStateChanged(true)
+                                    down.consume()
                                     change.consume()
                                     emit(change.position.x)
+                                    continue
                                 }
-                            }
-                            // Horizontal drag release: commit once with latest.
-                            if (isHorizontalDrag && !finished) {
-                                currentOnValueChangeFinished()
-                            }
-                        } finally {
-                            if (enteredDrag) {
-                                currentOnDragStateChanged(false)
+                                if (!change.pressed) {
+                                    // Clean tap release within touchSlop.
+                                    if (change.isConsumed) break
+                                    enteredDrag = true
+                                    currentOnDragStateChanged(true)
+                                    down.consume()
+                                    change.consume()
+                                    emit(down.position.x)
+                                    currentOnValueChangeFinished()
+                                    finished = true
+                                    break
+                                }
+                                // Gesture intent not yet disambiguated: keep awaiting.
+                            } else {
+                                if (!change.pressed) break
+                                if (change.isConsumed) break
+                                change.consume()
+                                emit(change.position.x)
                             }
                         }
+                        // Horizontal drag release: commit once with latest.
+                        if (isHorizontalDrag && !finished) {
+                            currentOnValueChangeFinished()
+                        }
+                    } finally {
+                        if (enteredDrag) {
+                            currentOnDragStateChanged(false)
+                        }
                     }
-                },
-        contentAlignment = Alignment.CenterStart,
+                }
+            },
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .background(ObsidianHairline, RoundedCornerShape(2.dp)),
-        )
-        Box(
-            Modifier
-                .fillMaxWidth(fraction)
-                .height(4.dp)
-                .background(KinetixCyan, RoundedCornerShape(2.dp)),
-        )
-        Box(
-            Modifier
-                .offset {
-                    IntOffset(
-                        x = (maxWidth.toPx() * fraction - 7.dp.toPx()).roundToInt(),
-                        y = 0,
-                    )
-                }.size(14.dp)
-                .background(KinetixCyan, CircleShape),
-        )
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .background(colors.dividerHairline, RoundedCornerShape(2.dp)),
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth(fraction)
+                    .height(4.dp)
+                    .background(colors.accentPrimary, RoundedCornerShape(2.dp)),
+            )
+            Box(
+                Modifier
+                    .offset {
+                        IntOffset(
+                            x = (maxWidth.toPx() * fraction - 7.dp.toPx()).roundToInt(),
+                            y = 0,
+                        )
+                    }.size(14.dp)
+                    .background(colors.accentPrimary, CircleShape),
+            )
+        }
     }
 }

@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.TransformBlock
 import com.kinetix3d.render.ClipTransformMath
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import kotlin.math.abs
 import kotlin.math.atan2
 
@@ -44,9 +45,11 @@ fun ViewportTransformGizmoOverlay(
     playheadUsProvider: () -> Long = { 0L },
     allowAnchorDrag: Boolean = false,
     onCommit: (TransformBlock, Long) -> Unit = { _, _ -> },
+    rightEdgeSashExclusionPx: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val colors = LocalKinetixColors.current
     val handleHitRadiusPx = with(density) { 28.dp.toPx() }
     val minEdgeInsetPx = with(density) { 22.dp.toPx() }
     val minBodyWidthForDirectAnchorPx = with(density) { 120.dp.toPx() }
@@ -58,6 +61,9 @@ fun ViewportTransformGizmoOverlay(
     val currentProvider by rememberUpdatedState(playheadUsProvider)
     val currentOnCommit by rememberUpdatedState(onCommit)
     val currentManager by rememberUpdatedState(transientMutationManager)
+    val currentRightEdgeSashExclusionPx by rememberUpdatedState(rightEdgeSashExclusionPx)
+    val currentViewportBounds by rememberUpdatedState(viewportBounds)
+    val currentCompRect by rememberUpdatedState(compRect)
 
     var readout by remember { mutableStateOf<String?>(null) }
 
@@ -69,7 +75,6 @@ fun ViewportTransformGizmoOverlay(
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            down.consume()
                             val overrides = currentManager.snapshot()
                             val resolved =
                                 ClipTransformMath.resolveTransform(
@@ -80,11 +85,11 @@ fun ViewportTransformGizmoOverlay(
                                 )
                             val geom =
                                 ViewportGizmoMath.computeGizmoGeometry(
-                                    compRect,
+                                    currentCompRect,
                                     resolved,
                                     rotateStemLengthPx,
                                     minEdgeInsetPx,
-                                    viewportBounds,
+                                    currentViewportBounds,
                                 )
                             val handle =
                                 ViewportGizmoMath.hitTestGizmo(
@@ -95,6 +100,12 @@ fun ViewportTransformGizmoOverlay(
                                     currentAllowAnchor,
                                 )
                             if (handle == GizmoHandle.NONE) return@awaitEachGesture
+                            if (handle == GizmoHandle.BODY && currentRightEdgeSashExclusionPx > 0f &&
+                                down.position.x >= currentViewportBounds.right - currentRightEdgeSashExclusionPx
+                            ) {
+                                return@awaitEachGesture
+                            }
+                            down.consume()
                             runCatching {
                                 Log.i(
                                     "KinetixWorkflow",
@@ -152,7 +163,7 @@ fun ViewportTransformGizmoOverlay(
                                     val dy = pos.y - lastPos.y
                                     when (activeHandle) {
                                         GizmoHandle.BODY -> {
-                                            if (compRect.width > 0f && compRect.height > 0f) {
+                                            if (currentCompRect.width > 0f && currentCompRect.height > 0f) {
                                                 val cur =
                                                     ClipTransformMath.resolveTransform(
                                                         currentTransform,
@@ -162,10 +173,12 @@ fun ViewportTransformGizmoOverlay(
                                                     )
                                                 val newX =
                                                     ViewportGizmoMath.snapPosition(
-                                                        cur.posX + dx / compRect.width,
+                                                        cur.posX + dx / currentCompRect.width,
                                                     )
                                                 val newY =
-                                                    ViewportGizmoMath.snapPosition(cur.posY + dy / compRect.height)
+                                                    ViewportGizmoMath.snapPosition(
+                                                        cur.posY + dy / currentCompRect.height,
+                                                    )
                                                 currentManager.setBatch(
                                                     mapOf(
                                                         OverrideKey(
@@ -260,7 +273,7 @@ fun ViewportTransformGizmoOverlay(
                                         }
 
                                         GizmoHandle.ANCHOR -> {
-                                            if (compRect.width > 0f && compRect.height > 0f) {
+                                            if (currentCompRect.width > 0f && currentCompRect.height > 0f) {
                                                 val cur =
                                                     ClipTransformMath.resolveTransform(
                                                         currentTransform,
@@ -268,15 +281,15 @@ fun ViewportTransformGizmoOverlay(
                                                         currentClipId,
                                                         currentProvider(),
                                                     )
-                                                val dAnchorX = dx / compRect.width
-                                                val dAnchorY = -dy / compRect.height
+                                                val dAnchorX = dx / currentCompRect.width
+                                                val dAnchorY = -dy / currentCompRect.height
                                                 val newAnchorX = (cur.anchorX + dAnchorX).coerceIn(-0.5f, 0.5f)
                                                 val newAnchorY = (cur.anchorY + dAnchorY).coerceIn(-0.5f, 0.5f)
                                                 val aspect =
-                                                    if (compRect.height >
+                                                    if (currentCompRect.height >
                                                         0f
                                                     ) {
-                                                        compRect.width / compRect.height
+                                                        currentCompRect.width / currentCompRect.height
                                                     } else {
                                                         1f
                                                     }
@@ -344,7 +357,7 @@ fun ViewportTransformGizmoOverlay(
                     minEdgeInsetPx,
                     viewportBounds,
                 )
-            val cyan = Color(0xFF22D3EE)
+            val cyan = colors.accentPrimary
             val path =
                 Path().apply {
                     moveTo(geom.corners[0].x, geom.corners[0].y)
@@ -387,7 +400,7 @@ fun ViewportTransformGizmoOverlay(
             // anchor reticle
             val a = geom.anchorPos
             val arm = 10.dp.toPx()
-            val anchorColor = if (allowAnchorDrag) Color(0xFFFFC107) else cyan
+            val anchorColor = if (allowAnchorDrag) colors.semanticWarn else cyan
             drawLine(anchorColor, Offset(a.x - arm, a.y), Offset(a.x + arm, a.y), strokeWidth = 1.5.dp.toPx())
             drawLine(anchorColor, Offset(a.x, a.y - arm), Offset(a.x, a.y + arm), strokeWidth = 1.5.dp.toPx())
             drawCircle(anchorColor, radius = 3.dp.toPx(), center = a)

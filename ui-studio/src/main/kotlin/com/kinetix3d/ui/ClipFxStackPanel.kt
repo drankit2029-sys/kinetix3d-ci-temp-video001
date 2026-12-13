@@ -8,20 +8,15 @@
 
 package com.kinetix3d.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -32,8 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -56,16 +49,13 @@ import com.kinetix3d.model.StudioClipboardHelper
 import com.kinetix3d.model.TransientOverrideMap
 import com.kinetix3d.render.BlendModeMapper
 import com.kinetix3d.ui.state.StudioStateHolder
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianElevated
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
+import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
+import com.kinetix3d.ui.theme.studioSurfaceClickable
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -77,6 +67,7 @@ fun ClipFxStackPanel(
     textInspectorMounted: Boolean = false,
     onAddEffectClick: () -> Unit = { holder.showOperatorSearchState.value = true },
 ) {
+    val colors = LocalKinetixColors.current
     val chain = remember(effectiveNodeGraph) { NodeGraphTopologyHelper.orderedEffectChain(effectiveNodeGraph) }
     var pickerInitial by remember { mutableStateOf<Color4f?>(null) }
     var pickerPreview by remember { mutableStateOf<((Color4f) -> Unit)?>(null) }
@@ -110,7 +101,7 @@ fun ClipFxStackPanel(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "FX Stack (${chain.size})",
-                color = InkPrimary,
+                color = colors.inkPrimary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -125,7 +116,7 @@ fun ClipFxStackPanel(
                         if (splitEnabled) ViewportOverlayMode.NONE else ViewportOverlayMode.VIEWER_SPLIT
                 },
                 minTouchTarget = 44.dp,
-                tint = if (splitEnabled) KinetixCyan else InkSecondary,
+                tint = if (splitEnabled) colors.accentPrimary else colors.inkSecondary,
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -181,7 +172,7 @@ fun ClipFxStackPanel(
         if (chain.isEmpty()) {
             Text(
                 text = "No effects yet. Add an effect or text to this clip.",
-                color = InkSecondary,
+                color = colors.inkSecondary,
                 fontSize = 12.sp,
                 maxLines = 2,
             )
@@ -194,13 +185,16 @@ fun ClipFxStackPanel(
                     node.nodeId == selectedNodeId
                 }
             val expanded = expansionOverrides[node.nodeId] ?: defaultExpanded
-            ObsidianCard(modifier = Modifier.fillMaxWidth()) {
+            StudioCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 44.dp)
-                            .clickable(role = Role.Button) {
+                            .studioSurfaceClickable(
+                                shape = RoundedCornerShape(StudioShapeTokens.radiusSm),
+                                minTouchH = 44.dp,
+                                role = Role.Button,
+                            ) {
                                 expansionOverrides =
                                     expansionOverrides + (node.nodeId to !expanded)
                                 holder.nodeGraph.selectedNodeStudioIdState.value = node.nodeId
@@ -211,12 +205,12 @@ fun ClipFxStackPanel(
                     Icon(
                         imageVector = if (expanded) StudioIcons.ArrowUp else StudioIcons.ArrowDown,
                         contentDescription = if (expanded) "Collapse" else "Expand",
-                        tint = InkSecondary,
+                        tint = colors.inkSecondary,
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
                         text = KinetixOperatorCatalog.byId(node.schemaId)?.displayName ?: node.schemaId,
-                        color = if (node.enabled) InkPrimary else InkSecondary,
+                        color = if (node.enabled) colors.inkPrimary else colors.inkSecondary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -314,13 +308,16 @@ fun ClipFxStackPanel(
                     ?.clipId
         val blendClip = blendClipId?.let { compNow.clips[it] }
         val activeBlend = blendClip?.blendMode ?: BlendMode.NORMAL
-        ObsidianCard(modifier = Modifier.fillMaxWidth()) {
+        StudioCard(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .clickable(role = Role.Button) { blendExpanded = !blendExpanded }
+                        .studioSurfaceClickable(
+                            shape = RoundedCornerShape(StudioShapeTokens.radiusSm),
+                            minTouchH = 48.dp,
+                            role = Role.Button,
+                        ) { blendExpanded = !blendExpanded }
                         .semantics {
                             contentDescription = "Blend mode: ${BlendModeMapper.displayLabel(activeBlend)}"
                             stateDescription = if (blendExpanded) "Expanded" else "Collapsed"
@@ -330,7 +327,7 @@ fun ClipFxStackPanel(
             ) {
                 Text(
                     text = "Blend Mode: ${BlendModeMapper.displayLabel(activeBlend)}",
-                    color = InkPrimary,
+                    color = colors.inkPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -338,18 +335,18 @@ fun ClipFxStackPanel(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = if (blendExpanded) "▾" else "▸",
-                    color = KinetixCyan,
-                    fontSize = 12.sp,
-                    maxLines = 1,
+                Icon(
+                    imageVector = StudioIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = colors.accentPrimary,
+                    modifier = Modifier.size(16.dp),
                 )
             }
             if (blendExpanded) {
                 if (blendClipId == null) {
                     Text(
                         text = "Select a clip to change blend mode",
-                        color = InkSecondary,
+                        color = colors.inkSecondary,
                         fontSize = 11.sp,
                         maxLines = 2,
                     )
@@ -411,33 +408,51 @@ private fun BlendModeChip(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val colors = LocalKinetixColors.current
+    val shape = RoundedCornerShape(8.dp)
     Box(
         modifier =
             Modifier
-                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (selected) KinetixCyan else ObsidianElevated, RoundedCornerShape(8.dp))
-                .border(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) KinetixCyan else ObsidianHairline,
-                    shape = RoundedCornerShape(8.dp),
-                ).clickable(role = Role.Button, onClick = onClick)
-                .semantics {
+                .studioSurfaceClickable(
+                    shape = shape,
+                    containerColor = if (selected) colors.accentPrimary else colors.surfaceControl,
+                    borderWidth = if (selected) 2.dp else 1.dp,
+                    borderColor = if (selected) colors.accentPrimary else colors.dividerHairline,
+                    minTouchW = 48.dp,
+                    minTouchH = 48.dp,
+                    role = Role.Button,
+                    innerH = 10.dp,
+                    innerV = 8.dp,
+                    onClick = onClick,
+                ).semantics {
                     contentDescription = "Blend mode: $label"
                     this.selected = selected
                     stateDescription = if (selected) "Selected" else "Not selected"
-                }.padding(horizontal = 10.dp, vertical = 8.dp),
+                },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = if (selected) "✓ $label" else label,
-            color = if (selected) KinetixOnCyan else InkPrimary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            softWrap = true,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = StudioIcons.Check,
+                    contentDescription = null,
+                    tint = colors.onAccent,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+            Text(
+                text = label,
+                color = if (selected) colors.onAccent else colors.inkPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                softWrap = true,
+            )
+        }
     }
 }
 
@@ -447,20 +462,26 @@ private fun FxActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val colors = LocalKinetixColors.current
     Box(
         modifier =
             modifier
-                .defaultMinSize(minHeight = 44.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(ObsidianElevated, RoundedCornerShape(8.dp))
-                .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
-                .clickable(role = Role.Button, onClick = onClick)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .studioSurfaceClickable(
+                    shape = RoundedCornerShape(8.dp),
+                    containerColor = colors.surfaceControl,
+                    borderWidth = 1.dp,
+                    borderColor = colors.dividerHairline,
+                    minTouchH = 44.dp,
+                    role = Role.Button,
+                    innerH = 10.dp,
+                    innerV = 8.dp,
+                    onClick = onClick,
+                ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = KinetixCyan,
+            color = colors.accentPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
