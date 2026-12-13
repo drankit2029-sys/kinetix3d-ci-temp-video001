@@ -141,6 +141,11 @@ test "$LATCHED_OK" -eq 1 || { echo "FAIL: Timed out (30s) waiting for KinetixRen
 adb -s "$PHONE" logcat -d --pid="$pid" > "$OUT_DIR/cold_start_logcat.txt"
 
 
+# Proxy-swap handoff can park playback after latch (seek ... playing=false): resume before the window.
+adb -s "$PHONE" shell am start -W -n "$ACTIVITY" --el kinetix_seek_us 0 --ez kinetix_autoplay true --ez kinetix_debug_autoplay true >/dev/null
+sleep 1
+
+
 # 3. 4s steady-state playback window (FPS, HWUI framestats, KinetixRecomp == 0, StrictMode == 0)
 sleep 1
 adb -s "$PHONE" shell dumpsys gfxinfo "$PKG" reset >/dev/null
