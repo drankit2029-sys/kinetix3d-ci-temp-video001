@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -48,22 +49,29 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,6 +102,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -224,6 +233,22 @@ fun StudioSliderTouchBox(
     )
 }
 
+/**
+ * TASK-012D §1.2.2: pure-Kotlin fill-span math for [StudioCapsuleSlider]. Unsigned sliders fill
+ * from the track start; bipolar sliders fill from the zero origin outward to the value.
+ */
+internal fun computeCapsuleFillSpan(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    bipolar: Boolean,
+): Pair<Float, Float> {
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f)
+    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    if (!bipolar) return 0f to fraction
+    val zeroFraction = ((0f - valueRange.start) / span).coerceIn(0f, 1f)
+    return minOf(zeroFraction, fraction) to maxOf(zeroFraction, fraction)
+}
+
 @Composable
 fun StudioCapsuleSlider(
     label: String,
@@ -236,6 +261,7 @@ fun StudioCapsuleSlider(
     defaultValue: Float? = null,
     enabled: Boolean = true,
     onValueChangeCancelled: (() -> Unit)? = null,
+    bipolar: Boolean = (valueRange.start < 0f && valueRange.endInclusive > 0f),
 ) {
     val colors = LocalKinetixColors.current
     val view = LocalView.current
@@ -247,12 +273,13 @@ fun StudioCapsuleSlider(
     val fraction =
         ((value - valueRange.start) / (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f))
             .coerceIn(0f, 1f)
-    val capsuleShape = RoundedCornerShape(StudioShapeTokens.radiusSlider)
+    val capsuleShape = RoundedCornerShape(StudioShapeTokens.radiusMd)
     StudioSliderTouchBox(
         minHeight = 48.dp,
         modifier =
             modifier
                 .fillMaxWidth()
+                .heightIn(min = StudioDensityTokens.paramRowHeight)
                 .semantics(mergeDescendants = true) {
                     contentDescription = "$label: $formattedValue"
                     // NOTE: this Compose version has no Role.Slider (checked against the
@@ -394,18 +421,41 @@ fun StudioCapsuleSlider(
                     .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
                     .clip(capsuleShape)
                     .drawBehind {
-                        // Resting capsule uses surfaceElevated (UI-MOTION-BLUEPRINT-LOCKED.md:151) so
-                        // inkSecondary over accentSoft achieves 4.91:1 / 4.72:1 / 5.02:1 WCAG 2.1 AA
-                        // across all 3 themes.
-                        drawRect(color = colors.surfaceElevated, size = size)
-                        val fillW = size.width * fraction
-                        if (fillW > 0f) {
-                            drawRect(color = colors.accentSoft, topLeft = Offset.Zero, size = Size(fillW, size.height))
-                            val edgeW = 2.dp.toPx()
-                            drawRect(
-                                color = colors.accentPrimary,
-                                topLeft = Offset((fillW - edgeW).coerceAtLeast(0f), 0f),
-                                size = Size(edgeW, size.height),
+                        // TASK-012D §1.2.2: surfaceControl track, accentSoft fill span from the
+                        // (bi)polar origin, 2.dp accentPrimary value indicator and a center detent.
+                        val trackRadius = CornerRadius(StudioShapeTokens.radiusMd.toPx())
+                        drawRoundRect(color = colors.surfaceControl, cornerRadius = trackRadius)
+                        val (fillStart, fillEnd) =
+                            computeCapsuleFillSpan(value, valueRange, bipolar)
+                        val left = size.width * fillStart
+                        val right = size.width * fillEnd
+                        if (right > left) {
+                            drawRoundRect(
+                                color = colors.accentSoft,
+                                topLeft = Offset(left, 0f),
+                                size = Size(right - left, size.height),
+                                cornerRadius = trackRadius,
+                            )
+                        }
+                        val indicatorW = 2.dp.toPx()
+                        val indicatorX =
+                            (size.width * fraction - indicatorW / 2f)
+                                .coerceIn(0f, (size.width - indicatorW).coerceAtLeast(0f))
+                        drawRoundRect(
+                            color = colors.accentPrimary,
+                            topLeft = Offset(indicatorX, 0f),
+                            size = Size(indicatorW, size.height),
+                            cornerRadius = CornerRadius(indicatorW / 2f),
+                        )
+                        if (bipolar) {
+                            val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f)
+                            val zeroFraction = ((0f - valueRange.start) / span).coerceIn(0f, 1f)
+                            val detentInset = 6.dp.toPx()
+                            drawLine(
+                                color = colors.inkMuted.copy(alpha = 0.70f),
+                                start = Offset(size.width * zeroFraction, detentInset),
+                                end = Offset(size.width * zeroFraction, size.height - detentInset),
+                                strokeWidth = 1.dp.toPx(),
                             )
                         }
                     }.padding(horizontal = 12.dp),
@@ -442,6 +492,7 @@ fun StudioBottomSheet(
     title: String,
     sheetGesturesEnabled: Boolean = true,
     shouldDismissOnBackPress: Boolean = true,
+    maxHeightFraction: Float = 0.55f,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // Full-screen Compose Dialog modal host replacing Material 3 ModalBottomSheet:
@@ -462,7 +513,8 @@ fun StudioBottomSheet(
     val coroutineScope = rememberCoroutineScope()
     val snapBackJobRef = remember { arrayOfNulls<Job>(1) }
     val dismissThresholdPx = with(density) { 96.dp.toPx() }
-    val maxSheetHeight = (configuration.screenHeightDp * 0.88f).dp
+    // TASK-012D §4.1: height-capped compact sheet (no skipPartiallyExpanded full-screen takeover).
+    val maxSheetHeight = (configuration.screenHeightDp * maxHeightFraction.coerceIn(0.30f, 0.75f)).dp
     val sheetNestedScrollConnection =
         remember(dismissThresholdPx, reduceMotion) {
             object : NestedScrollConnection {
@@ -603,8 +655,8 @@ fun StudioBottomSheet(
             ) {
                 val sheetShape =
                     RoundedCornerShape(
-                        topStart = StudioShapeTokens.radiusXl,
-                        topEnd = StudioShapeTokens.radiusXl,
+                        topStart = StudioShapeTokens.radiusLg,
+                        topEnd = StudioShapeTokens.radiusLg,
                     )
                 Column(
                     modifier =
@@ -691,7 +743,7 @@ fun StudioBottomSheet(
                                         }
                                     }
                                 }
-                            }.padding(horizontal = 16.dp, vertical = 8.dp),
+                            }.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(
@@ -701,7 +753,7 @@ fun StudioBottomSheet(
                                 .padding(top = 6.dp, bottom = 4.dp)
                                 .width(36.dp)
                                 .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp))
+                                .clip(RoundedCornerShape(StudioShapeTokens.radiusPill))
                                 .background(colors.inkMuted),
                     )
                     Text(
@@ -722,7 +774,6 @@ fun StudioBottomSheet(
                             content()
                         }
                     }
-                    Spacer(Modifier.height(16.dp))
                 }
             }
         }
@@ -813,8 +864,7 @@ fun ObsidianSegmentedBar(
     Row(
         modifier =
             modifier
-                .background(colors.surfaceChrome, RoundedCornerShape(8.dp))
-                .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
+                .background(colors.surfaceChrome, RoundedCornerShape(StudioShapeTokens.radiusSm))
                 .padding(3.dp)
                 .then(if (equalWeight) Modifier else Modifier.horizontalScroll(rememberScrollState())),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -838,7 +888,7 @@ fun ObsidianSegmentedBar(
                         .then(if (equalWeight) Modifier.weight(1f) else Modifier)
                         .widthIn(min = minTouchTarget)
                         .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                         .background(bg)
                         .semantics {
                             this.selected = selected
@@ -886,7 +936,7 @@ fun ObsidianIconButton(
         modifier =
             modifier
                 .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .padding(8.dp),
         contentAlignment = Alignment.Center,
@@ -913,7 +963,6 @@ fun ObsidianPillBadge(
         modifier
             .clip(shape) // Clip strictly before background/clickable so the ripple is contained.
             .background(colors.glassSurface, shape)
-            .border(1.dp, colors.dividerHairline, shape)
             .padding(horizontal = 10.dp, vertical = 5.dp)
     val clickableMod = if (onClick != null) base.clickable(role = Role.Button, onClick = onClick) else base
     Row(
@@ -976,24 +1025,230 @@ fun PreviewTelemetryPill(
     )
 }
 
+/**
+ * TASK-012D §1.2.3: compact borderless OLED dialog replacing stock Material AlertDialog at all
+ * 13 call sites. Max 360.dp wide, <= 0.52f scrollable body cap, brandless tonal elevation.
+ */
 @Composable
-fun ObsidianDialog(
+fun StudioDialog(
     onDismissRequest: () -> Unit,
     title: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
     text: @Composable (() -> Unit)? = null,
-    confirmButton: @Composable () -> Unit,
+    confirmButton: @Composable (() -> Unit)? = null,
     dismissButton: @Composable (() -> Unit)? = null,
 ) {
     val colors = LocalKinetixColors.current
-    AlertDialog(
+    val configuration = LocalConfiguration.current
+    val maxBodyHeight = (configuration.screenHeightDp * 0.52f).dp
+    val visibleState = remember { MutableTransitionState(false) }
+    LaunchedEffect(Unit) { visibleState.targetState = true }
+    Dialog(
         onDismissRequest = onDismissRequest,
-        containerColor = colors.surfaceChrome,
-        titleContentColor = colors.inkPrimary,
-        textContentColor = colors.inkSecondary,
-        iconContentColor = colors.accentPrimary,
-        title = title,
-        text = text,
-        confirmButton = confirmButton,
-        dismissButton = dismissButton,
-    )
+        properties =
+            DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .semantics { isTraversalGroup = true },
+            contentAlignment = Alignment.Center,
+        ) {
+            AnimatedVisibility(
+                visibleState = visibleState,
+                enter =
+                    fadeIn(
+                        studioMotionSpec(tween(StudioMotion.MEDIUM_MS, easing = StudioMotion.EnterEasing)),
+                    ),
+                exit =
+                    fadeOut(
+                        studioMotionSpec(tween(StudioMotion.SHORT_MS, easing = StudioMotion.ExitEasing)),
+                    ),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .background(colors.scrimModal)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onDismissRequest,
+                            ),
+                )
+            }
+            AnimatedVisibility(
+                visibleState = visibleState,
+                enter =
+                    fadeIn(
+                        studioMotionSpec(tween(StudioMotion.MEDIUM_MS, easing = StudioMotion.EnterEasing)),
+                    ),
+                exit =
+                    fadeOut(
+                        studioMotionSpec(tween(StudioMotion.SHORT_MS, easing = StudioMotion.ExitEasing)),
+                    ),
+            ) {
+                Column(
+                    modifier =
+                        modifier
+                            .widthIn(max = 360.dp)
+                            .fillMaxWidth(0.92f)
+                            .wrapContentHeight()
+                            .clip(RoundedCornerShape(StudioShapeTokens.radiusLg))
+                            .background(colors.surfaceElevated)
+                            .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CompositionLocalProvider(
+                        LocalContentColor provides colors.inkPrimary,
+                        LocalTextStyle provides MaterialTheme.typography.titleMedium,
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .semantics { heading() },
+                        ) {
+                            title()
+                        }
+                    }
+                    if (text != null) {
+                        CompositionLocalProvider(
+                            LocalContentColor provides colors.inkSecondary,
+                            LocalTextStyle provides MaterialTheme.typography.bodyMedium,
+                        ) {
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = maxBodyHeight)
+                                        .verticalScroll(rememberScrollState()),
+                            ) {
+                                text()
+                            }
+                        }
+                    }
+                    if (confirmButton != null || dismissButton != null) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            dismissButton?.invoke()
+                            confirmButton?.invoke()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * TASK-012D §1.2.1: 3-level OLED tonal hierarchy primitive (parent section -> indented child
+ * container -> parameter rows), with a leading tonal rail instead of border boxes.
+ */
+@Composable
+fun StudioCollapsibleSection(
+    title: String,
+    modifier: Modifier = Modifier,
+    initiallyExpanded: Boolean = true,
+    activeCount: Int? = null,
+    statusText: String? = null,
+    active: Boolean = false,
+    trailingActions: (@Composable RowScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = LocalKinetixColors.current
+    var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.sectionGap),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
+                    .background(colors.surfaceChrome)
+                    .padding(
+                        horizontal = StudioDensityTokens.groupPaddingH,
+                        vertical = StudioDensityTokens.groupPaddingV,
+                    ),
+            verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = StudioDensityTokens.parentHeaderMinHeight)
+                        .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
+                        .clickable(role = Role.Button) { expanded = !expanded }
+                        .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = if (expanded) StudioIcons.ArrowDown else StudioIcons.ArrowRight,
+                    contentDescription = null,
+                    tint = colors.inkSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val badgeText = statusText ?: activeCount?.takeIf { it > 0 }?.toString()
+                if (!badgeText.isNullOrBlank()) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .clip(RoundedCornerShape(StudioShapeTokens.radiusPill))
+                                .background(colors.accentSoft)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = badgeText,
+                            color = colors.accentPrimary,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                trailingActions?.invoke(this)
+            }
+            if (expanded) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = StudioDensityTokens.childIndent, top = 6.dp)
+                            .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
+                            .background(colors.surfaceControl)
+                            .drawBehind {
+                                val railW = 2.dp.toPx()
+                                drawRoundRect(
+                                    color = if (active) colors.accentPrimary else colors.dividerHairline,
+                                    size = Size(railW, size.height),
+                                    cornerRadius = CornerRadius(railW / 2f),
+                                )
+                            }.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap),
+                    content = content,
+                )
+            }
+        }
+    }
 }

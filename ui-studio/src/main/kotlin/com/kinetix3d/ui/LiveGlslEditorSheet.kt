@@ -10,7 +10,6 @@
 package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -59,7 +57,9 @@ import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.StudioBottomSheet
+import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 
 /**
  * Pure-UI compile error: line number + message. Defined inside :ui-studio so
@@ -199,7 +199,7 @@ fun LiveGlslEditorSheet(
                         icon = StudioIcons.Close,
                         contentDescription = "Close",
                         onClick = ::dismiss,
-                        minTouchTarget = 44.dp,
+                        minTouchTarget = 48.dp,
                     )
                 }
                 Row(
@@ -233,7 +233,7 @@ fun LiveGlslEditorSheet(
                 // 1-tap horizontal recipe strip above the code editor.
                 if (recipes.isNotEmpty()) {
                     LazyRow(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(recipes, key = { it.id }) { recipe ->
@@ -252,7 +252,7 @@ fun LiveGlslEditorSheet(
 
                 // Quick-symbol accessory row.
                 LazyRow(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(GLSL_SYMBOLS) { symbol ->
@@ -272,17 +272,13 @@ fun LiveGlslEditorSheet(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = codeMinMax.first, max = codeMinMax.second)
-                            .background(LocalKinetixColors.current.canvas, RoundedCornerShape(8.dp))
-                            .border(
-                                1.dp,
-                                if (activeError !=
-                                    null
-                                ) {
-                                    LocalKinetixColors.current.semanticDanger
+                            .background(
+                                if (activeError != null) {
+                                    LocalKinetixColors.current.semanticDanger.copy(alpha = 0.10f)
                                 } else {
-                                    LocalKinetixColors.current.dividerHairline
+                                    LocalKinetixColors.current.canvas
                                 },
-                                RoundedCornerShape(8.dp),
+                                RoundedCornerShape(StudioShapeTokens.radiusMd),
                             ),
                 ) {
                     Row(
@@ -376,32 +372,23 @@ fun LiveGlslEditorSheet(
                         for (ci in 0 until components) {
                             val compLabel =
                                 if (components == 1) param.name else "${param.name}.${"xyzw".getOrElse(ci) { 'x' }}"
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = compLabel,
-                                    color = LocalKinetixColors.current.inkSecondary,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.width(110.dp),
-                                )
-                                Slider(
-                                    value = values.getOrElse(ci) { 0f }.coerceIn(param.min, param.max),
-                                    onValueChange = { newVal ->
-                                        val updated = values.copyOf()
-                                        updated[ci] = newVal
-                                        paramValues = paramValues + (param.name to updated)
-                                        previewState.value(param.name, updated)
-                                    },
-                                    onValueChangeFinished = {
-                                        val latest = paramValues[param.name] ?: values
-                                        commitState.value(param.name, latest.copyOf())
-                                    },
-                                    valueRange = param.min..param.max,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
+                            StudioCapsuleSlider(
+                                label = compLabel,
+                                value = values.getOrElse(ci) { 0f }.coerceIn(param.min, param.max),
+                                valueRange = param.min..param.max,
+                                formattedValue = "%.3f".format(values.getOrElse(ci) { 0f }),
+                                onValueChange = { newVal ->
+                                    val updated = values.copyOf()
+                                    updated[ci] = newVal
+                                    paramValues = paramValues + (param.name to updated)
+                                    previewState.value(param.name, updated)
+                                },
+                                onValueChangeFinished = {
+                                    val latest = paramValues[param.name] ?: values
+                                    commitState.value(param.name, latest.copyOf())
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
@@ -438,6 +425,7 @@ fun LiveGlslEditorSheet(
             onDismiss = ::dismiss,
             title = title,
             sheetGesturesEnabled = gesturesEnabled,
+            maxHeightFraction = 0.55f,
         ) {
             Box(modifier = modifier) { content() }
         }
@@ -465,10 +453,9 @@ private fun GlslRecipeChip(
     Box(
         modifier =
             Modifier
-                .defaultMinSize(minHeight = 44.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .defaultMinSize(minHeight = 48.dp)
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .background(LocalKinetixColors.current.surfaceControl)
-                .border(1.dp, LocalKinetixColors.current.accentPrimary, RoundedCornerShape(8.dp))
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -494,9 +481,10 @@ private fun GlslErrorBanner(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .background(LocalKinetixColors.current.semanticDanger.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
-                .border(1.dp, LocalKinetixColors.current.semanticDanger, RoundedCornerShape(8.dp))
-                .padding(8.dp),
+                .background(
+                    LocalKinetixColors.current.semanticDanger.copy(alpha = 0.16f),
+                    RoundedCornerShape(StudioShapeTokens.radiusMd),
+                ).padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
@@ -537,17 +525,9 @@ private fun GlslActionButton(
         modifier =
             modifier
                 .defaultMinSize(minHeight = minTouchTarget)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .background(
                     if (accent) LocalKinetixColors.current.accentPrimary else LocalKinetixColors.current.surfaceControl,
-                ).border(
-                    1.dp,
-                    if (accent) {
-                        LocalKinetixColors.current.accentPrimary
-                    } else {
-                        LocalKinetixColors.current.dividerHairline
-                    },
-                    RoundedCornerShape(8.dp),
                 ).clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,

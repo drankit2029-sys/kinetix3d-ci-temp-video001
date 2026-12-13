@@ -99,10 +99,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kinetix3d.model.AudioClipPayload
 import com.kinetix3d.model.ClipNode
 import com.kinetix3d.model.CompositionGraph
 import com.kinetix3d.model.PolygonClipPayload
 import com.kinetix3d.model.PreCompClipPayload
+import com.kinetix3d.model.Stage3DAndSimSchemas
 import com.kinetix3d.model.TextClipPayload
 import com.kinetix3d.model.TimelineMarker
 import com.kinetix3d.model.TrackType
@@ -113,6 +115,7 @@ import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianProPalette
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import com.kinetix3d.ui.theme.StudioThemePalette
 import com.kinetix3d.ui.theme.studioSurfaceClickable
 import com.kinetix3d.ui.theme.studioTimecodeStyle
 import kotlinx.coroutines.flow.collect
@@ -131,6 +134,39 @@ private val ClipColors =
         ObsidianProPalette.trackAudio, // audio
     )
 
+/**
+ * TASK-012D §5.2: semantic timeline clip tone. Public because the public
+ * [TimelineClipUi] exposes it; the fill color resolves dynamically from
+ * [LocalKinetixColors] so Graphite Mono renders true achromatic tracks.
+ */
+enum class TimelineTrackTone {
+    VIDEO,
+    STAGE_3D,
+    FX,
+    AUDIO,
+}
+
+/** Maps the persisted [TrackType] onto the semantic tone family. */
+fun timelineTrackToneFor(type: TrackType): TimelineTrackTone =
+    when (type) {
+        TrackType.VIDEO -> TimelineTrackTone.VIDEO
+        TrackType.AUDIO -> TimelineTrackTone.AUDIO
+        TrackType.FOLDER -> TimelineTrackTone.FX
+    }
+
+/** 3-theme track fill for one tone (non-composable so draw scopes can read it). */
+fun TimelineTrackTone.colorFor(colors: StudioThemePalette): Color =
+    when (this) {
+        TimelineTrackTone.VIDEO -> colors.trackVideo
+        TimelineTrackTone.STAGE_3D -> colors.track3d
+        TimelineTrackTone.FX -> colors.trackFx
+        TimelineTrackTone.AUDIO -> colors.trackAudio
+    }
+
+/** 3-theme track fill resolved from the active composition local. */
+@Composable
+fun TimelineTrackTone.resolveColor(): Color = colorFor(LocalKinetixColors.current)
+
 data class TimelineClipUi(
     val id: String,
     val label: String,
@@ -144,6 +180,7 @@ data class TimelineClipUi(
     val assetDurationUs: Long = 0L,
     val reversed: Boolean = false,
     val isFreezeFrame: Boolean = false,
+    val tone: TimelineTrackTone = TimelineTrackTone.VIDEO,
 )
 
 data class TimelineTrackUi(
@@ -208,6 +245,7 @@ fun CompositionGraph.toTimelineProjectUi(
     val duration = durationUs().coerceAtLeast(1_000_000L)
     val tracksUi =
         tracks.mapIndexed { index, track ->
+            val baseTone = timelineTrackToneFor(track.type)
             val clipsUi =
                 clips.values
                     .filter { it.trackId == track.trackId }
@@ -226,6 +264,7 @@ fun CompositionGraph.toTimelineProjectUi(
                             assetDurationUs = clip.assetId?.let { mediaNamesAssetDuration[it] } ?: 0L,
                             reversed = clip.reversed,
                             isFreezeFrame = clip.sourceOutUs <= clip.sourceInUs,
+                            tone = refineTimelineTrackTone(baseTone, index, clip),
                         )
                     }
             TimelineTrackUi(
@@ -244,6 +283,38 @@ fun CompositionGraph.toTimelineProjectUi(
         fps = settings.fps,
     )
 }
+
+private fun refineTimelineTrackTone(
+    base: TimelineTrackTone,
+    trackIndex: Int,
+    clip: ClipNode,
+): TimelineTrackTone =
+    when {
+        base == TimelineTrackTone.AUDIO -> {
+            TimelineTrackTone.AUDIO
+        }
+
+        clip.payload is AudioClipPayload -> {
+            TimelineTrackTone.AUDIO
+        }
+
+        base != TimelineTrackTone.VIDEO -> {
+            base
+        }
+
+        clip.nodeGraph.nodes.values
+            .any { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID } -> {
+            TimelineTrackTone.STAGE_3D
+        }
+
+        trackIndex == 0 -> {
+            TimelineTrackTone.VIDEO
+        }
+
+        else -> {
+            TimelineTrackTone.FX
+        }
+    }
 
 private fun clipLabel(
     clip: ClipNode,
@@ -651,7 +722,6 @@ fun TimelinePanel(
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(colors.surfaceControl, RoundedCornerShape(10.dp))
-                        .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                         .semantics { contentDescription = description }
                         .clickable(role = Role.Button) {
                             if (isPlaying) onPlayingChange(false)
@@ -701,7 +771,6 @@ fun TimelinePanel(
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(pillColor, RoundedCornerShape(999.dp))
-                        .border(1.dp, colors.dividerHairline, RoundedCornerShape(999.dp))
                         .semantics { contentDescription = description }
                         .clickable(role = Role.Button) { onClick() }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -732,7 +801,6 @@ fun TimelinePanel(
                         .size(size)
                         .clip(RoundedCornerShape(10.dp))
                         .background(colors.surfaceControl, RoundedCornerShape(10.dp))
-                        .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                         .clickable { onAddTrack?.invoke(type) }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center,
@@ -1002,8 +1070,7 @@ fun TimelinePanel(
                                             .background(
                                                 if (rippleMode) colors.accentPrimary else colors.surfaceControl,
                                                 RoundedCornerShape(999.dp),
-                                            ).border(1.dp, colors.dividerHairline, RoundedCornerShape(999.dp))
-                                            .semantics {
+                                            ).semantics {
                                                 contentDescription =
                                                     if (rippleMode) "Ripple mode on" else "Ripple mode off"
                                             }.clickable(role = Role.Button) { onToggleRippleMode() }
@@ -1034,8 +1101,7 @@ fun TimelinePanel(
                                             .background(
                                                 if (syncLock) colors.accentPrimary else colors.surfaceControl,
                                                 RoundedCornerShape(999.dp),
-                                            ).border(1.dp, colors.dividerHairline, RoundedCornerShape(999.dp))
-                                            .semantics {
+                                            ).semantics {
                                                 contentDescription = if (syncLock) "Sync lock on" else "Sync lock off"
                                             }.clickable(role = Role.Button) { onToggleSyncLock() }
                                             .padding(
@@ -1071,7 +1137,6 @@ fun TimelinePanel(
                                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(colors.surfaceControl, RoundedCornerShape(10.dp))
-                                                .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                                                 .semantics { contentDescription = "Step back 1 frame" }
                                                 .clickable(role = Role.Button) {
                                                     if (isPlaying) onPlayingChange(false)
@@ -1123,7 +1188,6 @@ fun TimelinePanel(
                                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(colors.surfaceControl, RoundedCornerShape(10.dp))
-                                                .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                                                 .semantics { contentDescription = "Step forward 1 frame" }
                                                 .clickable(role = Role.Button) {
                                                     if (isPlaying) onPlayingChange(false)
@@ -1180,7 +1244,7 @@ fun TimelinePanel(
                                                     shape = RoundedCornerShape(999.dp),
                                                     containerColor = colors.surfaceControl,
                                                     borderWidth = 1.dp,
-                                                    borderColor = colors.dividerHairline,
+                                                    borderColor = Color.Transparent,
                                                     enabled = enabled,
                                                     onClick = onClick,
                                                 ).padding(horizontal = 10.dp),
@@ -1217,7 +1281,7 @@ fun TimelinePanel(
                                                             shape = RoundedCornerShape(999.dp),
                                                             containerColor = colors.surfaceControl,
                                                             borderWidth = 1.dp,
-                                                            borderColor = colors.dividerHairline,
+                                                            borderColor = Color.Transparent,
                                                             onClick = { onOpenMask() },
                                                         ).semantics { contentDescription = "Timeline Mask" }
                                                         .padding(horizontal = 10.dp),
@@ -1331,7 +1395,6 @@ fun TimelinePanel(
                                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(colors.surfaceControl, RoundedCornerShape(10.dp))
-                                            .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                                             .clickable { onAddTrack(type) }
                                             .padding(horizontal = 12.dp, vertical = 6.dp),
                                     contentAlignment = Alignment.Center,
@@ -1400,7 +1463,7 @@ fun TimelinePanel(
                                             shape = RoundedCornerShape(999.dp),
                                             containerColor = colors.surfaceControl,
                                             borderWidth = 1.dp,
-                                            borderColor = colors.dividerHairline,
+                                            borderColor = Color.Transparent,
                                             enabled = enabled,
                                             onClick = onClick,
                                         ).padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1984,8 +2047,8 @@ private fun TrackStatePill(
     Box(
         modifier =
             Modifier
-                .clip(RoundedCornerShape(4.dp))
-                .background(color, RoundedCornerShape(4.dp))
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
+                .background(color, RoundedCornerShape(StudioShapeTokens.radiusSm))
                 .padding(horizontal = 4.dp, vertical = 1.dp),
     ) {
         Text(
@@ -2755,8 +2818,9 @@ private fun TimelineStaticTracksLayer(
                     val rectBottom = top + trackPx - 4f
                     val clipW = (right - left - 2f).coerceAtLeast(2f)
                     val clipH = (rectBottom - rectTop).coerceAtLeast(1f)
+                    val clipToneColor = clip.tone.colorFor(colors)
                     drawRoundRect(
-                        color = clip.color,
+                        color = clipToneColor,
                         topLeft = Offset(left + 1f, rectTop),
                         size = Size(clipW, clipH),
                         cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
@@ -2764,7 +2828,7 @@ private fun TimelineStaticTracksLayer(
                     // 2.dp bright top accent stripe
                     drawRoundRect(
                         color =
-                            clip.color.copy(alpha = 1f).let {
+                            clipToneColor.copy(alpha = 1f).let {
                                 Color(
                                     minOf(1f, it.red + 0.25f),
                                     minOf(
@@ -3082,7 +3146,6 @@ private fun TimecodeBadge(
                 .semantics(mergeDescendants = true) {}
                 .testTag("timeline_timecode_badge")
                 .background(colors.surfaceElevated, RoundedCornerShape(6.dp))
-                .border(1.dp, colors.dividerHairline, RoundedCornerShape(6.dp))
                 .padding(
                     horizontal = if (compactChrome || narrowPortrait) 6.dp else 10.dp,
                     vertical = if (compactChrome) 2.dp else 5.dp,

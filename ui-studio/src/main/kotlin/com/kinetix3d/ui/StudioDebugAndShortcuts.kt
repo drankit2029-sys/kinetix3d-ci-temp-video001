@@ -138,12 +138,13 @@ import com.kinetix3d.render.glsl.GlslSandboxValidator
 import com.kinetix3d.render.glsl.GlslValidationResult
 import com.kinetix3d.ui.state.NodeGraphCoordinator
 import com.kinetix3d.ui.state.StudioStateHolder
-import com.kinetix3d.ui.theme.ObsidianDialog
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioThemeId
+import com.kinetix3d.ui.workspace.WorkspacePaneType
+import com.kinetix3d.ui.workspace.classifyWorkspaceFormFactor
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.CoroutineScope
@@ -223,6 +224,7 @@ internal fun dismissAllModals(holder: StudioStateHolder) {
     holder.showStarterTemplatesState.value = false
     holder.showPermissionsHubState.value = false
     holder.showOssLicensesState.value = false
+    holder.showSaveWorkspacePresetDialogState.value = false
 }
 
 @Composable
@@ -260,11 +262,87 @@ internal fun StudioDebugAutomationEffect(
                 ?.getStringExtra("kinetix_debug_theme")
                 ?.let { key -> currentOnDebugThemeSelect(StudioThemeId.fromStorageKey(key)) }
         }
+
+        fun applyBspIntent(intent: android.content.Intent?) {
+            if (!isDebuggable || intent == null) return
+            val controller = holder.bspController
+            // The controller boots at STANDARD_PORTRAIT and only adopts the real
+            // form factor on the first layout pass; debug intents must mutate the
+            // same tree the renderer will classify, not the startup placeholder.
+            val configuration = dbgAutomationContext.resources.configuration
+            val classifiedFormFactor =
+                classifyWorkspaceFormFactor(configuration.screenWidthDp, configuration.screenHeightDp)
+            if (controller.formFactorState.value != classifiedFormFactor) {
+                controller.onFormFactorChanged(classifiedFormFactor)
+            }
+            if (intent.getBooleanExtra("kinetix_bsp_reset", false)) {
+                controller.resetLayout()
+            }
+            intent.getStringExtra("kinetix_bsp_swap")?.let { spec ->
+                val parts = spec.split(":", limit = 2)
+                if (parts.size == 2) {
+                    WorkspacePaneType.entries
+                        .firstOrNull { it.name == parts[1] }
+                        ?.let { controller.swapPaneType(parts[0], it) }
+                }
+            }
+            intent.getStringExtra("kinetix_bsp_ratio")?.let { spec ->
+                val parts = spec.split(":", limit = 2)
+                val ratio = parts.getOrNull(1)?.toFloatOrNull()
+                if (parts.isNotEmpty() && ratio != null) {
+                    controller.updateLiveSashRatio(parts[0], ratio)
+                    controller.commitSashRatio(parts[0])
+                }
+            }
+            intent.getStringExtra("kinetix_bsp_preset_save")?.let { controller.saveCustomPreset(it) }
+            intent.getStringExtra("kinetix_bsp_preset_apply")?.let { controller.applyCustomPreset(it) }
+            intent.getStringExtra("kinetix_bsp_preset_delete")?.let { controller.deleteCustomPreset(it) }
+            if (intent.getBooleanExtra("kinetix_bsp_split", false)) {
+                controller.focusedPaneIdState.value?.let { controller.splitPane(it) }
+            }
+            if (intent.getBooleanExtra("kinetix_bsp_join", false)) {
+                controller.focusedPaneIdState.value?.let { controller.joinPane(it) }
+            }
+            intent.getStringExtra("kinetix_debug_lower_deck")?.let { deck ->
+                val pane =
+                    when (deck.lowercase(java.util.Locale.US)) {
+                        "fx" -> WorkspacePaneType.INSPECTOR_FX
+                        "audio" -> WorkspacePaneType.AUDIO_MIXER
+                        "media" -> WorkspacePaneType.MEDIA_POOL
+                        "timeline" -> WorkspacePaneType.TIMELINE
+                        else -> null
+                    }
+                pane?.let { controller.setPortraitBottomPaneType(it) }
+            }
+            if (intent.getBooleanExtra("kinetix_debug_open_settings", false)) {
+                holder.showSettingsState.value = true
+            }
+            if (intent.getBooleanExtra("kinetix_debug_select_first_clip", false)) {
+                val firstClipId =
+                    holder.timeline.demoState
+                        .activeComposition()
+                        .clips.keys
+                        .firstOrNull()
+                        ?: run {
+                            TextClipFactory.appendTextClip(holder, holder.playheadUsState.longValue)
+                            holder.timeline.demoState
+                                .activeComposition()
+                                .clips.keys
+                                .firstOrNull()
+                        }
+                holder.selectedClipIdState.value = firstClipId
+            }
+            if (intent.getBooleanExtra("kinetix_debug_autoplay", false)) {
+                holder.playback.isPlayingState.value = true
+            }
+        }
         val activity = dbgAutomationContext as? androidx.activity.ComponentActivity
         applyDebugTheme((dbgAutomationContext as? android.app.Activity)?.intent)
+        applyBspIntent((dbgAutomationContext as? android.app.Activity)?.intent)
         val listener =
             androidx.core.util.Consumer<android.content.Intent> { newIntent ->
                 applyDebugTheme(newIntent)
+                applyBspIntent(newIntent)
             }
         activity?.addOnNewIntentListener(listener)
         onDispose {

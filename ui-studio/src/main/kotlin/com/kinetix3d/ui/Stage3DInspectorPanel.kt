@@ -8,12 +8,8 @@
 package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -21,12 +17,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -40,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -56,11 +48,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
-import com.kinetix3d.ui.theme.StudioCard
+import com.kinetix3d.ui.theme.StudioCapsuleSlider
+import com.kinetix3d.ui.theme.StudioCollapsibleSection
+import com.kinetix3d.ui.theme.StudioDensityTokens
 import com.kinetix3d.ui.theme.StudioIcons
-import com.kinetix3d.ui.theme.StudioSliderTouchBox
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioSurfaceClickable
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Hoisted inspector values for the 3D stage. */
@@ -135,15 +128,12 @@ fun Stage3DInspectorPanel(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        StudioCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SectionLabel("STAGE 3D")
-                Spacer(Modifier.weight(1f))
-                ObsidianPillBadge(
-                    text = if (isTier3) "TIER-3" else "TIER-1",
-                    statusColor = if (isTier3) colors.semanticWarn else colors.accentPrimary,
-                )
-            }
+        StudioCollapsibleSection(
+            title = "STAGE 3D",
+            initiallyExpanded = true,
+            statusText = if (isTier3) "TIER-3" else "TIER-1",
+            active = true,
+        ) {
             if (loadedModelName != null) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -159,9 +149,8 @@ fun Stage3DInspectorPanel(
                         overflow = TextOverflow.Ellipsis,
                         modifier =
                             Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                                 .background(colors.surfaceControl)
-                                .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                     Box(
@@ -171,11 +160,10 @@ fun Stage3DInspectorPanel(
                                 .semantics(mergeDescendants = true) {
                                     contentDescription = "Replace GLB 3D model"
                                 }.testTag("stage3d_replace_glb")
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                                 .background(colors.surfaceControl)
-                                .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
                                 .studioSurfaceClickable(
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                                     role = Role.Button,
                                     onClick = onImportGlb,
                                 ).padding(horizontal = 10.dp, vertical = 8.dp),
@@ -198,11 +186,10 @@ fun Stage3DInspectorPanel(
                                     .semantics(mergeDescendants = true) {
                                         contentDescription = "Clear GLB 3D model"
                                     }.testTag("stage3d_clear_glb")
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                                     .background(colors.surfaceControl)
-                                    .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
                                     .studioSurfaceClickable(
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                                         role = Role.Button,
                                         onClick = onRemoveGlb,
                                     ).padding(horizontal = 10.dp, vertical = 8.dp),
@@ -228,11 +215,10 @@ fun Stage3DInspectorPanel(
                             .semantics(mergeDescendants = true) {
                                 contentDescription = "Import GLB 3D model"
                             }.testTag("stage3d_import_glb")
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                             .background(colors.surfaceControl)
-                            .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
                             .studioSurfaceClickable(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                                 role = Role.Button,
                                 onClick = onImportGlb,
                             ).padding(horizontal = 10.dp, vertical = 8.dp),
@@ -279,11 +265,10 @@ fun Stage3DInspectorPanel(
                                 .semantics(mergeDescendants = true) {
                                     contentDescription = "Dismiss 3D model error"
                                 }.testTag("stage3d_dismiss_glb_error")
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                                 .background(colors.surfaceControl)
-                                .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
                                 .studioSurfaceClickable(
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                                     role = Role.Button,
                                     onClick = onDismissGlbError,
                                 ).padding(horizontal = 10.dp, vertical = 8.dp),
@@ -308,10 +293,12 @@ fun Stage3DInspectorPanel(
                         .semantics(mergeDescendants = true) {
                             contentDescription = "Reset 3D stage camera"
                         }.testTag("stage3d_reset_camera")
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                         .background(colors.surfaceControl)
-                        .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
-                        .studioSurfaceClickable(shape = RoundedCornerShape(8.dp), role = Role.Button) {
+                        .studioSurfaceClickable(
+                            shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
+                            role = Role.Button,
+                        ) {
                             val defaults = Stage3DInspectorState()
                             update(defaults)
                             currentOnStateCommit(defaults)
@@ -330,54 +317,46 @@ fun Stage3DInspectorPanel(
             }
         }
 
-        StudioCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+        StudioCollapsibleSection(
+            title = "CAMERA",
+            initiallyExpanded = false,
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
+                        .background(if (hasCameraKeyframes) colors.accentPrimary else colors.surfaceControl)
+                        .studioSurfaceClickable(
+                            shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
+                            role = Role.Button,
+                            onClick = onKeyCamera,
+                        ).semantics {
+                            contentDescription = "Insert 3D camera keyframe"
+                            stateDescription = if (hasCameraKeyframes) "Keyframed" else "Not keyframed"
+                        }.padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                SectionLabel("CAMERA")
-                Box(
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (hasCameraKeyframes) colors.accentPrimary else colors.surfaceControl)
-                            .border(
-                                width = if (hasCameraKeyframes) 2.dp else 1.dp,
-                                color = if (hasCameraKeyframes) colors.accentPrimary else colors.dividerHairline,
-                                shape = RoundedCornerShape(8.dp),
-                            ).studioSurfaceClickable(
-                                shape = RoundedCornerShape(8.dp),
-                                role = Role.Button,
-                                onClick = onKeyCamera,
-                            ).semantics {
-                                contentDescription = "Insert 3D camera keyframe"
-                                stateDescription = if (hasCameraKeyframes) "Keyframed" else "Not keyframed"
-                            }.padding(horizontal = 10.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (hasCameraKeyframes) {
-                            Icon(
-                                imageVector = StudioIcons.KeyframeDiamond,
-                                contentDescription = null,
-                                tint = colors.onAccent,
-                                modifier = Modifier.size(12.dp),
-                            )
-                        }
-                        Text(
-                            text = "Key Camera",
-                            color = if (hasCameraKeyframes) colors.onAccent else colors.inkPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
+                    if (hasCameraKeyframes) {
+                        Icon(
+                            imageVector = StudioIcons.KeyframeDiamond,
+                            contentDescription = null,
+                            tint = colors.onAccent,
+                            modifier = Modifier.size(12.dp),
                         )
                     }
+                    Text(
+                        text = "Key Camera",
+                        color = if (hasCameraKeyframes) colors.onAccent else colors.inkPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
             InspectorSliderRow(
@@ -388,7 +367,6 @@ fun Stage3DInspectorPanel(
                 onValueChange = { update(state.copy(fovDeg = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
-                minTouchTarget = touchTarget,
             )
             InspectorSliderRow(
                 label = "Near",
@@ -398,7 +376,6 @@ fun Stage3DInspectorPanel(
                 onValueChange = { update(state.copy(nearPlane = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
-                minTouchTarget = touchTarget,
             )
             InspectorSliderRow(
                 label = "Far",
@@ -408,7 +385,6 @@ fun Stage3DInspectorPanel(
                 onValueChange = { update(state.copy(farPlane = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
-                minTouchTarget = touchTarget,
             )
             InspectorSliderRow(
                 label = "Aperture",
@@ -418,19 +394,14 @@ fun Stage3DInspectorPanel(
                 onValueChange = { update(state.copy(aperture = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
-                minTouchTarget = touchTarget,
             )
         }
 
-        StudioCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SectionLabel("PBR LIGHT RIG")
-                Spacer(Modifier.weight(1f))
-                ObsidianPillBadge(
-                    text = if (state.autoIbl) "AUTO-IBL" else "MANUAL IBL",
-                    statusColor = if (state.autoIbl) colors.accentPrimary else colors.inkMuted,
-                )
-            }
+        StudioCollapsibleSection(
+            title = "PBR LIGHT RIG",
+            initiallyExpanded = false,
+            statusText = if (state.autoIbl) "AUTO-IBL" else "MANUAL IBL",
+        ) {
             InspectorSliderRow(
                 label = "Key",
                 valueText = "${(state.keyLight * 100).roundToInt()}%",
@@ -439,7 +410,6 @@ fun Stage3DInspectorPanel(
                 onValueChange = { update(state.copy(keyLight = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
-                minTouchTarget = touchTarget,
             )
             InspectorSliderRow(
                 label = "Fill",
@@ -449,7 +419,6 @@ fun Stage3DInspectorPanel(
                 onValueChange = { update(state.copy(fillLight = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
-                minTouchTarget = touchTarget,
             )
             InspectorSliderRow(
                 label = "Rim",
@@ -459,7 +428,6 @@ fun Stage3DInspectorPanel(
                 onValueChange = { update(state.copy(rimLight = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
-                minTouchTarget = touchTarget,
             )
             InspectorSliderRow(
                 label = "IBL Intensity",
@@ -469,7 +437,6 @@ fun Stage3DInspectorPanel(
                 onValueChange = { update(state.copy(iblIntensity = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
-                minTouchTarget = touchTarget,
             )
             InspectorToggleRow(
                 label = "Auto-IBL probe",
@@ -483,14 +450,11 @@ fun Stage3DInspectorPanel(
             )
         }
 
-        StudioCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { SectionLabel("TRANSPARENCY") }
-                ObsidianPillBadge(
-                    text = if (effectiveWboit) "WBOIT" else "TIER-3 DEPTH-SORT",
-                    statusColor = if (effectiveWboit) colors.accentPrimary else colors.semanticWarn,
-                )
-            }
+        StudioCollapsibleSection(
+            title = "TRANSPARENCY",
+            initiallyExpanded = false,
+            statusText = if (effectiveWboit) "WBOIT" else "TIER-3 DEPTH-SORT",
+        ) {
             InspectorToggleRow(
                 label = "WBOIT (weighted blended OIT)",
                 checked = effectiveWboit,
@@ -513,21 +477,6 @@ fun Stage3DInspectorPanel(
 }
 
 @Composable
-private fun SectionLabel(text: String) {
-    val colors = LocalKinetixColors.current
-    Text(
-        text = text,
-        color = colors.inkSecondary,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.8.sp,
-        maxLines = 1,
-        softWrap = false,
-        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-    )
-}
-
-@Composable
 private fun InspectorToggleRow(
     label: String,
     checked: Boolean,
@@ -542,9 +491,9 @@ private fun InspectorToggleRow(
             Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = minTouchTarget)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .studioSurfaceClickable(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                     minTouchH = minTouchTarget,
                     enabled = enabled,
                     role = Role.Switch,
@@ -581,142 +530,20 @@ private fun InspectorSliderRow(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit = {},
     onDragStateChanged: (Boolean) -> Unit = {},
-    minTouchTarget: Dp,
 ) {
-    val colors = LocalKinetixColors.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text = label, color = colors.inkPrimary, fontSize = 12.sp)
-            Spacer(Modifier.weight(1f))
-            ObsidianPillBadge(text = valueText)
-        }
-        InspectorSlider(
-            value = value,
-            valueRange = valueRange,
-            onValueChange = onValueChange,
-            onValueChangeFinished = onValueChangeFinished,
-            onDragStateChanged = onDragStateChanged,
-            minTouchTarget = minTouchTarget,
-        )
-    }
-}
-
-@Composable
-private fun InspectorSlider(
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit,
-    onValueChangeFinished: () -> Unit = {},
-    onDragStateChanged: (Boolean) -> Unit = {},
-    minTouchTarget: Dp,
-) {
-    val colors = LocalKinetixColors.current
-    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
-    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-    val currentOnValueChange by rememberUpdatedState(onValueChange)
-    val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
-    val currentOnDragStateChanged by rememberUpdatedState(onDragStateChanged)
-    StudioSliderTouchBox(
-        minHeight = minTouchTarget,
+    StudioCapsuleSlider(
+        label = label,
+        value = value,
+        valueRange = valueRange,
+        formattedValue = valueText,
+        onValueChange = { next ->
+            onDragStateChanged(true)
+            onValueChange(next)
+        },
+        onValueChangeFinished = {
+            onDragStateChanged(false)
+            onValueChangeFinished()
+        },
         modifier = Modifier.fillMaxWidth(),
-        scrubPointerModifier =
-            Modifier.pointerInput(valueRange) {
-                awaitEachGesture {
-                    if (size.width <= 0) return@awaitEachGesture
-                    val widthPx = size.width.toFloat()
-                    var enteredDrag = false
-                    try {
-                        val down = awaitFirstDown(requireUnconsumed = true)
-                        if (down.isConsumed) return@awaitEachGesture
-
-                        fun emit(x: Float) {
-                            val raw = valueRange.start + (x / widthPx).coerceIn(0f, 1f) * span
-                            currentOnValueChange(raw.coerceIn(valueRange.start, valueRange.endInclusive))
-                        }
-                        var isHorizontalDrag = false
-                        var finished = false
-                        val touchSlopPx = viewConfiguration.touchSlop
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            val dx = change.position.x - down.position.x
-                            val dy = change.position.y - down.position.y
-                            if (!isHorizontalDrag) {
-                                // Vertical intent wins: exit without consuming,
-                                // emitting, or entering drag state so the parent
-                                // verticalScroll is never trapped.
-                                if (abs(dy) > abs(dx) && abs(dy) > touchSlopPx) {
-                                    break
-                                }
-                                if (abs(dx) >= abs(dy) && abs(dx) > touchSlopPx) {
-                                    if (change.isConsumed) break
-                                    isHorizontalDrag = true
-                                    enteredDrag = true
-                                    // FIX-005: block external `initial` sync for the gesture.
-                                    currentOnDragStateChanged(true)
-                                    down.consume()
-                                    change.consume()
-                                    emit(change.position.x)
-                                    continue
-                                }
-                                if (!change.pressed) {
-                                    // Clean tap release within touchSlop.
-                                    if (change.isConsumed) break
-                                    enteredDrag = true
-                                    currentOnDragStateChanged(true)
-                                    down.consume()
-                                    change.consume()
-                                    emit(down.position.x)
-                                    currentOnValueChangeFinished()
-                                    finished = true
-                                    break
-                                }
-                                // Gesture intent not yet disambiguated: keep awaiting.
-                            } else {
-                                if (!change.pressed) break
-                                if (change.isConsumed) break
-                                change.consume()
-                                emit(change.position.x)
-                            }
-                        }
-                        // Horizontal drag release: commit once with latest.
-                        if (isHorizontalDrag && !finished) {
-                            currentOnValueChangeFinished()
-                        }
-                    } finally {
-                        if (enteredDrag) {
-                            currentOnDragStateChanged(false)
-                        }
-                    }
-                }
-            },
-    ) {
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .background(colors.dividerHairline, RoundedCornerShape(2.dp)),
-            )
-            Box(
-                Modifier
-                    .fillMaxWidth(fraction)
-                    .height(4.dp)
-                    .background(colors.accentPrimary, RoundedCornerShape(2.dp)),
-            )
-            Box(
-                Modifier
-                    .offset {
-                        IntOffset(
-                            x = (maxWidth.toPx() * fraction - 7.dp.toPx()).roundToInt(),
-                            y = 0,
-                        )
-                    }.size(14.dp)
-                    .background(colors.accentPrimary, CircleShape),
-            )
-        }
-    }
+    )
 }

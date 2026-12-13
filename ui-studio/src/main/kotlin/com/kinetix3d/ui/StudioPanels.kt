@@ -5,24 +5,12 @@
 
 package com.kinetix3d.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -30,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.render.RenderStats
 import com.kinetix3d.ui.theme.LocalKinetixColors
-import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioCard
 import java.util.Locale
@@ -47,7 +34,7 @@ fun RenderStatsBadge(
                 "${String.format(Locale.US, "%.1f", stats.frameMillis)} ms · " +
                 "${stats.tiles} tiles ${stats.format}",
         color = LocalKinetixColors.current.inkSecondary,
-        fontSize = 11.sp,
+        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
         modifier = modifier,
     )
 }
@@ -60,7 +47,7 @@ fun StudioSectionTitle(
     Text(
         text = text.uppercase(Locale.US),
         color = LocalKinetixColors.current.inkSecondary,
-        fontSize = 10.sp,
+        style = MaterialTheme.typography.labelSmall,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.8.sp,
         modifier = modifier,

@@ -15,7 +15,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +34,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -54,11 +54,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.GraphNode
 import com.kinetix3d.model.KinetixOperatorCatalog
 import com.kinetix3d.model.NodeBreakdownFormatter
@@ -77,6 +75,7 @@ import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentMap
 
@@ -280,6 +279,7 @@ fun PresetShareCardSheet(
         onDismiss = ::dismiss,
         title = "Preset share card",
         sheetGesturesEnabled = screenHeightDp >= 500,
+        maxHeightFraction = 0.55f,
     ) {
         Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (screenHeightDp < 500) {
@@ -293,8 +293,7 @@ fun PresetShareCardSheet(
                     Text(
                         text = "Preset share card",
                         color = LocalKinetixColors.current.inkPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
@@ -349,7 +348,7 @@ fun PresetShareCardSheet(
                                 Text(
                                     text = "Scan to import this preset",
                                     color = LocalKinetixColors.current.inkSecondary,
-                                    fontSize = 11.sp,
+                                    style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
                                     softWrap = false,
                                 )
@@ -394,19 +393,15 @@ fun PresetShareCardSheet(
                                     Modifier
                                         .fillMaxWidth()
                                         .background(
-                                            LocalKinetixColors.current.surfaceElevated,
-                                            RoundedCornerShape(8.dp),
-                                        ).border(
-                                            1.dp,
-                                            LocalKinetixColors.current.dividerHairline,
-                                            RoundedCornerShape(8.dp),
+                                            LocalKinetixColors.current.surfaceControl,
+                                            RoundedCornerShape(StudioShapeTokens.radiusMd),
                                         ).padding(10.dp),
                             ) {
                                 SelectionContainer {
                                     Text(
                                         text = state.shareUrl,
                                         color = LocalKinetixColors.current.inkPrimary,
-                                        fontSize = 11.sp,
+                                        style = MaterialTheme.typography.bodySmall,
                                         maxLines = 4,
                                     )
                                 }
@@ -415,7 +410,7 @@ fun PresetShareCardSheet(
                                 Text(
                                     text = err,
                                     color = LocalKinetixColors.current.semanticDanger,
-                                    fontSize = 11.sp,
+                                    style = MaterialTheme.typography.bodySmall,
                                     maxLines = 2,
                                 )
                             }
@@ -460,19 +455,15 @@ fun PresetShareCardSheet(
                                     Modifier
                                         .fillMaxWidth()
                                         .background(
-                                            LocalKinetixColors.current.surfaceElevated,
-                                            RoundedCornerShape(8.dp),
-                                        ).border(
-                                            1.dp,
-                                            LocalKinetixColors.current.dividerHairline,
-                                            RoundedCornerShape(8.dp),
+                                            LocalKinetixColors.current.surfaceControl,
+                                            RoundedCornerShape(StudioShapeTokens.radiusMd),
                                         ).padding(10.dp),
                             ) {
                                 SelectionContainer {
                                     Text(
                                         text = state.breakdownText,
                                         color = LocalKinetixColors.current.inkSecondary,
-                                        fontSize = 11.sp,
+                                        style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
                             }
@@ -487,7 +478,7 @@ fun PresetShareCardSheet(
                             Text(
                                 text = "Add a title and a creator handle such as @ankit to build a share link.",
                                 color = LocalKinetixColors.current.inkMuted,
-                                fontSize = 11.sp,
+                                style = MaterialTheme.typography.bodySmall,
                             )
                         }
                     }
@@ -505,7 +496,7 @@ fun PresetShareCardSheet(
                             Text(
                                 text = "Paste a Kinetix3D preset link to preview it before importing.",
                                 color = LocalKinetixColors.current.inkMuted,
-                                fontSize = 11.sp,
+                                style = MaterialTheme.typography.bodySmall,
                             )
                         }
 
@@ -515,12 +506,8 @@ fun PresetShareCardSheet(
                                     Modifier
                                         .fillMaxWidth()
                                         .background(
-                                            LocalKinetixColors.current.surfaceElevated,
-                                            RoundedCornerShape(8.dp),
-                                        ).border(
-                                            1.dp,
-                                            LocalKinetixColors.current.dividerHairline,
-                                            RoundedCornerShape(8.dp),
+                                            LocalKinetixColors.current.surfaceControl,
+                                            RoundedCornerShape(StudioShapeTokens.radiusMd),
                                         ).padding(10.dp),
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -528,7 +515,7 @@ fun PresetShareCardSheet(
                                         Text(
                                             text = line,
                                             color = LocalKinetixColors.current.inkPrimary,
-                                            fontSize = 12.sp,
+                                            style = MaterialTheme.typography.bodySmall,
                                             fontWeight =
                                                 if (line.startsWith(
                                                         "Title:",
@@ -573,24 +560,24 @@ private fun PresetSheetTextField(
         Text(
             text = label,
             color = LocalKinetixColors.current.inkSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelMedium,
         )
         Box(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 44.dp)
-                    .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
-                    .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                    .background(
+                        LocalKinetixColors.current.surfaceControl,
+                        RoundedCornerShape(StudioShapeTokens.radiusMd),
+                    ).padding(horizontal = 10.dp, vertical = 10.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             if (value.isEmpty()) {
                 Text(
                     text = placeholder,
                     color = LocalKinetixColors.current.inkMuted,
-                    fontSize = 13.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     maxLines = if (singleLine) 1 else 3,
                 )
             }
@@ -598,7 +585,7 @@ private fun PresetSheetTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = singleLine,
-                textStyle = TextStyle(color = LocalKinetixColors.current.inkPrimary, fontSize = 13.sp),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = LocalKinetixColors.current.inkPrimary),
                 cursorBrush = SolidColor(LocalKinetixColors.current.accentPrimary),
                 modifier =
                     Modifier
@@ -639,8 +626,7 @@ private fun PresetSheetButton(
     ) {
         Text(
             text = label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -654,10 +640,15 @@ private fun PresetErrorBanner(message: String) {
         modifier =
             Modifier
                 .fillMaxWidth()
-                .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
-                .border(1.dp, LocalKinetixColors.current.semanticDanger, RoundedCornerShape(8.dp))
-                .padding(10.dp),
+                .background(
+                    LocalKinetixColors.current.semanticDanger.copy(alpha = 0.14f),
+                    RoundedCornerShape(StudioShapeTokens.radiusMd),
+                ).padding(10.dp),
     ) {
-        Text(text = message, color = LocalKinetixColors.current.semanticDanger, fontSize = 12.sp)
+        Text(
+            text = message,
+            color = LocalKinetixColors.current.semanticDanger,
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }

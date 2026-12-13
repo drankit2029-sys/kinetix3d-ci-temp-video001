@@ -16,7 +16,6 @@
 package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,10 +41,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.BuiltInTransitions
 import com.kinetix3d.model.PresetBundle
 import com.kinetix3d.model.PresetBundleCodec
@@ -54,6 +52,7 @@ import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 
 // ----------------------------------------------------------------------
 // Pure helpers (pure-JVM testable)
@@ -194,10 +193,9 @@ fun PresetPackageManager(
         modifier =
             modifier
                 .fillMaxWidth()
-                .background(LocalKinetixColors.current.canvas)
                 .verticalScroll(rememberScrollState())
-                .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -207,8 +205,7 @@ fun PresetPackageManager(
             Text(
                 title,
                 color = LocalKinetixColors.current.inkPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
+                style = MaterialTheme.typography.titleMedium,
             )
             ObsidianIconButton(
                 icon = PresetImportIcon,
@@ -225,9 +222,19 @@ fun PresetPackageManager(
         // inline Obsidian error banner
         importError?.let { message -> ObsidianErrorBanner(message = message, onDismiss = { importError = null }) }
 
-        PresetSectionHeader("Built-in")
-        builtInPresets.forEach { preset ->
-            PresetRow(preset = preset, onApplyPreset = onApplyPreset, onExportPresetBytes = onExportPresetBytes)
+        if (builtInPresets.isEmpty() && userPresets.isEmpty() && imported.isEmpty()) {
+            Text(
+                text = "No presets yet. Import a .kpreset file to get started.",
+                color = LocalKinetixColors.current.inkMuted,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+        }
+        if (builtInPresets.isNotEmpty()) {
+            PresetSectionHeader("Built-in")
+            builtInPresets.forEach { preset ->
+                PresetRow(preset = preset, onApplyPreset = onApplyPreset, onExportPresetBytes = onExportPresetBytes)
+            }
         }
 
         if (userPresets.isNotEmpty() || imported.isNotEmpty()) {
@@ -244,8 +251,7 @@ private fun PresetSectionHeader(label: String) {
     Text(
         text = label,
         color = LocalKinetixColors.current.inkSecondary,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
+        style = MaterialTheme.typography.labelMedium,
         modifier = Modifier.padding(top = 4.dp),
     )
 }
@@ -266,15 +272,14 @@ private fun PresetRow(
                 Text(
                     text = preset.name,
                     color = LocalKinetixColors.current.inkPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = "${preset.graph.nodes.size} node(s)",
                     color = LocalKinetixColors.current.inkMuted,
-                    fontSize = 10.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                 )
             }
@@ -308,9 +313,10 @@ fun ObsidianErrorBanner(
         modifier =
             modifier
                 .fillMaxWidth()
-                .background(LocalKinetixColors.current.semanticDanger.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
-                .border(1.dp, LocalKinetixColors.current.semanticDanger.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .background(
+                    LocalKinetixColors.current.semanticDanger.copy(alpha = 0.14f),
+                    RoundedCornerShape(StudioShapeTokens.radiusMd),
+                ).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -323,7 +329,7 @@ fun ObsidianErrorBanner(
         Text(
             text = message,
             color = LocalKinetixColors.current.inkPrimary,
-            fontSize = 12.sp,
+            style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.weight(1f),
         )
         if (onDismiss != null) {

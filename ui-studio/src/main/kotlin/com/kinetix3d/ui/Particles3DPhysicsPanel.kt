@@ -7,24 +7,16 @@
 
 package com.kinetix3d.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,16 +28,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
+import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioCard
+import com.kinetix3d.ui.theme.StudioDensityTokens
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlin.math.roundToInt
 
 /** Tier-3 preview particle cap. */
@@ -129,7 +120,7 @@ fun Particles3DPhysicsPanel(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.sectionGap),
     ) {
         StudioCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -162,7 +153,7 @@ fun Particles3DPhysicsPanel(
                         "Full-resolution particle budget."
                     },
                 color = LocalKinetixColors.current.inkSecondary,
-                fontSize = 10.sp,
+                style = MaterialTheme.typography.bodySmall,
             )
         }
 
@@ -188,7 +179,6 @@ fun Particles3DPhysicsPanel(
                 onValueChange = { update(state.copy(emitterRate = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
-                minTouchTarget = touchTarget,
             )
             ParticleSliderRow(
                 label = "Velocity",
@@ -198,7 +188,6 @@ fun Particles3DPhysicsPanel(
                 onValueChange = { update(state.copy(velocity = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
-                minTouchTarget = touchTarget,
             )
             ParticleSliderRow(
                 label = "Lifetime",
@@ -208,7 +197,6 @@ fun Particles3DPhysicsPanel(
                 onValueChange = { update(state.copy(lifetimeSec = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
-                minTouchTarget = touchTarget,
             )
         }
 
@@ -222,7 +210,6 @@ fun Particles3DPhysicsPanel(
                 onValueChange = { update(state.copy(gravity = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
-                minTouchTarget = touchTarget,
             )
             ParticleSliderRow(
                 label = "Turbulence",
@@ -232,7 +219,6 @@ fun Particles3DPhysicsPanel(
                 onValueChange = { update(state.copy(turbulence = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
-                minTouchTarget = touchTarget,
             )
         }
 
@@ -267,9 +253,7 @@ private fun ParticleSectionLabel(text: String) {
     Text(
         text = text,
         color = LocalKinetixColors.current.inkSecondary,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.8.sp,
+        style = MaterialTheme.typography.labelMedium,
     )
 }
 
@@ -285,7 +269,7 @@ private fun ParticleToggleRow(
             Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = minTouchTarget)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .clickable(role = Role.Switch) { onCheckedChange(!checked) }
                 .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -294,8 +278,7 @@ private fun ParticleToggleRow(
         Text(
             text = label,
             color = LocalKinetixColors.current.inkPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f),
         )
         ObsidianPillBadge(
@@ -319,96 +302,21 @@ private fun ParticleSliderRow(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit = {},
     onDragStateChanged: (Boolean) -> Unit = {},
-    minTouchTarget: Dp,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text = label, color = LocalKinetixColors.current.inkPrimary, fontSize = 12.sp)
-            Spacer(Modifier.weight(1f))
-            ObsidianPillBadge(text = valueText)
-        }
-        ParticleSlider(
-            value = value,
-            valueRange = valueRange,
-            onValueChange = onValueChange,
-            onValueChangeFinished = onValueChangeFinished,
-            onDragStateChanged = onDragStateChanged,
-            minTouchTarget = minTouchTarget,
-        )
-    }
-}
-
-@Composable
-private fun ParticleSlider(
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit,
-    onValueChangeFinished: () -> Unit = {},
-    onDragStateChanged: (Boolean) -> Unit = {},
-    minTouchTarget: Dp,
-) {
-    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
-    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-    val currentOnValueChange by rememberUpdatedState(onValueChange)
-    val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
-    val currentOnDragStateChanged by rememberUpdatedState(onDragStateChanged)
-    BoxWithConstraints(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = minTouchTarget)
-                .pointerInput(valueRange) {
-                    awaitEachGesture {
-                        if (size.width <= 0) return@awaitEachGesture
-                        val widthPx = size.width.toFloat()
-                        try {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            // FIX-005: block external `initial` sync for the whole gesture.
-                            currentOnDragStateChanged(true)
-
-                            fun emit(x: Float) {
-                                val raw = valueRange.start + (x / widthPx).coerceIn(0f, 1f) * span
-                                currentOnValueChange(raw.coerceIn(valueRange.start, valueRange.endInclusive))
-                            }
-                            emit(down.position.x)
-                            down.consume()
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull() ?: break
-                                if (!change.pressed) break
-                                emit(change.position.x)
-                                change.consume()
-                            }
-                            // Pointer release (or gesture end): commit once with latest.
-                            currentOnValueChangeFinished()
-                        } finally {
-                            currentOnDragStateChanged(false)
-                        }
-                    }
-                },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .background(LocalKinetixColors.current.dividerHairline, RoundedCornerShape(2.dp)),
-        )
-        Box(
-            Modifier
-                .fillMaxWidth(fraction)
-                .height(4.dp)
-                .background(LocalKinetixColors.current.accentPrimary, RoundedCornerShape(2.dp)),
-        )
-        Box(
-            Modifier
-                .offset {
-                    IntOffset(
-                        x = (maxWidth.toPx() * fraction - 7.dp.toPx()).roundToInt(),
-                        y = 0,
-                    )
-                }.size(14.dp)
-                .background(LocalKinetixColors.current.accentPrimary, CircleShape),
-        )
-    }
+    StudioCapsuleSlider(
+        label = label,
+        value = value,
+        valueRange = valueRange,
+        formattedValue = valueText,
+        onValueChange = { next ->
+            // FIX-005: block external `initial` sync for the whole gesture.
+            onDragStateChanged(true)
+            onValueChange(next)
+        },
+        onValueChangeFinished = {
+            onDragStateChanged(false)
+            onValueChangeFinished()
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
 }

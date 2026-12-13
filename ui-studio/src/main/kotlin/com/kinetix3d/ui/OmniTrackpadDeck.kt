@@ -1,7 +1,6 @@
 package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,8 +52,11 @@ import com.kinetix3d.render.TransformCurveKeys
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioTimecodeStyle
+import kotlin.math.roundToInt
 
 /** Full 6-mode OmniTrackpad deck. */
 enum class OmniTrackpadMode { MOVE, PIVOT, ROTATE, SCALE, CAMERA, PEN }
@@ -296,8 +297,7 @@ fun OmniTrackpadDeck(
         modifier =
             modifier
                 .fillMaxWidth()
-                .background(LocalKinetixColors.current.surfaceControl, RoundedCornerShape(12.dp))
-                .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(12.dp))
+                .background(LocalKinetixColors.current.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .verticalScroll(scrollState)
                 .padding(horizontal = 8.dp, vertical = 6.dp)
                 .testTag(scrollTestTag),
@@ -500,40 +500,35 @@ fun OmniTrackpadDeck(
 
         // Row5: opacity
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(
-                text = "Opacity",
-                color = LocalKinetixColors.current.inkPrimary,
-                maxLines = 1,
-                softWrap = false,
-                fontSize = 12.sp,
+            var sliderPos by remember(targetId) { mutableFloatStateOf(opacityValue) }
+            StudioCapsuleSlider(
+                label = "Opacity",
+                value = sliderPos,
+                valueRange = 0f..1f,
+                formattedValue = "${(sliderPos * 100).roundToInt()}%",
+                onValueChange = { v ->
+                    sliderPos = v
+                    opacityValue = v
+                    if (targetId.isNotEmpty() && mode != OmniTrackpadMode.CAMERA && mode != OmniTrackpadMode.PEN) {
+                        transientMutationManager.set(OverrideKey(targetId, ClipTransformMath.PROP_OPACITY), v)
+                        onTransientOverridesChanged(transientMutationManager.snapshot())
+                    }
+                },
+                onValueChangeFinished = {
+                    if (targetId.isNotEmpty() && mode != OmniTrackpadMode.CAMERA && mode != OmniTrackpadMode.PEN) {
+                        val committed = transientMutationManager.commit()
+                        if (committed.isNotEmpty()) {
+                            onCommitOverrides(TransientOverrideMap.of(committed))
+                            onTransientOverridesChanged(TransientOverrideMap.EMPTY)
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f),
             )
-            Box(Modifier.weight(1f)) {
-                var sliderPos by remember(targetId) { mutableFloatStateOf(opacityValue) }
-                Slider(
-                    value = sliderPos,
-                    onValueChange = { v ->
-                        sliderPos = v
-                        opacityValue = v
-                        if (targetId.isNotEmpty() && mode != OmniTrackpadMode.CAMERA && mode != OmniTrackpadMode.PEN) {
-                            transientMutationManager.set(OverrideKey(targetId, ClipTransformMath.PROP_OPACITY), v)
-                            onTransientOverridesChanged(transientMutationManager.snapshot())
-                        }
-                    },
-                    onValueChangeFinished = {
-                        if (targetId.isNotEmpty() && mode != OmniTrackpadMode.CAMERA && mode != OmniTrackpadMode.PEN) {
-                            val committed = transientMutationManager.commit()
-                            if (committed.isNotEmpty()) {
-                                onCommitOverrides(TransientOverrideMap.of(committed))
-                                onTransientOverridesChanged(TransientOverrideMap.EMPTY)
-                            }
-                        }
-                    },
-                )
-            }
             PrecisionValuePill(label = "Op", valueText = "${(opacityValue * 100).toInt()}%", onCommit = { text ->
                 val v =
                     text
@@ -795,8 +790,7 @@ private fun ThirdAxisChip(label: String) {
                 .defaultMinSize(
                     minWidth = 44.dp,
                     minHeight = 44.dp,
-                ).background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(6.dp))
-                .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(6.dp))
+                ).background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(StudioShapeTokens.radiusSm))
                 .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {

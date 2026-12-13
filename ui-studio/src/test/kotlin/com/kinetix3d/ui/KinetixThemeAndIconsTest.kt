@@ -5,7 +5,9 @@ import androidx.compose.ui.unit.dp
 import com.kinetix3d.ui.theme.CinemaTungstenPalette
 import com.kinetix3d.ui.theme.GraphiteMonoPalette
 import com.kinetix3d.ui.theme.ObsidianProPalette
+import com.kinetix3d.ui.theme.StudioDensityTokens
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.sanitizeTelemetryDisplayName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -13,7 +15,7 @@ import org.junit.Test
 
 class KinetixThemeAndIconsTest {
     @Test
-    fun `all 23 custom studio icons instantiate with 24dp viewport`() {
+    fun `all 29 custom studio icons instantiate with 24dp viewport`() {
         val icons: List<ImageVector> =
             listOf(
                 StudioIcons.Pause,
@@ -39,8 +41,15 @@ class KinetixThemeAndIconsTest {
                 StudioIcons.SkipPrevious,
                 StudioIcons.SkipNext,
                 StudioIcons.ChevronDown,
+                // TASK-012D WS-A1: hierarchy + BSP glyphs
+                StudioIcons.ArrowRight,
+                StudioIcons.SplitHorizontal,
+                StudioIcons.SplitVertical,
+                StudioIcons.JoinPane,
+                StudioIcons.ResetLayout,
+                StudioIcons.WorkspaceGrid,
             )
-        assertEquals(23, icons.size)
+        assertEquals(29, icons.size)
         icons.forEach { icon ->
             assertEquals(24f, icon.viewportWidth, 0.01f)
             assertEquals(24f, icon.viewportHeight, 0.01f)
@@ -76,6 +85,41 @@ class KinetixThemeAndIconsTest {
             assertTrue("${palette.id} ink must be lighter than canvas", palette.inkPrimary.red > palette.canvas.red)
             assertTrue("${palette.id} accent must be opaque", palette.accentPrimary.alpha == 1f)
         }
+        // TASK-012D: every theme exposes 4 distinct semantic track colors.
+        palettes.forEach { palette ->
+            val tracks = listOf(palette.trackVideo, palette.track3d, palette.trackFx, palette.trackAudio)
+            assertEquals("${palette.id} track color count", 4, tracks.toSet().size)
+        }
+        // TASK-012D: Graphite Mono tracks are truly achromatic (max(R,G,B) - min(R,G,B) <= 12).
+        listOf(
+            GraphiteMonoPalette.trackVideo,
+            GraphiteMonoPalette.track3d,
+            GraphiteMonoPalette.trackFx,
+            GraphiteMonoPalette.trackAudio,
+        ).forEach { track ->
+            val channels = listOf(track.red, track.green, track.blue)
+            val delta = (channels.max() - channels.min()) * 255f
+            assertTrue("Graphite Mono track delta $delta must be <= 12", delta <= 12f)
+        }
+        // TASK-012D: strict 4-token radii + compact hierarchy rhythm.
+        val radii =
+            listOf(
+                StudioShapeTokens.radiusSm,
+                StudioShapeTokens.radiusMd,
+                StudioShapeTokens.radiusLg,
+                StudioShapeTokens.radiusPill,
+            )
+        assertEquals(listOf(6.dp, 10.dp, 16.dp, 999.dp), radii)
+        assertEquals(8.dp, StudioDensityTokens.sectionGap)
+        assertEquals(10.dp, StudioDensityTokens.groupPaddingH)
+        assertEquals(8.dp, StudioDensityTokens.groupPaddingV)
+        assertEquals(6.dp, StudioDensityTokens.childRowGap)
+        assertEquals(12.dp, StudioDensityTokens.childIndent)
+        assertEquals(40.dp, StudioDensityTokens.parentHeaderMinHeight)
+        assertEquals(44.dp, StudioDensityTokens.paramRowHeight)
+        // Compact hierarchy must stay tighter than a 48.dp Material default row.
+        assertTrue(StudioDensityTokens.parentHeaderMinHeight < 48.dp)
+        assertTrue(StudioDensityTokens.childIndent > StudioDensityTokens.childRowGap)
     }
 
     @Test

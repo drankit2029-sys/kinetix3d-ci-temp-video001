@@ -86,7 +86,7 @@ data class StudioThemePalette(
     val vuClip: Color,
     val scrimModal: Color,
     val trackVideo: Color = Color(0xFF1E3A5F),
-    val trackAudio: Color = Color(0xFF194338),
+    val trackAudio: Color = Color(0xFF164538),
     val trackFx: Color = Color(0xFF312659),
     val track3d: Color = Color(0xFF4A2B1D),
 )
@@ -118,6 +118,10 @@ val ObsidianProPalette =
         vuWarn = Color(0xFFFBBF24),
         vuClip = Color(0xFFF07178),
         scrimModal = Color(0xB8000000),
+        trackVideo = Color(0xFF1E3A5F),
+        track3d = Color(0xFF4A2B1D),
+        trackFx = Color(0xFF312659),
+        trackAudio = Color(0xFF164538),
     )
 
 val GraphiteMonoPalette =
@@ -147,6 +151,11 @@ val GraphiteMonoPalette =
         vuWarn = Color(0xFFFBBF24),
         vuClip = Color(0xFFF07178),
         scrimModal = Color(0xB807080A),
+        // TASK-012D: true achromatic tracks (max(R,G,B) - min(R,G,B) <= 12 each).
+        trackVideo = Color(0xFF2A2E35),
+        track3d = Color(0xFF3A3D43),
+        trackFx = Color(0xFF32353B),
+        trackAudio = Color(0xFF23272D),
     )
 
 val CinemaTungstenPalette =
@@ -176,6 +185,10 @@ val CinemaTungstenPalette =
         vuWarn = Color(0xFFFBBF24),
         vuClip = Color(0xFFF07178),
         scrimModal = Color(0xB8070606),
+        trackVideo = Color(0xFF3A2E24),
+        track3d = Color(0xFF4A3322),
+        trackFx = Color(0xFF3D2B38),
+        trackAudio = Color(0xFF263B32),
     )
 
 fun studioPaletteFor(id: StudioThemeId): StudioThemePalette =
@@ -189,22 +202,33 @@ val LocalKinetixColors = staticCompositionLocalOf { ObsidianProPalette }
 val LocalReduceMotion = compositionLocalOf { false }
 
 object StudioShapeTokens {
-    val radiusXs = 4.dp
-    val radiusSm = 7.dp
+    val radiusSm = 6.dp
     val radiusMd = 10.dp
-    val radiusSlider = 11.dp
-    val radiusLg = 13.dp
-    val radiusXl = 16.dp
+    val radiusLg = 16.dp
     val radiusPill = 999.dp
+}
+
+/**
+ * TASK-012D: compact hierarchy rhythm tokens for nested inspector/section layouts
+ * (parent header -> indented child rows -> 44.dp parameter capsules).
+ */
+object StudioDensityTokens {
+    val sectionGap = 8.dp
+    val groupPaddingH = 10.dp
+    val groupPaddingV = 8.dp
+    val childRowGap = 6.dp
+    val childIndent = 12.dp
+    val parentHeaderMinHeight = 40.dp
+    val paramRowHeight = 44.dp
 }
 
 val KinetixShapes =
     Shapes(
-        extraSmall = RoundedCornerShape(StudioShapeTokens.radiusXs),
+        extraSmall = RoundedCornerShape(StudioShapeTokens.radiusSm),
         small = RoundedCornerShape(StudioShapeTokens.radiusSm),
         medium = RoundedCornerShape(StudioShapeTokens.radiusMd),
         large = RoundedCornerShape(StudioShapeTokens.radiusLg),
-        extraLarge = RoundedCornerShape(StudioShapeTokens.radiusXl),
+        extraLarge = RoundedCornerShape(StudioShapeTokens.radiusLg),
     )
 
 fun buildKinetixTypography(palette: StudioThemePalette): Typography =
