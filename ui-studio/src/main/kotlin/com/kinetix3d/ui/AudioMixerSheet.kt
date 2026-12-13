@@ -28,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,7 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -54,7 +57,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kinetix3d.media.AudioDuckingRole
 import com.kinetix3d.media.AudioVuSnapshot
 import com.kinetix3d.media.ClipAudioDuckingConfig
@@ -97,7 +99,9 @@ fun AudioMixerSheet(
         show = visible,
         onDismiss = onDismiss,
         title = "Audio Mixer",
+        maxHeightFraction = 0.55f,
     ) {
+        val configuration = LocalConfiguration.current
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -126,7 +130,7 @@ fun AudioMixerSheet(
                     Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .heightIn(max = 560.dp)
+                        .heightIn(max = minOf(380.dp, (configuration.screenHeightDp * 0.45f).dp))
                         .verticalScroll(rememberScrollState()),
             ) {
                 AudioMixerDeck(
@@ -174,7 +178,7 @@ fun AudioMixerDeck(
                 Text(
                     text = "No audio tracks",
                     color = colors.inkSecondary,
-                    fontSize = 11.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -206,7 +210,7 @@ fun AudioMixerDeck(
                 Text(
                     text = "Import or select a clip to configure fade curve & sidechain ducking",
                     color = colors.inkSecondary,
-                    fontSize = 11.sp,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
@@ -240,8 +244,7 @@ private fun TrackStripCard(
             Text(
                 text = track.name.ifBlank { track.trackId },
                 color = colors.inkPrimary,
-                fontSize = 12.sp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -309,8 +312,7 @@ private fun SelectedClipAudioCard(
             Text(
                 text = "Clip audio",
                 color = colors.inkPrimary,
-                fontSize = 12.sp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -366,7 +368,7 @@ private fun SelectedClipAudioCard(
         Text(
             text = "Fade Curve",
             color = colors.inkSecondary,
-            fontSize = 10.sp,
+            style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -396,7 +398,7 @@ private fun SelectedClipAudioCard(
         Text(
             text = "Sidechain Ducking",
             color = colors.inkSecondary,
-            fontSize = 10.sp,
+            style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -446,8 +448,7 @@ private fun MasterBusCard(
         Text(
             text = "Master",
             color = colors.inkPrimary,
-            fontSize = 12.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -575,17 +576,16 @@ private fun VuBarLeaf(
         }
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    Box(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 14.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
         Canvas(
             modifier =
                 Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .height(10.dp)
-                    .clip(RoundedCornerShape(StudioShapeTokens.radiusXs))
+                    .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                     .semantics {
                         contentDescription = if (master) "Master level" else "Track level"
                         stateDescription = if (clipActiveState.value) "Clipping" else "Normal"
@@ -640,9 +640,11 @@ private fun VuBarLeaf(
         Box(
             modifier =
                 Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 2.dp)
                     .graphicsLayer { alpha = if (clipActiveState.value) 1f else 0f }
                     .clearAndSetSemantics {}
-                    .clip(RoundedCornerShape(StudioShapeTokens.radiusXs))
+                    .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                     .background(colors.vuClip)
                     .padding(horizontal = 4.dp, vertical = 1.dp),
             contentAlignment = Alignment.Center,
@@ -650,7 +652,7 @@ private fun VuBarLeaf(
             Text(
                 text = "CLIP",
                 color = colors.onAccent,
-                fontSize = 10.sp,
+                style = MaterialTheme.typography.labelSmall,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                 maxLines = 1,
             )
@@ -760,10 +762,10 @@ private fun MixerToggleButton(
             Modifier
                 .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
                 .studioSurfaceClickable(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(StudioShapeTokens.radiusSm),
                     containerColor = if (active) colors.accentPrimary else colors.surfaceElevated,
-                    borderWidth = 1.dp,
-                    borderColor = if (active) colors.accentPrimary else colors.dividerHairline,
+                    borderWidth = if (active) 1.dp else 0.dp,
+                    borderColor = if (active) colors.accentPrimary else Color.Transparent,
                     role = Role.Button,
                     onClick = onClick,
                 ).semantics { this.contentDescription = contentDescription }
@@ -773,8 +775,7 @@ private fun MixerToggleButton(
         Text(
             text = label,
             color = if (active) colors.onAccent else colors.inkPrimary,
-            fontSize = 11.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
             softWrap = false,
         )
@@ -794,10 +795,10 @@ private fun MixerChoiceChip(
             Modifier
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 .studioSurfaceClickable(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(StudioShapeTokens.radiusSm),
                     containerColor = if (selected) colors.accentSoft else colors.surfaceElevated,
-                    borderWidth = if (selected) 2.dp else 1.dp,
-                    borderColor = if (selected) colors.accentPrimary else colors.dividerHairline,
+                    borderWidth = if (selected) 2.dp else 0.dp,
+                    borderColor = if (selected) colors.accentPrimary else Color.Transparent,
                     role = Role.Button,
                     onClick = onClick,
                 ).semantics {
@@ -822,8 +823,7 @@ private fun MixerChoiceChip(
             Text(
                 text = label,
                 color = if (selected) colors.accentPrimary else colors.inkPrimary,
-                fontSize = 11.sp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelMedium,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 softWrap = true,
@@ -846,10 +846,10 @@ private fun MixerActionButton(
             modifier
                 .defaultMinSize(minHeight = minTouchTarget)
                 .studioSurfaceClickable(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(StudioShapeTokens.radiusSm),
                     containerColor = if (accent) colors.accentPrimary else colors.surfaceElevated,
-                    borderWidth = 1.dp,
-                    borderColor = colors.dividerHairline,
+                    borderWidth = 0.dp,
+                    borderColor = Color.Transparent,
                     role = Role.Button,
                     onClick = onClick,
                 ).padding(horizontal = 14.dp, vertical = 8.dp),
@@ -858,8 +858,7 @@ private fun MixerActionButton(
         Text(
             text = label,
             color = if (accent) colors.onAccent else colors.inkPrimary,
-            fontSize = 12.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,

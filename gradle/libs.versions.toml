@@ -16,6 +16,9 @@ activityCompose = "1.13.0"
 sqlite = "2.7.1"
 media3 = "1.11.1"
 filament = "1.80.1"
+# Test-only Tier-1 JVM screenshot harness (TASK-012D): zero runtime/APK impact.
+roborazzi = "1.80.0"
+robolectric = "4.18.1"
 
 [libraries]
 # Kotlin / coroutines
@@ -56,9 +59,18 @@ filament-android = { group = "com.google.android.filament", name = "filament-and
 gltfio-android = { group = "com.google.android.filament", name = "gltfio-android", version.ref = "filament" }
 filament-utils-android = { group = "com.google.android.filament", name = "filament-utils-android", version.ref = "filament" }
 
+# Test-only Tier-1 JVM Compose screenshot harness (TASK-012D): never on a runtime classpath.
+roborazzi-core = { group = "io.github.takahirom.roborazzi", name = "roborazzi", version.ref = "roborazzi" }
+roborazzi-compose = { group = "io.github.takahirom.roborazzi", name = "roborazzi-compose", version.ref = "roborazzi" }
+roborazzi-junit-rule = { group = "io.github.takahirom.roborazzi", name = "roborazzi-junit-rule", version.ref = "roborazzi" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
+androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
+
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+roborazzi = { id = "io.github.takahirom.roborazzi", version.ref = "roborazzi" }
