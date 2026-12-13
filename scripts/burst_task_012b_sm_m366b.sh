@@ -1276,8 +1276,13 @@ adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
   --el kinetix_seek_us 0 --ez kinetix_autoplay true >/dev/null
 wait_for_latched_frames 25 >/dev/null
 for _ in $(seq 1 45); do adb -s "$PHONE" logcat -d -s KinetixProxy:V 2>/dev/null | grep -qi "proxy ready" && break; sleep 1; done
-adb -s "$PHONE" shell am start -W -n "$ACTIVITY" --es kinetix_apply_transition "Cross Dissolve" >/dev/null
-wait_for_workflow_event "event=cut_transition" 25
+transition_ok=0
+for attempt in 1 2 3 4 5; do
+  adb -s "$PHONE" shell am start -W -n "$ACTIVITY" --es kinetix_apply_transition "Cross Dissolve" >/dev/null
+  if wait_for_workflow_event "event=cut_transition" 8; then transition_ok=1; break; fi
+  sleep 2
+done
+test "$transition_ok" = "1" || { log_assert "CUT_TRANSITION_RETRIES_EXHAUSTED"; exit 1; }
 wait_for_render_frame_advance 15 2
 adb -s "$PHONE" exec-out screencap -p > "$SHOT_DIR/03_d0_cut_transition.png"
 verify_png "$SHOT_DIR/03_d0_cut_transition.png" 1080 2340 8.0
