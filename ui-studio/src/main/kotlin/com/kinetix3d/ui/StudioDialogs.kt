@@ -134,19 +134,13 @@ import com.kinetix3d.render.glsl.GlslSandboxValidator
 import com.kinetix3d.render.glsl.GlslValidationResult
 import com.kinetix3d.ui.state.NodeGraphCoordinator
 import com.kinetix3d.ui.state.StudioStateHolder
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianCard
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianDialog
-import com.kinetix3d.ui.theme.ObsidianHairline
 import com.kinetix3d.ui.theme.ObsidianIconButton
-import com.kinetix3d.ui.theme.ObsidianPanel
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioThemeId
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.CoroutineScope
@@ -166,7 +160,7 @@ internal fun SectionLabel(
 ) {
     Text(
         text = text,
-        color = StudioMuted,
+        color = LocalKinetixColors.current.inkSecondary,
         fontSize = 11.sp,
         modifier = modifier,
     )
@@ -523,6 +517,11 @@ internal fun StudioDialogHost(
     onExportProjectArchive: () -> Unit = {},
     onImportProjectArchive: () -> Unit = {},
     onExportWithFlush: ((ExportRequest) -> Unit)? = null,
+    // TASK-012C §1.5: appearance plumbing (defaulted, 100% source-compatible).
+    themeId: StudioThemeId = StudioThemeId.OBSIDIAN_PRO,
+    onSelectTheme: (StudioThemeId) -> Unit = {},
+    reduceMotionOverride: Boolean? = null,
+    onSetReduceMotionOverride: (Boolean?) -> Unit = {},
 ) {
     val timeline = holder.timeline
     val export = holder.export
@@ -832,8 +831,8 @@ internal fun StudioDialogHost(
                                 }.testTag("btn_export_kproj_zip"),
                         colors =
                             ButtonDefaults.buttonColors(
-                                containerColor = ObsidianCard,
-                                contentColor = KinetixCyan,
+                                containerColor = LocalKinetixColors.current.surfaceElevated,
+                                contentColor = LocalKinetixColors.current.accentPrimary,
                             ),
                     ) {
                         Text("Export .kproj.zip")
@@ -852,8 +851,8 @@ internal fun StudioDialogHost(
                                 }.testTag("btn_import_kproj_zip"),
                         colors =
                             ButtonDefaults.buttonColors(
-                                containerColor = ObsidianCard,
-                                contentColor = KinetixCyan,
+                                containerColor = LocalKinetixColors.current.surfaceElevated,
+                                contentColor = LocalKinetixColors.current.accentPrimary,
                             ),
                     ) {
                         Text("Import .kproj.zip")
@@ -897,8 +896,8 @@ internal fun StudioDialogHost(
                                 .defaultMinSize(minHeight = 44.dp),
                         colors =
                             ButtonDefaults.buttonColors(
-                                containerColor = ObsidianCard,
-                                contentColor = KinetixCyan,
+                                containerColor = LocalKinetixColors.current.surfaceElevated,
+                                contentColor = LocalKinetixColors.current.accentPrimary,
                             ),
                     ) {
                         Text("Starter Templates")
@@ -990,6 +989,12 @@ internal fun StudioDialogHost(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    AppearanceSettingsCard(
+                        themeId = themeId,
+                        onSelectTheme = onSelectTheme,
+                        reduceMotionOverride = reduceMotionOverride,
+                        onSetReduceMotionOverride = onSetReduceMotionOverride,
+                    )
                     ProxyCacheSettingsCard(holder = holder)
                     Text(
                         "Resolution",
@@ -1124,8 +1129,8 @@ internal fun StudioDialogHost(
                                 .defaultMinSize(minHeight = 48.dp),
                         colors =
                             ButtonDefaults.buttonColors(
-                                containerColor = ObsidianCard,
-                                contentColor = KinetixCyan,
+                                containerColor = LocalKinetixColors.current.surfaceElevated,
+                                contentColor = LocalKinetixColors.current.accentPrimary,
                             ),
                     ) {
                         Text("Share Diagnostics")
@@ -1141,8 +1146,8 @@ internal fun StudioDialogHost(
                                 .defaultMinSize(minHeight = 48.dp),
                         colors =
                             ButtonDefaults.buttonColors(
-                                containerColor = ObsidianCard,
-                                contentColor = KinetixCyan,
+                                containerColor = LocalKinetixColors.current.surfaceElevated,
+                                contentColor = LocalKinetixColors.current.accentPrimary,
                             ),
                     ) {
                         Text("Privacy & Data Safety")
@@ -1159,8 +1164,8 @@ internal fun StudioDialogHost(
                                 .defaultMinSize(minHeight = 48.dp),
                         colors =
                             ButtonDefaults.buttonColors(
-                                containerColor = ObsidianCard,
-                                contentColor = KinetixCyan,
+                                containerColor = LocalKinetixColors.current.surfaceElevated,
+                                contentColor = LocalKinetixColors.current.accentPrimary,
                             ),
                     ) {
                         Text("Permissions & Restrictions")
@@ -1176,8 +1181,8 @@ internal fun StudioDialogHost(
                                 .defaultMinSize(minHeight = 48.dp),
                         colors =
                             ButtonDefaults.buttonColors(
-                                containerColor = ObsidianCard,
-                                contentColor = KinetixCyan,
+                                containerColor = LocalKinetixColors.current.surfaceElevated,
+                                contentColor = LocalKinetixColors.current.accentPrimary,
                             ),
                     ) {
                         Text("Open Source Licenses")
@@ -1256,15 +1261,15 @@ internal fun StudioDialogHost(
                 Modifier
                     .fillMaxWidth()
                     .padding(top = 56.dp, start = 12.dp, end = 12.dp)
-                    .background(ObsidianCard, RoundedCornerShape(10.dp))
-                    .border(1.dp, KinetixAmber, RoundedCornerShape(10.dp))
+                    .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(10.dp))
+                    .border(1.dp, LocalKinetixColors.current.semanticWarn, RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 notice,
-                color = InkPrimary,
+                color = LocalKinetixColors.current.inkPrimary,
                 fontSize = 11.sp,
                 modifier = Modifier.weight(1f),
             )
@@ -1277,7 +1282,7 @@ internal fun StudioDialogHost(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .background(ObsidianPanel),
+                    .background(LocalKinetixColors.current.surfaceChrome),
         ) {
             Column(modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(12.dp)) {
                 PresetPackageManager(
@@ -1314,8 +1319,8 @@ internal fun StudioDialogHost(
                                 .defaultMinSize(minHeight = 44.dp),
                         colors =
                             ButtonDefaults.buttonColors(
-                                containerColor = ObsidianCard,
-                                contentColor = KinetixCyan,
+                                containerColor = LocalKinetixColors.current.surfaceElevated,
+                                contentColor = LocalKinetixColors.current.accentPrimary,
                             ),
                     ) {
                         Text("Share / Import Card")
@@ -1325,7 +1330,7 @@ internal fun StudioDialogHost(
                         contentDescription = "Close presets",
                         onClick = { nodeGraph.showPresetManagerState.value = false },
                         minTouchTarget = 48.dp,
-                        tint = InkSecondary,
+                        tint = LocalKinetixColors.current.inkSecondary,
                     )
                 }
             }

@@ -32,6 +32,22 @@ object StudioIcons {
     val Info: ImageVector = Icons.Rounded.Info
     val Warning: ImageVector = Icons.Rounded.Warning
 
+    // TASK-012C: unified dropdown / disclosure chevron (rounded 1.9f stroke, 24.dp viewport).
+    val ChevronDown: ImageVector by lazy {
+        icon("ChevronDown") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6.5f, 9.5f)
+                lineTo(12f, 15f)
+                lineTo(17.5f, 9.5f)
+            }
+        }
+    }
+
     // Custom NLE glyphs (24dp viewport)
     val Pause: ImageVector by lazy {
         icon("Pause") {
