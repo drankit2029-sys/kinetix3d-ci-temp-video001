@@ -850,6 +850,7 @@ wait_for_workflow_event() {
 
 ensure_live_preview() {
   adb -s "$PHONE" shell am force-stop "$PKG" >/dev/null 2>&1 || true
+  adb -s "$PHONE" logcat -c >/dev/null 2>&1 || true
   adb -s "$PHONE" shell am start -W -n "$ACTIVITY" --grant-read-uri-permission -d "$CLIP_A_URI" -t "video/mp4" --es kinetix_import_uri "$CLIP_A_URI" --ez kinetix_autoplay true >/dev/null
   wait_for_latched_frames 30 >/dev/null
 }
