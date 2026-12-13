@@ -1278,7 +1278,7 @@ wait_for_latched_frames 25 >/dev/null
 for _ in $(seq 1 45); do adb -s "$PHONE" logcat -d -s KinetixProxy:V 2>/dev/null | grep -qi "proxy ready" && break; sleep 1; done
 transition_ok=0
 for attempt in 1 2 3 4 5; do
-  adb -s "$PHONE" shell am start -W -n "$ACTIVITY" --es kinetix_apply_transition "Cross Dissolve" >/dev/null
+  adb -s "$PHONE" shell am start -W -n "$ACTIVITY" --es kinetix_apply_transition "Cross\\ Dissolve" >/dev/null
   if wait_for_workflow_event "event=cut_transition" 8; then transition_ok=1; break; fi
   sleep 2
 done
