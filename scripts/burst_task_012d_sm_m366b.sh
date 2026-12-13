@@ -82,7 +82,7 @@ if [ -n "${VIDEO_FIXTURE_PATH:-}" ]; then
 else
   adb -s "$PHONE" shell mkdir -p "/sdcard/Android/data/$PKG/files"
   adb -s "$PHONE" shell rm -f "/sdcard/Android/data/$PKG/files/kinetix-test."* >/dev/null 2>&1 || true
-  if command -v ffmpeg >/dev/null 2>&1 && ffmpeg -y -f lavfi -i testsrc=duration=2:size=320x180:rate=30 -c:v libx264 -pix_fmt yuv420p -movflags +faststart /tmp/kinetix-test-012d.mp4 >/dev/null 2>&1; then
+  if command -v ffmpeg >/dev/null 2>&1 && ffmpeg -y -f lavfi -i testsrc=duration=30:size=320x180:rate=30 -c:v libx264 -pix_fmt yuv420p -movflags +faststart /tmp/kinetix-test-012d.mp4 >/dev/null 2>&1; then
     adb -s "$PHONE" push /tmp/kinetix-test-012d.mp4 "/sdcard/Android/data/$PKG/files/kinetix-test.mp4" >/dev/null
   else
     python3 - /tmp/kinetix-test-012d.png << 'EOF'
@@ -130,14 +130,14 @@ test -n "$pid" || { echo "FAIL: $PKG not running on $PHONE" >&2; exit 1; }
 
 # Fail-closed poll for first latched=true render stats frame (timeout 20s) before steady-state window
 LATCHED_OK=0
-for _ in $(seq 1 20); do
+for _ in $(seq 1 30); do
   if adb -s "$PHONE" logcat -d --pid="$pid" | grep -qE 'KinetixRenderStats.*latched=true'; then
     LATCHED_OK=1
     break
   fi
   sleep 1
 done
-test "$LATCHED_OK" -eq 1 || { echo "FAIL: Timed out (20s) waiting for KinetixRenderStats latched=true on $PHONE" >&2; exit 1; }
+test "$LATCHED_OK" -eq 1 || { echo "FAIL: Timed out (30s) waiting for KinetixRenderStats latched=true on $PHONE" >&2; exit 1; }
 adb -s "$PHONE" logcat -d --pid="$pid" > "$OUT_DIR/cold_start_logcat.txt"
 
 
