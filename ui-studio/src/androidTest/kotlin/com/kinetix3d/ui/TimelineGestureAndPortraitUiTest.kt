@@ -79,25 +79,29 @@ class TimelineGestureAndPortraitUiTest {
     private fun devicePxPerDp(): Float = composeRule.activity.resources.displayMetrics.density
 
     /**
-     * Canvas height is exactly [trackCount] rows of the default 48.dp track
-     * height (TimelinePanel passes rulerHeight=0.dp to the static tracks
-     * layer), so px-per-dp derives from the laid-out canvas bounds themselves:
-     * heightPx / (48dp * trackCount). Cross-checked against the device density
-     * the harness now uses, so a wrong track count fails loudly here instead
-     * of silently injecting touches at twice the intended offset.
+     * Canvas height is exactly [trackCount] rows of the form-factor track height
+     * (TimelinePanel passes rulerHeight=0.dp to the static tracks layer), so px-per-dp
+     * derives from the laid-out canvas bounds themselves: heightPx / (trackHeightDp *
+     * trackCount). Cross-checked against the device density so a wrong track height
+     * fails loudly here instead of silently injecting touches at a wrong offset.
      */
     private fun canvasPxPerDp(
         canvasBounds: Rect,
         trackCount: Int,
+        expectedTrackHeightDp: Float = 48f,
     ): Float {
-        val pxPerDp = canvasBounds.height / (48f * trackCount)
+        val pxPerDp = canvasBounds.height / (expectedTrackHeightDp * trackCount)
         assertTrue("canvas height must be laid out before touch injection: $canvasBounds", pxPerDp > 0f)
         assertTrue(
-            "canvas-derived pxPerDp $pxPerDp != device density ${devicePxPerDp()} (bounds=$canvasBounds)",
+            "canvas-derived pxPerDp $pxPerDp != device density ${devicePxPerDp()} " +
+                "(expectedTrackHeightDp=$expectedTrackHeightDp bounds=$canvasBounds)",
             kotlin.math.abs(pxPerDp - devicePxPerDp()) < 0.05f,
         )
         return pxPerDp
     }
+
+    private fun trackHeightDpFor(formFactor: StudioFormFactor): Float =
+        if (formFactor == StudioFormFactor.COMPACT_PORTRAIT) 44f else 48f
 
     /** Waits for idle + a non-empty canvas layout, then returns bounds fetched after that wait. */
     private fun awaitCanvasBounds(): Rect {
@@ -122,6 +126,7 @@ class TimelineGestureAndPortraitUiTest {
         onSelectClip: (String?) -> Unit,
         coordinator: TimelineEditCoordinator? = null,
         metrics: MutableList<Triple<String, Int, Int>>? = null,
+        formFactor: StudioFormFactor = classifyStudioFormFactor(widthDp, heightDp),
     ) {
         val config =
             Configuration().apply {
@@ -194,6 +199,7 @@ class TimelineGestureAndPortraitUiTest {
                     onDragMetric = { action, recomp, undoDelta ->
                         metrics?.add(Triple(action, recomp, undoDelta))
                     },
+                    formFactor = formFactor,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -205,12 +211,13 @@ class TimelineGestureAndPortraitUiTest {
         heightDp: Int,
         fontScale: Float,
         minTracksDp: Int,
+        formFactor: StudioFormFactor = classifyStudioFormFactor(widthDp, heightDp),
     ) {
         val state = stateWithClips(Triple(0L, 4_000_000L, 1_000_000L))
         val project = state.activeComposition().toTimelineProjectUi()
         composeRule.setContent {
             var selected by remember { mutableStateOf<String?>("clip-1") }
-            PanelHarness(project, widthDp, heightDp, fontScale, selected, { selected = it })
+            PanelHarness(project, widthDp, heightDp, fontScale, selected, { selected = it }, formFactor = formFactor)
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("timeline_timecode_badge").assertIsDisplayed()
@@ -235,6 +242,12 @@ class TimelineGestureAndPortraitUiTest {
         }
         composeRule.onNodeWithTag("timeline_tracks_row").assertIsDisplayed()
         composeRule.onNodeWithTag("timeline_tracks_row").assertHeightIsAtLeast(minTracksDp.dp)
+        // Track height contract: 44.dp on COMPACT_PORTRAIT, 48.dp on the other form factors.
+        canvasPxPerDp(
+            awaitCanvasBounds(),
+            project.tracks.size,
+            expectedTrackHeightDp = trackHeightDpFor(formFactor),
+        )
     }
 
     // Parameterized cases: one @Test per (widthDp, heightDp, fontScale) tuple.
@@ -248,10 +261,14 @@ class TimelineGestureAndPortraitUiTest {
     fun portrait320x225Font10() = runPortraitCase(320, 225, 1.0f, 100)
 
     @Test
-    fun portrait384x324Font10() = runPortraitCase(384, 324, 1.0f, 44)
+    fun portrait384x324Font10() = runPortraitCase(384, 324, 1.0f, 44, formFactor = StudioFormFactor.STANDARD_PORTRAIT)
 
     @Test
-    fun portrait384x324Font13() = runPortraitCase(384, 324, 1.3f, 44)
+    fun portrait384x324Font13() = runPortraitCase(384, 324, 1.3f, 44, formFactor = StudioFormFactor.STANDARD_PORTRAIT)
+
+    @Test
+    fun landscapeTwoPaneUses48DpTracks() =
+        runPortraitCase(800, 360, 1.0f, 44, formFactor = StudioFormFactor.PHONE_LANDSCAPE)
 
     @Test
     fun dragLeftAndRightClipEdgesContinuouslyWithoutCancellationSingleUndo() {
@@ -269,6 +286,7 @@ class TimelineGestureAndPortraitUiTest {
                 onSelectClip = { selectedState.value = it },
                 coordinator = coordinator,
                 metrics = metrics,
+                formFactor = StudioFormFactor.STANDARD_PORTRAIT,
             )
         }
         val canvas = composeRule.onNodeWithTag("timeline_tracks_canvas")
@@ -283,7 +301,7 @@ class TimelineGestureAndPortraitUiTest {
             coordinator.demoState
                 .activeComposition()
                 .tracks.size
-        var pxPerDp = canvasPxPerDp(canvasBounds, trackCount)
+        var pxPerDp = canvasPxPerDp(canvasBounds, trackCount, expectedTrackHeightDp = 48f)
         var centerY = 24f * pxPerDp
         // Tap clip center to select.
         canvas.performTouchInput {
@@ -296,7 +314,7 @@ class TimelineGestureAndPortraitUiTest {
         // 4s timeline width (4s * 72dp/s = 288dp from the canvas' left edge).
         composeRule.waitForIdle()
         canvasBounds = awaitCanvasBounds()
-        pxPerDp = canvasPxPerDp(canvasBounds, trackCount)
+        pxPerDp = canvasPxPerDp(canvasBounds, trackCount, expectedTrackHeightDp = 48f)
         centerY = 24f * pxPerDp
         val clipRightLocalX = 288f * pxPerDp
 
@@ -324,7 +342,7 @@ class TimelineGestureAndPortraitUiTest {
         // Right trim recomposes with a shorter timeline; re-fetch bounds after idle.
         composeRule.waitForIdle()
         canvasBounds = awaitCanvasBounds()
-        pxPerDp = canvasPxPerDp(canvasBounds, trackCount)
+        pxPerDp = canvasPxPerDp(canvasBounds, trackCount, expectedTrackHeightDp = 48f)
         centerY = 24f * pxPerDp
 
         // Left-edge drag: start 8dp inside left edge, 20 steps right, 6dp each.
@@ -372,6 +390,7 @@ class TimelineGestureAndPortraitUiTest {
                 onSelectClip = { selectedState.value = it },
                 coordinator = coordinator,
                 metrics = metrics,
+                formFactor = StudioFormFactor.STANDARD_PORTRAIT,
             )
         }
         val canvas = composeRule.onNodeWithTag("timeline_tracks_canvas")
@@ -383,6 +402,7 @@ class TimelineGestureAndPortraitUiTest {
                 coordinator.demoState
                     .activeComposition()
                     .tracks.size,
+                expectedTrackHeightDp = 48f,
             )
         val centerY = 24f * pxPerDp
         // Clip1 center: clip spans 0..216dp (3s * 72dp/s); center 108dp.

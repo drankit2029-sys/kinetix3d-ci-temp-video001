@@ -9,9 +9,9 @@
 
 package com.kinetix3d.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,17 +39,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kinetix3d.ui.theme.InkMuted
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixDanger
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.KinetixTimecodeStyle
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianElevated
-import com.kinetix3d.ui.theme.ObsidianHairline
-import com.kinetix3d.ui.theme.ObsidianPanel
+import com.kinetix3d.media.ThermalThrottlePolicy
+import com.kinetix3d.platform.api.ThermalStatus
+import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.studioSurfaceClickable
+import com.kinetix3d.ui.theme.studioTimecodeStyle
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 
@@ -54,12 +52,14 @@ import kotlin.math.roundToInt
 val LOW_RAM_CANCEL_MIN_TARGET = 48.dp
 
 /**
- * Full-screen Obsidian progress overlay for constrained devices.
+ * Full-screen progress overlay for constrained devices.
  *
  * @param exportStateFlow export state; collected in leaf composables only
  * @param onCancel cancel the running export
  * @param title headline label
  * @param projectLabel optional project/file subtitle
+ * @param thermalStatusFlow live thermal status (null = no platform monitor)
+ * @param thermalOverrideForDebug debug-only thermal level name override
  */
 @Composable
 fun LowRamExportProgressScreen(
@@ -72,14 +72,22 @@ fun LowRamExportProgressScreen(
     onOpen: (String) -> Unit = {},
     onShare: (String) -> Unit = {},
     onRetry: () -> Unit = {},
+    thermalStatusFlow: StateFlow<ThermalStatus>? = null,
+    thermalOverrideForDebug: String? = null,
 ) {
+    val colors = LocalKinetixColors.current
     val heightDp = LocalConfiguration.current.screenHeightDp
     val outerPadding = if (heightDp < 480) 12.dp else 24.dp
+    var showCancelConfirm by remember { mutableStateOf(false) }
+    LowRamExportBackGuard(
+        exportStateFlow = exportStateFlow,
+        onRequestCancelConfirm = { showCancelConfirm = true },
+    )
     Box(
         modifier =
             modifier
                 .fillMaxSize()
-                .background(ObsidianCanvas)
+                .background(colors.canvas)
                 .padding(outerPadding),
         contentAlignment = Alignment.Center,
     ) {
@@ -87,8 +95,8 @@ fun LowRamExportProgressScreen(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .background(ObsidianPanel, RoundedCornerShape(12.dp))
-                    .border(1.dp, ObsidianHairline, RoundedCornerShape(12.dp))
+                    .background(colors.surfaceChrome, RoundedCornerShape(12.dp))
+                    .border(1.dp, colors.dividerHairline, RoundedCornerShape(12.dp))
                     .padding(20.dp)
                     .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -96,19 +104,32 @@ fun LowRamExportProgressScreen(
         ) {
             Text(
                 text = title,
-                color = InkPrimary,
+                color = colors.inkPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             if (projectLabel != null) {
                 Text(
                     text = projectLabel,
-                    color = InkSecondary,
+                    color = colors.inkSecondary,
                     fontSize = 12.sp,
                     maxLines = 1,
                 )
             }
-            LowRamProgressReadout(exportStateFlow = exportStateFlow)
+            if (showCancelConfirm) {
+                LowRamCancelConfirmBanner(
+                    onKeepExporting = { showCancelConfirm = false },
+                    onConfirmCancel = {
+                        showCancelConfirm = false
+                        onCancel()
+                    },
+                )
+            }
+            LowRamProgressReadout(
+                exportStateFlow = exportStateFlow,
+                thermalStatusFlow = thermalStatusFlow,
+                thermalOverrideForDebug = thermalOverrideForDebug,
+            )
             CancelExportButton(exportStateFlow = exportStateFlow, onCancel = onCancel)
             LowRamCompletionLeaf(
                 exportStateFlow = exportStateFlow,
@@ -117,6 +138,51 @@ fun LowRamExportProgressScreen(
                 onRetry = onRetry,
                 onDone = onDone,
             )
+        }
+    }
+}
+
+/**
+ * Dedicated leaf: only this node observes [exportStateFlow] for hardware back, so the
+ * screen root never recomposes on progress ticks. While an export runs, back opens an
+ * inline cancel confirmation instead of aborting the encode.
+ */
+@Composable
+private fun LowRamExportBackGuard(
+    exportStateFlow: StateFlow<ExportState>,
+    onRequestCancelConfirm: () -> Unit,
+) {
+    val exportState by exportStateFlow.collectAsState()
+    BackHandler(enabled = exportState is ExportState.Running) {
+        onRequestCancelConfirm()
+    }
+}
+
+@Composable
+private fun LowRamCancelConfirmBanner(
+    onKeepExporting: () -> Unit,
+    onConfirmCancel: () -> Unit,
+) {
+    val colors = LocalKinetixColors.current
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.semanticWarn.copy(alpha = 0.14f))
+                .border(1.dp, colors.semanticWarn, RoundedCornerShape(10.dp))
+                .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "Cancel this export?",
+            color = colors.inkPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LowRamActionButton("Keep exporting", Modifier.weight(1f)) { onKeepExporting() }
+            LowRamActionButton("Cancel export", Modifier.weight(1f), accent = true) { onConfirmCancel() }
         }
     }
 }
@@ -130,6 +196,7 @@ private fun LowRamCompletionLeaf(
     onRetry: () -> Unit,
     onDone: () -> Unit,
 ) {
+    val colors = LocalKinetixColors.current
     val state by exportStateFlow.collectAsState()
     when (val current = state) {
         is ExportState.Success -> {
@@ -139,7 +206,7 @@ private fun LowRamCompletionLeaf(
             ) {
                 Text(
                     text = "Export complete",
-                    color = InkPrimary,
+                    color = colors.inkPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -158,7 +225,7 @@ private fun LowRamCompletionLeaf(
             ) {
                 Text(
                     text = current.message,
-                    color = KinetixDanger,
+                    color = colors.semanticDanger,
                     fontSize = 12.sp,
                     maxLines = 2,
                 )
@@ -182,20 +249,24 @@ private fun LowRamActionButton(
     accent: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val colors = LocalKinetixColors.current
     Box(
         modifier =
             modifier
                 .defaultMinSize(minHeight = LOW_RAM_CANCEL_MIN_TARGET)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (accent) KinetixCyan else ObsidianElevated)
-                .border(1.dp, ObsidianHairline, RoundedCornerShape(10.dp))
-                .clickable(role = Role.Button, onClick = onClick)
-                .padding(vertical = 12.dp),
+                .studioSurfaceClickable(
+                    shape = RoundedCornerShape(10.dp),
+                    containerColor = if (accent) colors.accentPrimary else colors.surfaceControl,
+                    borderWidth = 1.dp,
+                    borderColor = colors.dividerHairline,
+                    role = Role.Button,
+                    onClick = onClick,
+                ).padding(vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (accent) KinetixOnCyan else InkPrimary,
+            color = if (accent) colors.onAccent else colors.inkPrimary,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -205,8 +276,19 @@ private fun LowRamActionButton(
 }
 
 @Composable
-private fun LowRamProgressReadout(exportStateFlow: StateFlow<ExportState>) {
+private fun LowRamProgressReadout(
+    exportStateFlow: StateFlow<ExportState>,
+    thermalStatusFlow: StateFlow<ThermalStatus>?,
+    thermalOverrideForDebug: String?,
+) {
+    val colors = LocalKinetixColors.current
     val state by exportStateFlow.collectAsState()
+    // Reactively collect thermal status in this leaf only (NONE when no monitor is wired).
+    val thermalFlow = thermalStatusFlow ?: remember { MutableStateFlow(ThermalStatus.NONE) }
+    val thermalStatus by thermalFlow.collectAsState()
+    val thermalLevel =
+        ThermalThrottlePolicy.fromStatusName(thermalOverrideForDebug ?: thermalStatus.name)
+    val isThermalPaused = ThermalThrottlePolicy.profileFor(thermalLevel).shouldPauseExport
     val running = state as? ExportState.Running
     val progress =
         when {
@@ -223,11 +305,11 @@ private fun LowRamProgressReadout(exportStateFlow: StateFlow<ExportState>) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = "ETA", color = InkSecondary, fontSize = 10.sp)
+            Text(text = "ETA", color = colors.inkSecondary, fontSize = 10.sp)
             Text(
                 text = formatEta(running?.etaSeconds),
-                style = KinetixTimecodeStyle,
-                color = InkPrimary,
+                style = studioTimecodeStyle(),
+                color = colors.inkPrimary,
             )
         }
         Row(
@@ -235,24 +317,24 @@ private fun LowRamProgressReadout(exportStateFlow: StateFlow<ExportState>) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = "FRAMES", color = InkSecondary, fontSize = 10.sp)
+            Text(text = "FRAMES", color = colors.inkSecondary, fontSize = 10.sp)
             Text(
                 text = "${running?.completedFrames ?: 0} / ${running?.totalFrames ?: 0}",
-                style = KinetixTimecodeStyle,
-                color = InkPrimary,
+                style = studioTimecodeStyle(),
+                color = colors.inkPrimary,
             )
         }
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(6.dp)
-                .background(ObsidianHairline, RoundedCornerShape(3.dp)),
+                .background(colors.dividerHairline, RoundedCornerShape(3.dp)),
         ) {
             Box(
                 Modifier
                     .fillMaxWidth(progress)
                     .height(6.dp)
-                    .background(KinetixCyan, RoundedCornerShape(3.dp)),
+                    .background(colors.accentPrimary, RoundedCornerShape(3.dp)),
             )
         }
         Row(
@@ -261,29 +343,36 @@ private fun LowRamProgressReadout(exportStateFlow: StateFlow<ExportState>) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = statusLabel(state),
-                color = if (state is ExportState.Failure) KinetixDanger else InkSecondary,
+                text = statusLabel(state, isThermalPaused),
+                color = if (state is ExportState.Failure) colors.semanticDanger else colors.inkSecondary,
                 fontSize = 11.sp,
             )
             if (running != null) {
                 Text(
                     text = "${(progress * 100f).roundToInt()}%",
-                    style = KinetixTimecodeStyle,
-                    color = KinetixCyan,
+                    style = studioTimecodeStyle(),
+                    color = colors.accentPrimary,
                 )
             }
         }
     }
 }
 
-private fun statusLabel(state: ExportState): String =
+private fun statusLabel(
+    state: ExportState,
+    isThermalPaused: Boolean = false,
+): String =
     when (state) {
         ExportState.Idle -> {
             "Waiting for export…"
         }
 
         is ExportState.Running -> {
-            if (state.thermalWarning) "Thermal throttling · export continues" else "Encoding frames…"
+            when {
+                isThermalPaused -> "Paused to cool down — resuming automatically"
+                state.thermalWarning -> "Thermal throttling · export continues"
+                else -> "Encoding frames…"
+            }
         }
 
         is ExportState.Success -> {
@@ -304,6 +393,7 @@ private fun CancelExportButton(
     exportStateFlow: StateFlow<ExportState>,
     onCancel: () -> Unit,
 ) {
+    val colors = LocalKinetixColors.current
     val state by exportStateFlow.collectAsState()
     val enabled = state is ExportState.Running || state is ExportState.Idle
     Box(
@@ -311,16 +401,20 @@ private fun CancelExportButton(
             Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = LOW_RAM_CANCEL_MIN_TARGET)
-                .clip(RoundedCornerShape(10.dp))
-                .background(ObsidianElevated)
-                .border(1.dp, ObsidianHairline, RoundedCornerShape(10.dp))
-                .clickable(enabled = enabled, role = Role.Button, onClick = onCancel)
-                .padding(vertical = 12.dp),
+                .studioSurfaceClickable(
+                    shape = RoundedCornerShape(10.dp),
+                    containerColor = colors.surfaceControl,
+                    borderWidth = 1.dp,
+                    borderColor = colors.dividerHairline,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onCancel,
+                ).padding(vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = "Cancel",
-            color = if (enabled) InkPrimary else InkMuted,
+            color = if (enabled) colors.inkPrimary else colors.inkMuted,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
         )
