@@ -14,8 +14,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -30,6 +32,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -63,7 +68,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -158,19 +162,17 @@ import com.kinetix3d.render.glsl.GlslSandboxValidator
 import com.kinetix3d.render.glsl.GlslValidationResult
 import com.kinetix3d.ui.state.NodeGraphCoordinator
 import com.kinetix3d.ui.state.StudioStateHolder
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianCard
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianDialog
-import com.kinetix3d.ui.theme.ObsidianHairline
 import com.kinetix3d.ui.theme.ObsidianIconButton
-import com.kinetix3d.ui.theme.ObsidianPanel
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
+import com.kinetix3d.ui.theme.StudioSliderTouchBox
+import com.kinetix3d.ui.theme.studioSurfaceClickable
+import com.kinetix3d.ui.theme.studioTactilePressScale
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.CancellationException
@@ -237,6 +239,7 @@ internal fun DeviceCapabilityProfile.capabilityLine(): String =
 
 @Composable
 internal fun ModuleRow(module: StudioModule) {
+    val colors = LocalKinetixColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -246,18 +249,18 @@ internal fun ModuleRow(module: StudioModule) {
                 Modifier
                     .size(10.dp)
                     .clip(CircleShape)
-                    .background(StudioAccent),
+                    .background(colors.accentPrimary),
         )
         Column {
             Text(
                 text = module.name,
-                color = StudioText,
+                color = colors.inkPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
                 text = module.description,
-                color = StudioMuted,
+                color = colors.inkSecondary,
                 fontSize = 11.sp,
                 lineHeight = 14.sp,
             )
@@ -267,45 +270,47 @@ internal fun ModuleRow(module: StudioModule) {
 
 @Composable
 internal fun ProfileSummary(profile: DeviceCapabilityProfile?) {
+    val colors = LocalKinetixColors.current
     if (profile == null) {
-        StatusLine("probing hardware…", StudioMuted)
+        StatusLine("probing hardware…", colors.inkSecondary)
         return
     }
     StatusLine(
         "${profile.tier.displayName()} · ${profile.safeVramBudgetMb} MB VRAM",
-        StudioAccent,
+        colors.accentPrimary,
     )
-    StatusLine(profile.capabilityLine(), StudioText)
-    profile.glRenderer?.let { renderer -> StatusLine("GL: $renderer", StudioMuted) }
+    StatusLine(profile.capabilityLine(), colors.inkPrimary)
+    profile.glRenderer?.let { renderer -> StatusLine("GL: $renderer", colors.inkSecondary) }
     if (profile.approximate) {
-        StatusLine("conservative estimate — first-boot probe not finalized", StudioWarning)
+        StatusLine("conservative estimate — first-boot probe not finalized", colors.semanticWarn)
     }
 }
 
 @Composable
 internal fun RecoverySummary(inspection: DirtyRenderLock.Inspection?) {
+    val colors = LocalKinetixColors.current
     if (inspection == null) {
-        StatusLine("checking render guard…", StudioMuted)
+        StatusLine("checking render guard…", colors.inkSecondary)
         return
     }
     when (inspection.state) {
         DirtyRenderLock.State.MISSING -> {
-            StatusLine("render guard pristine (no frame written yet)", StudioMuted)
+            StatusLine("render guard pristine (no frame written yet)", colors.inkSecondary)
         }
 
         DirtyRenderLock.State.CLEAN -> {
-            StatusLine("render guard clean · last swap completed", StudioAccent)
+            StatusLine("render guard clean · last swap completed", colors.accentPrimary)
         }
 
         DirtyRenderLock.State.CORRUPT -> {
-            StatusLine("torn guard record ignored · normal boot", StudioMuted)
+            StatusLine("torn guard record ignored · normal boot", colors.inkSecondary)
         }
 
         DirtyRenderLock.State.ACTIVE_RECORD -> {
             StatusLine(
                 "SAFE RECOVERY ARMED · interrupted frame ${inspection.generation} " +
                     "(node ${inspection.nodeIdHash.toString(16)})",
-                StudioWarning,
+                colors.semanticWarn,
             )
         }
     }
@@ -327,6 +332,7 @@ internal fun ExportActionLeaf(
 ) {
     val state by exportStateFlow.collectAsState()
     val running = state is ExportState.Running
+    val colors = LocalKinetixColors.current
     val progress =
         when (state) {
             is ExportState.Running -> (state as ExportState.Running).progress
@@ -366,7 +372,7 @@ internal fun ExportActionLeaf(
             }
         }
         if (status != null) {
-            Text(status, color = StudioMuted, fontSize = 11.sp)
+            Text(status, color = colors.inkSecondary, fontSize = 11.sp)
         }
         if (running) {
             LinearProgressIndicator(
@@ -1164,15 +1170,16 @@ private fun TimingChip(
     stateDescription: String,
     onClick: () -> Unit,
 ) {
+    val colors = LocalKinetixColors.current
     Box(
         modifier =
             Modifier
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(if (active) KinetixCyan else ObsidianCard, RoundedCornerShape(8.dp))
+                .background(if (active) colors.accentPrimary else colors.surfaceElevated, RoundedCornerShape(8.dp))
                 .border(
                     width = if (active) 2.dp else 1.dp,
-                    color = if (active) KinetixCyan else ObsidianHairline,
+                    color = if (active) colors.accentPrimary else colors.dividerHairline,
                     shape = RoundedCornerShape(8.dp),
                 ).clickable(role = Role.Button, onClick = onClick)
                 .semantics {
@@ -1182,15 +1189,28 @@ private fun TimingChip(
                 }.padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = if (active) "✓ $label" else label,
-            color = if (active) Color(0xFF0B0D12) else InkPrimary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            softWrap = true,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (active) {
+                Icon(
+                    imageVector = StudioIcons.Check,
+                    contentDescription = null,
+                    tint = colors.onAccent,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+            Text(
+                text = label,
+                color = if (active) colors.onAccent else colors.inkPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                softWrap = true,
+            )
+        }
     }
 }
 
@@ -1225,6 +1245,7 @@ internal fun StudioSidePanel(
     onExportWithFlush: ((ExportRequest) -> Unit)? = null,
     timingCardExpandedState: MutableState<Boolean>? = null,
 ) {
+    val colors = LocalKinetixColors.current
     val timeline = holder.timeline
     val nodeGraph = holder.nodeGraph
     val export = holder.export
@@ -1250,29 +1271,56 @@ internal fun StudioSidePanel(
         modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 8 deck tabs in a ~280.dp rail overflow a single scrollable row (last tab
-        // clipped at the edge); two equal-weight rows of 4 keep every label visible.
-        val tabRows =
-            if (tabSpec.tabTitles.size > 5) {
-                tabSpec.tabTitles.chunked(4)
-            } else {
-                listOf(tabSpec.tabTitles)
+        if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE) {
+            // PHONE_LANDSCAPE: 2 rows of 4 tabs need 194.dp > the 168.dp usable width at the
+            // 180.dp sash clamp and ~116.dp of vertical height. A single intrinsic-width row of
+            // FX | Pad/Trackpad | Mask fits in ~152.dp at 1.3x font scale.
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val compactTrackpadLabel =
+                    if (LocalDensity.current.fontScale >= 1.3f || maxWidth < 210.dp) "Pad" else "Trackpad"
+                val subsetTabIds = listOf(0, TRACKPAD_TAB, MASK_TAB)
+                val subsetTitles = listOf("FX", compactTrackpadLabel, "Mask")
+                val currentTab = holder.sidePanelTabState.intValue
+                // Auto-coerce non-subset tabs (Media/Export/Device/Audio) cleanly to FX; a
+                // CURVE_TAB deep-link from "Pane menu" -> Curve Editor is preserved.
+                if (currentTab !in subsetTabIds && currentTab != CURVE_TAB) {
+                    SideEffect { holder.sidePanelTabState.intValue = 0 }
+                }
+                ObsidianSegmentedBar(
+                    items = subsetTitles,
+                    selectedIndex = subsetTabIds.indexOf(currentTab),
+                    onSelect = { idx -> holder.sidePanelTabState.intValue = subsetTabIds[idx] },
+                    minTouchTarget = minTouchTarget.coerceAtLeast(36.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    equalWeight = false,
+                    itemContentDescriptions = listOf(null, "Trackpad", null),
+                )
             }
-        tabRows.forEachIndexed { rowIndex, rowTitles ->
-            val rowStart = rowIndex * 4
-            ObsidianSegmentedBar(
-                items = rowTitles,
-                selectedIndex =
-                    if (selectedTabIndex in rowStart until rowStart + rowTitles.size) {
-                        selectedTabIndex - rowStart
-                    } else {
-                        -1
-                    },
-                onSelect = { idx -> holder.sidePanelTabState.intValue = tabSpec.tabIds[rowStart + idx] },
-                minTouchTarget = minTouchTarget.coerceAtLeast(44.dp),
-                modifier = Modifier.fillMaxWidth(),
-                equalWeight = true,
-            )
+        } else {
+            // 8 deck tabs in a ~280.dp rail overflow a single scrollable row (last tab
+            // clipped at the edge); two equal-weight rows of 4 keep every label visible.
+            val tabRows =
+                if (tabSpec.tabTitles.size > 5) {
+                    tabSpec.tabTitles.chunked(4)
+                } else {
+                    listOf(tabSpec.tabTitles)
+                }
+            tabRows.forEachIndexed { rowIndex, rowTitles ->
+                val rowStart = rowIndex * 4
+                ObsidianSegmentedBar(
+                    items = rowTitles,
+                    selectedIndex =
+                        if (selectedTabIndex in rowStart until rowStart + rowTitles.size) {
+                            selectedTabIndex - rowStart
+                        } else {
+                            -1
+                        },
+                    onSelect = { idx -> holder.sidePanelTabState.intValue = tabSpec.tabIds[rowStart + idx] },
+                    minTouchTarget = minTouchTarget.coerceAtLeast(44.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    equalWeight = true,
+                )
+            }
         }
         if (usesOuterSidePanelScroll(effectiveTab)) {
             // .verticalScroll applied inside ONLY tabs 0..3 (FX, Media, Export, Device)
@@ -1443,6 +1491,23 @@ internal fun StudioSidePanel(
                                             .any { k -> p[k]?.curve?.keyframes?.isNotEmpty() == true }
                                     } == true,
                         )
+                        ColorLookRow(
+                            activeLook = detectActiveColorLookPreset(effectiveNodeGraph),
+                            onSelect = { spec ->
+                                val clipId =
+                                    resolveFxTargetClipId(
+                                        holder.timeline.demoState,
+                                        holder.selectedClipIdState.value,
+                                        activeClipProvider(),
+                                    )
+                                holder.commitClipNodeGraph(
+                                    clipId = clipId,
+                                    baseGraph = effectiveNodeGraph,
+                                    label = "color look: ${spec.label}",
+                                ) { base -> applyColorLook(base, spec) }
+                            },
+                            onUndo = { holder.timeline.undo() },
+                        )
                         AiTrackingCutoutCard(
                             holder = holder,
                             fxClipId = fxClipId,
@@ -1487,13 +1552,16 @@ internal fun StudioSidePanel(
                             } ?: "None"
                         val timingSummary =
                             "${if (timingTargetClip?.reversed == true) "REV" else "Normal"} · $timingTransitionName"
-                        ObsidianCard {
+                        StudioCard {
                             Row(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .clickable(role = Role.Button) {
+                                        .studioSurfaceClickable(
+                                            shape = RoundedCornerShape(StudioShapeTokens.radiusSm),
+                                            minTouchH = 48.dp,
+                                            role = Role.Button,
+                                        ) {
                                             timingCardExpanded.value = !timingCardExpanded.value
                                         }.semantics {
                                             contentDescription = "Clip timing and transition: $timingSummary"
@@ -1505,25 +1573,25 @@ internal fun StudioSidePanel(
                             ) {
                                 Text(
                                     text = "Clip Timing & Transition: $timingSummary",
-                                    color = InkPrimary,
+                                    color = colors.inkPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Text(
-                                    text = if (timingCardExpanded.value) "▾" else "▸",
-                                    color = KinetixCyan,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
+                                Icon(
+                                    imageVector = StudioIcons.ChevronDown,
+                                    contentDescription = null,
+                                    tint = colors.accentPrimary,
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                             if (timingCardExpanded.value) {
                                 if (timingTargetClipId == null) {
                                     Text(
                                         text = "Import or select a video clip to configure timing & transitions",
-                                        color = InkSecondary,
+                                        color = colors.inkSecondary,
                                         fontSize = 11.sp,
                                         maxLines = 3,
                                     )
@@ -1568,7 +1636,7 @@ internal fun StudioSidePanel(
                                 if (timingAdjacentPair == null) {
                                     Text(
                                         text = "Place two adjacent video clips to add a transition",
-                                        color = InkSecondary,
+                                        color = colors.inkSecondary,
                                         fontSize = 11.sp,
                                         maxLines = 3,
                                     )
@@ -1762,7 +1830,7 @@ internal fun StudioSidePanel(
                             "hardware H.264 · " +
                                 "${export.exportWidthState.intValue}×${export.exportHeightState.intValue}" +
                                 " · ${export.exportBitRateState.intValue / 1_000_000} Mbps",
-                            color = StudioMuted,
+                            color = colors.inkSecondary,
                             fontSize = 11.sp,
                         )
                         val startQuickExport: () -> Unit = {
@@ -1830,19 +1898,19 @@ internal fun StudioSidePanel(
                             studioModules.forEach { module ->
                                 Text(
                                     "${module.name}: ${module.description}",
-                                    color = StudioMuted,
+                                    color = colors.inkSecondary,
                                     fontSize = 11.sp,
                                 )
                             }
                         }
                         Text(
                             "rust audio core: ${remember { probeRustAbi() }}",
-                            color = StudioAccent,
+                            color = colors.accentPrimary,
                             fontSize = 12.sp,
                         )
                         Text(
                             "minSdk 26 · targetSdk 37 · compileSdk 37 · RGBA16F pipeline",
-                            color = StudioMuted,
+                            color = colors.inkSecondary,
                             fontSize = 11.sp,
                         )
                         // TASK-008C §4.3: compact live status row + hub entry.
@@ -1857,8 +1925,8 @@ internal fun StudioSidePanel(
                                     .defaultMinSize(minHeight = 48.dp),
                             colors =
                                 ButtonDefaults.buttonColors(
-                                    containerColor = ObsidianCard,
-                                    contentColor = KinetixCyan,
+                                    containerColor = colors.surfaceElevated,
+                                    contentColor = colors.accentPrimary,
                                 ),
                         ) {
                             Text("Manage Permissions & Restrictions", fontSize = 12.sp)
@@ -1958,7 +2026,9 @@ internal fun StudioBottomDock(
     modifier: Modifier,
     holder: StudioStateHolder,
     activeClipProvider: () -> ScheduledClip?,
+    minTouchTarget: Dp = 48.dp,
 ) {
+    val colors = LocalKinetixColors.current
     val timeline = holder.timeline
     Row(
         modifier = modifier,
@@ -1971,27 +2041,38 @@ internal fun StudioBottomDock(
             icon: androidx.compose.ui.graphics.vector.ImageVector,
             onClick: () -> Unit,
         ) {
+            val dockInteractionSource = remember { MutableInteractionSource() }
             Column(
                 modifier =
                     Modifier
-                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                        .clickable(onClick = onClick)
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .studioTactilePressScale(dockInteractionSource)
+                        .studioSurfaceClickable(
+                            shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
+                            minTouchW = minTouchTarget,
+                            minTouchH = minTouchTarget,
+                            role = Role.Button,
+                            interactionSource = dockInteractionSource,
+                            onClick = onClick,
+                        ).padding(horizontal = 6.dp, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = InkSecondary,
+                    tint = colors.inkSecondary,
                     modifier = Modifier.size(18.dp),
                 )
-                Text(
-                    text = label,
-                    color = InkSecondary,
-                    fontSize = 9.sp,
-                    maxLines = 1,
-                )
+                // COMPACT_PORTRAIT @ 1.5x collapses cleanly to icon-only (the Icon keeps the
+                // contentDescription so TalkBack still announces the action).
+                if (!(minTouchTarget <= 36.dp && LocalDensity.current.fontScale >= 1.5f)) {
+                    Text(
+                        text = label,
+                        color = colors.inkSecondary,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                    )
+                }
             }
         }
 
@@ -2002,7 +2083,7 @@ internal fun StudioBottomDock(
         if (showAddChooser) {
             com.kinetix3d.ui.theme.ObsidianDialog(
                 onDismissRequest = { showAddChooser = false },
-                title = { Text("Add", color = InkPrimary) },
+                title = { Text("Add", color = colors.inkPrimary) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(
@@ -2012,19 +2093,19 @@ internal fun StudioBottomDock(
                                 holder.showPortraitSheetState.value = true
                             },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Add Media", color = InkPrimary) }
+                        ) { Text("Add Media", color = colors.inkPrimary) }
                         TextButton(
                             onClick = {
                                 showAddChooser = false
                                 TextClipFactory.appendTextClip(holder, holder.playheadUsState.longValue)
                             },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("+ Add Text", color = KinetixCyan) }
+                        ) { Text("+ Add Text", color = colors.accentPrimary) }
                     }
                 },
                 confirmButton = {},
                 dismissButton = {
-                    TextButton(onClick = { showAddChooser = false }) { Text("Cancel", color = InkSecondary) }
+                    TextButton(onClick = { showAddChooser = false }) { Text("Cancel", color = colors.inkSecondary) }
                 },
             )
         }
@@ -2052,9 +2133,10 @@ internal fun StudioMediaPoolSlot(
     holder: StudioStateHolder,
     minTouchTarget: Dp,
 ) {
+    val colors = LocalKinetixColors.current
     val media = holder.mediaImport
     Column(modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        com.kinetix3d.ui.theme.ObsidianCard {
+        StudioCard {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2066,7 +2148,7 @@ internal fun StudioMediaPoolSlot(
                     contentDescription = "Import media",
                     onClick = { media.launchImport() },
                     minTouchTarget = minTouchTarget,
-                    tint = KinetixCyan,
+                    tint = colors.accentPrimary,
                 )
                 ObsidianIconButton(
                     icon = StudioIcons.Filmstrip,
@@ -2080,13 +2162,13 @@ internal fun StudioMediaPoolSlot(
                     TextClipFactory.appendTextClip(holder, holder.playheadUsState.longValue)
                 },
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("+ Add Text Clip", color = KinetixCyan) }
+            ) { Text("+ Add Text Clip", color = colors.accentPrimary) }
             val poolItems =
                 holder.timeline.demoState.mediaPool.values
                     .take(8)
                     .toList()
             if (poolItems.isEmpty()) {
-                Text("No media imported", color = InkSecondary, fontSize = 12.sp)
+                Text("No media imported", color = colors.inkSecondary, fontSize = 12.sp)
             } else {
                 poolItems.forEach { asset ->
                     Row(
@@ -2104,7 +2186,7 @@ internal fun StudioMediaPoolSlot(
                     ) {
                         Text(
                             text = asset.displayName().substringBeforeLast('.'),
-                            color = InkPrimary,
+                            color = colors.inkPrimary,
                             fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -2126,6 +2208,7 @@ internal fun BeatDetectionCard(
     holder: StudioStateHolder,
     beatDetectionScope: CoroutineScope? = null,
 ) {
+    val colors = LocalKinetixColors.current
     val fallbackScope = rememberCoroutineScope()
     val effectiveScope = beatDetectionScope ?: fallbackScope
     val context = LocalContext.current
@@ -2149,8 +2232,8 @@ internal fun BeatDetectionCard(
                     .testTag("btn_detect_beats"),
             colors =
                 ButtonDefaults.buttonColors(
-                    containerColor = ObsidianCard,
-                    contentColor = KinetixCyan,
+                    containerColor = colors.surfaceElevated,
+                    contentColor = colors.accentPrimary,
                 ),
         ) {
             Text(
@@ -2176,8 +2259,8 @@ internal fun BeatDetectionCard(
                         .testTag("btn_cancel_beat_detect"),
                 colors =
                     ButtonDefaults.buttonColors(
-                        containerColor = ObsidianCard,
-                        contentColor = KinetixCyan,
+                        containerColor = colors.surfaceElevated,
+                        contentColor = colors.accentPrimary,
                     ),
             ) {
                 Text(
@@ -2188,17 +2271,23 @@ internal fun BeatDetectionCard(
                 )
             }
         }
-        Slider(
-            value = holder.beatSensitivityState.floatValue,
-            onValueChange = { holder.beatSensitivityState.floatValue = it },
-            valueRange = 0f..1f,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .semantics(mergeDescendants = true) { contentDescription = "Beat detection sensitivity" }
-                    .testTag("slider_beat_sensitivity"),
-        )
+        StudioSliderTouchBox(
+            minHeight = 48.dp,
+            modifier = Modifier.fillMaxWidth(),
+            scrubPointerModifier = Modifier,
+        ) {
+            Slider(
+                value = holder.beatSensitivityState.floatValue,
+                onValueChange = { holder.beatSensitivityState.floatValue = it },
+                valueRange = 0f..1f,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics(mergeDescendants = true) { contentDescription = "Beat detection sensitivity" }
+                        .testTag("slider_beat_sensitivity"),
+            )
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -2216,8 +2305,8 @@ internal fun BeatDetectionCard(
                         }.testTag("chip_toggle_beat_markers"),
                 colors =
                     ButtonDefaults.buttonColors(
-                        containerColor = ObsidianCard,
-                        contentColor = KinetixCyan,
+                        containerColor = colors.surfaceElevated,
+                        contentColor = colors.accentPrimary,
                     ),
             ) {
                 Text(
@@ -2240,8 +2329,8 @@ internal fun BeatDetectionCard(
                         }.testTag("chip_toggle_beat_snap"),
                 colors =
                     ButtonDefaults.buttonColors(
-                        containerColor = ObsidianCard,
-                        contentColor = KinetixCyan,
+                        containerColor = colors.surfaceElevated,
+                        contentColor = colors.accentPrimary,
                     ),
             ) {
                 Text(
@@ -2265,8 +2354,8 @@ internal fun BeatDetectionCard(
                         .testTag("chip_clear_beats"),
                 colors =
                     ButtonDefaults.buttonColors(
-                        containerColor = ObsidianCard,
-                        contentColor = KinetixCyan,
+                        containerColor = colors.surfaceElevated,
+                        contentColor = colors.accentPrimary,
                     ),
             ) {
                 Text(
@@ -2296,6 +2385,7 @@ private fun AiCardActionButton(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val colors = LocalKinetixColors.current
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -2306,8 +2396,8 @@ private fun AiCardActionButton(
                 .testTag(testTag),
         colors =
             ButtonDefaults.buttonColors(
-                containerColor = ObsidianCard,
-                contentColor = KinetixCyan,
+                containerColor = colors.surfaceElevated,
+                contentColor = colors.accentPrimary,
             ),
     ) {
         Text(
@@ -2327,15 +2417,16 @@ internal fun AiTrackingCutoutCard(
     fxClipId: String?,
     platformApi: PlatformApi? = null,
 ) {
+    val colors = LocalKinetixColors.current
     val context = LocalContext.current
     val isTracking = holder.isTrackingMotionState.value
     val isGeneratingMatte = holder.isGeneratingMatteState.value
     val aiBusy = isTracking || isGeneratingMatte
     val hasClip = fxClipId != null
-    ObsidianCard {
+    StudioCard {
         Text(
             "AI Tracking & Cutout",
-            color = InkPrimary,
+            color = colors.inkPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -2344,7 +2435,7 @@ internal fun AiTrackingCutoutCard(
         if (!hasClip) {
             Text(
                 "Select a video clip first",
-                color = InkSecondary,
+                color = colors.inkSecondary,
                 fontSize = 11.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -2398,7 +2489,7 @@ internal fun AiTrackingCutoutCard(
         holder.trackingStatusMessageState.value?.takeIf { it.isNotBlank() }?.let { message ->
             Text(
                 message,
-                color = InkSecondary,
+                color = colors.inkSecondary,
                 fontSize = 11.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -2408,7 +2499,7 @@ internal fun AiTrackingCutoutCard(
         holder.matteStatusMessageState.value?.takeIf { it.isNotBlank() }?.let { message ->
             Text(
                 message,
-                color = InkSecondary,
+                color = colors.inkSecondary,
                 fontSize = 11.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -2427,13 +2518,14 @@ internal fun AudioReactiveCard(
     beatDetectionScope: CoroutineScope? = null,
     showDetectBeatsCta: Boolean = true,
 ) {
+    val colors = LocalKinetixColors.current
     val context = LocalContext.current
     val hasClip = fxClipId != null
     val bands = holder.audioBandsState.value
-    ObsidianCard {
+    StudioCard {
         Text(
             "Audio Reactive",
-            color = InkPrimary,
+            color = colors.inkPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -2442,7 +2534,7 @@ internal fun AudioReactiveCard(
         if (!hasClip) {
             Text(
                 "Select a video clip first",
-                color = InkSecondary,
+                color = colors.inkSecondary,
                 fontSize = 11.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -2477,7 +2569,7 @@ internal fun AudioReactiveCard(
         if (showDetectBeatsCta && bands == null) {
             Text(
                 "Detect Beats first for live audio reactivity",
-                color = InkSecondary,
+                color = colors.inkSecondary,
                 fontSize = 11.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -2500,8 +2592,8 @@ internal fun AudioReactiveCard(
                         }.testTag("audio_reactive_detect_beats"),
                 colors =
                     ButtonDefaults.buttonColors(
-                        containerColor = ObsidianCard,
-                        contentColor = KinetixCyan,
+                        containerColor = colors.surfaceElevated,
+                        contentColor = colors.accentPrimary,
                     ),
             ) {
                 Text(
@@ -2514,7 +2606,7 @@ internal fun AudioReactiveCard(
         } else if (!showDetectBeatsCta && bands == null) {
             Text(
                 "Run Detect Beats above to bind audio bands",
-                color = InkSecondary,
+                color = colors.inkSecondary,
                 fontSize = 11.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -2549,6 +2641,165 @@ internal fun applyAudioPreset(
     ) {
         runCatching {
             Log.i("KinetixWorkflow", "event=audio_preset name=$presetId")
+        }
+    }
+}
+
+/** TASK-012C Color Look presets (bound to verified kinetix.color-suite / kinetix.glow schemas). */
+private data class ColorLookSpec(
+    val label: String,
+    val exposure: Float,
+    val contrast: Float,
+    val saturation: Float,
+    val temperature: Float,
+    val tint: Float,
+    val halation: Boolean = false,
+)
+
+private val COLOR_LOOK_SPECS =
+    listOf(
+        ColorLookSpec("Cine Dusk", -0.15f, 1.18f, 0.92f, -0.22f, 0.08f),
+        ColorLookSpec("Halation", 0.05f, 1.12f, 1.06f, 0.24f, 0.04f, halation = true),
+        ColorLookSpec("Arctic", 0.12f, 1.15f, 0.82f, -0.45f, -0.06f),
+        ColorLookSpec("Noir 35", -0.10f, 1.45f, 0f, 0f, 0f),
+    )
+
+private fun applyColorLook(
+    base: NodeGraph,
+    spec: ColorLookSpec,
+): NodeGraph {
+    var graph =
+        AudioReactivePresets.upsertOperator(
+            graph = base,
+            schemaId = "kinetix.color-suite",
+            modeId = "cdl",
+            nodeId = "color_look_suite",
+            params =
+                mapOf(
+                    "exposure" to ParamChannel.constant(spec.exposure),
+                    "contrast" to ParamChannel.constant(spec.contrast),
+                    "saturation" to ParamChannel.constant(spec.saturation),
+                    "temperature" to ParamChannel.constant(spec.temperature),
+                    "tint" to ParamChannel.constant(spec.tint),
+                ),
+        )
+    if (spec.halation) {
+        graph =
+            AudioReactivePresets.upsertOperator(
+                graph = graph,
+                schemaId = "kinetix.glow",
+                modeId = "film_halation",
+                nodeId = "color_look_halation",
+                params =
+                    mapOf(
+                        "threshold" to ParamChannel.constant(0.72f),
+                        "intensity" to ParamChannel.constant(1.35f),
+                        "radius" to ParamChannel.constant(0.06f),
+                    ),
+            )
+    }
+    return graph
+}
+
+/**
+ * Matches the existing color-suite node parameters (and film-halation glow) within
+ * 0.02f epsilon so the Color Look ring and the Viewport HUD badge agree.
+ */
+internal fun detectActiveColorLookPreset(graph: NodeGraph?): String? {
+    if (graph == null) return null
+    val nodes = graph.nodes.values
+    val suite = nodes.firstOrNull { it.schemaId == "kinetix.color-suite" } ?: return null
+
+    fun param(key: String): Float? = suite.params[key]?.value
+    val exposure = param("exposure") ?: return null
+    val contrast = param("contrast") ?: return null
+    val saturation = param("saturation") ?: return null
+    val temperature = param("temperature") ?: return null
+    val tint = param("tint") ?: return null
+    val halation = nodes.any { it.schemaId == "kinetix.glow" && it.modeId == "film_halation" }
+    val eps = 0.02f
+    return COLOR_LOOK_SPECS
+        .firstOrNull { spec ->
+            spec.halation == halation &&
+                kotlin.math.abs(exposure - spec.exposure) <= eps &&
+                kotlin.math.abs(contrast - spec.contrast) <= eps &&
+                kotlin.math.abs(saturation - spec.saturation) <= eps &&
+                kotlin.math.abs(temperature - spec.temperature) <= eps &&
+                kotlin.math.abs(tint - spec.tint) <= eps
+        }?.label
+}
+
+@Composable
+private fun ColorLookRow(
+    activeLook: String?,
+    onSelect: (ColorLookSpec) -> Unit,
+    onUndo: () -> Unit,
+) {
+    val colors = LocalKinetixColors.current
+    val cardShape = RoundedCornerShape(StudioShapeTokens.radiusSm)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "Color Look",
+            color = colors.inkSecondary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(COLOR_LOOK_SPECS, key = { it.label }) { spec ->
+                val selected = spec.label == activeLook
+                Box(
+                    modifier =
+                        Modifier
+                            .widthIn(min = 64.dp)
+                            .clip(cardShape)
+                            .background(if (selected) colors.accentSoft else colors.surfaceControl)
+                            .border(
+                                width = if (selected) 1.8.dp else 1.dp,
+                                color = if (selected) colors.accentPrimary else colors.dividerHairline,
+                                shape = cardShape,
+                            ).semantics {
+                                contentDescription = "Color look: ${spec.label}"
+                                this.selected = selected
+                                stateDescription = if (selected) "Selected" else "Not selected"
+                            }.clickable(role = Role.Button) { onSelect(spec) }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = spec.label,
+                        color = if (selected) colors.accentPrimary else colors.inkPrimary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                    )
+                }
+            }
+            item {
+                Box(
+                    modifier =
+                        Modifier
+                            .widthIn(min = 64.dp)
+                            .clip(cardShape)
+                            .border(1.dp, colors.dividerHairline, cardShape)
+                            .clickable(role = Role.Button) { onUndo() }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Undo",
+                        color = colors.inkSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }

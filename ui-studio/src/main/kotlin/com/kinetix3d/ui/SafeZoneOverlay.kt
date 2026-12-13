@@ -38,7 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kinetix3d.ui.theme.KinetixCyan
+import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.StudioThemePalette
 
 /** Which safe-zone guide set to render. */
 enum class SafeZonePreset(
@@ -119,15 +120,6 @@ object SafeZoneMath {
     }
 }
 
-/** Subtle translucent Obsidian blocked-zone shading. */
-private val BlockedShade = Color(0x33000000)
-
-/** Crisp guide line color. */
-private val GuideColor = KinetixCyan.copy(alpha = 0.75f)
-
-/** Obsidian pill background for the tiny corner preset label. */
-private val PillBackground = Color(0xCC12151B)
-
 /**
  * Non-interactive safe-zone overlay. Early-returns immediately when
  * [preset] == [SafeZonePreset.OFF]. Draws blocked-zone shading, dashed
@@ -143,6 +135,7 @@ fun SafeZoneOverlay(
 ) {
     if (preset == SafeZonePreset.OFF) return
     val spec = SafeZoneMath.specFor(preset) ?: return
+    val colors = LocalKinetixColors.current
     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f) }
     val density = LocalDensity.current
     val hasRect = compositionRect != null && compositionRect.width > 0f && compositionRect.height > 0f
@@ -152,7 +145,7 @@ fun SafeZoneOverlay(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .drawBehind { drawSafeZone(spec, dashEffect, compositionRect) },
+                    .drawBehind { drawSafeZone(spec, dashEffect, compositionRect, colors) },
         )
         if (hasRect) {
             val rect = compositionRect!!
@@ -187,16 +180,18 @@ fun SafeZoneOverlay(
 
 @Composable
 private fun PresetPillContent(preset: SafeZonePreset) {
+    val colors = LocalKinetixColors.current
+    val guideColor = colors.accentPrimary.copy(alpha = 0.75f)
     Box(
         modifier =
             Modifier
-                .background(PillBackground, RoundedCornerShape(999.dp))
-                .border(1.dp, GuideColor, RoundedCornerShape(999.dp))
+                .background(colors.glassSurface, RoundedCornerShape(999.dp))
+                .border(1.dp, guideColor, RoundedCornerShape(999.dp))
                 .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
             text = preset.label,
-            color = GuideColor,
+            color = guideColor,
             fontSize = 9.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -207,18 +202,20 @@ private fun PresetPillContent(preset: SafeZonePreset) {
 
 @Composable
 private fun BoxScope.PresetPill(preset: SafeZonePreset) {
+    val colors = LocalKinetixColors.current
+    val guideColor = colors.accentPrimary.copy(alpha = 0.75f)
     Box(
         modifier =
             Modifier
                 .align(Alignment.TopStart)
                 .padding(8.dp)
-                .background(PillBackground, RoundedCornerShape(999.dp))
-                .border(1.dp, GuideColor, RoundedCornerShape(999.dp))
+                .background(colors.glassSurface, RoundedCornerShape(999.dp))
+                .border(1.dp, guideColor, RoundedCornerShape(999.dp))
                 .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
             text = preset.label,
-            color = GuideColor,
+            color = guideColor,
             fontSize = 9.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -230,6 +227,7 @@ private fun DrawScope.drawSafeZone(
     spec: SafeZoneGuideSpec,
     dashEffect: PathEffect,
     compositionRect: Rect? = null,
+    colors: StudioThemePalette,
 ) {
     val hasRect = compositionRect != null && compositionRect.width > 0f && compositionRect.height > 0f
 
@@ -243,33 +241,54 @@ private fun DrawScope.drawSafeZone(
     val strokeWidth = 1.5f
     spec.bottomBlockedRect?.let { r ->
         drawRect(
-            color = BlockedShade,
+            color = colors.scrimModal.copy(alpha = 0.20f),
             topLeft = Offset(mapX(r.left), mapY(r.top)),
             size = Size(mapW(r.width), mapH(r.height)),
         )
     }
     spec.rightBlockedRect?.let { r ->
         drawRect(
-            color = BlockedShade,
+            color = colors.scrimModal.copy(alpha = 0.20f),
             topLeft = Offset(mapX(r.left), mapY(r.top)),
             size = Size(mapW(r.width), mapH(r.height)),
         )
     }
-    drawDashedRectMapped(spec.primarySafeRect, strokeWidth, dashEffect, ::mapX, ::mapY, ::mapW, ::mapH)
-    spec.secondaryRect?.let { drawDashedRectMapped(it, strokeWidth, dashEffect, ::mapX, ::mapY, ::mapW, ::mapH) }
+    drawDashedRectMapped(
+        spec.primarySafeRect,
+        strokeWidth,
+        dashEffect,
+        colors.accentPrimary.copy(alpha = 0.75f),
+        ::mapX,
+        ::mapY,
+        ::mapW,
+        ::mapH,
+    )
+    spec.secondaryRect?.let {
+        drawDashedRectMapped(
+            it,
+            strokeWidth,
+            dashEffect,
+            colors.accentPrimary.copy(alpha = 0.75f),
+            ::mapX,
+            ::mapY,
+            ::mapW,
+            ::mapH,
+        )
+    }
 }
 
 private fun DrawScope.drawDashedRectMapped(
     r: NormalizedRect,
     strokeWidth: Float,
     dashEffect: PathEffect,
+    lineColor: Color,
     mapX: (Float) -> Float,
     mapY: (Float) -> Float,
     mapW: (Float) -> Float,
     mapH: (Float) -> Float,
 ) {
     drawRect(
-        color = GuideColor,
+        color = lineColor,
         topLeft = Offset(mapX(r.left), mapY(r.top)),
         size = Size(mapW(r.width), mapH(r.height)),
         style = Stroke(width = strokeWidth, pathEffect = dashEffect),

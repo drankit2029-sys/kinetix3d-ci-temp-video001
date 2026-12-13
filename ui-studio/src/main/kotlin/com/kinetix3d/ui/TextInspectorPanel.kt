@@ -47,14 +47,9 @@ import com.kinetix3d.model.TextRangeMode
 import com.kinetix3d.model.TextSource
 import com.kinetix3d.model.Vec2
 import com.kinetix3d.ui.state.StudioStateHolder
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianElevated
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioCard
 import kotlinx.coroutines.delay
 
 private enum class TextColorField { FILL, STROKE, SHADOW, BACKGROUND }
@@ -87,7 +82,7 @@ fun TextInspectorPanel(
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = "Text",
-            color = InkPrimary,
+            color = LocalKinetixColors.current.inkPrimary,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -99,18 +94,18 @@ fun TextInspectorPanel(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .background(ObsidianCard, RoundedCornerShape(8.dp))
-                    .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
+                    .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
+                    .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
                     .padding(horizontal = 10.dp, vertical = 10.dp),
         ) {
             if (draftText.isEmpty()) {
-                Text("Title text", color = InkSecondary, fontSize = 13.sp, maxLines = 1)
+                Text("Title text", color = LocalKinetixColors.current.inkSecondary, fontSize = 13.sp, maxLines = 1)
             }
             BasicTextField(
                 value = draftText,
                 onValueChange = { draftText = it },
-                textStyle = TextStyle(color = InkPrimary, fontSize = 14.sp),
-                cursorBrush = SolidColor(KinetixCyan),
+                textStyle = TextStyle(color = LocalKinetixColors.current.inkPrimary, fontSize = 14.sp),
+                cursorBrush = SolidColor(LocalKinetixColors.current.accentPrimary),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -210,16 +205,28 @@ fun TextInspectorPanel(
         )
 
         // Styling cards (full-width stacked).
-        ObsidianCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Fill", color = InkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        StudioCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "Fill",
+                color = LocalKinetixColors.current.inkPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
             ColorRow(
                 label = "Fill Color",
                 color = source.fillColor,
                 onClick = { pickerField = TextColorField.FILL },
             )
         }
-        ObsidianCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Stroke", color = InkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        StudioCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "Stroke",
+                color = LocalKinetixColors.current.inkPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
             TextSlider(
                 tagKey = "text_stroke_width",
                 label = "Stroke Width",
@@ -235,8 +242,14 @@ fun TextInspectorPanel(
                 onClick = { pickerField = TextColorField.STROKE },
             )
         }
-        ObsidianCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Shadow", color = InkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        StudioCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "Shadow",
+                color = LocalKinetixColors.current.inkPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
             TextSlider(
                 tagKey = "text_shadow_x",
                 label = "Shadow X",
@@ -270,11 +283,11 @@ fun TextInspectorPanel(
                 onClick = { pickerField = TextColorField.SHADOW },
             )
         }
-        ObsidianCard(modifier = Modifier.fillMaxWidth()) {
+        StudioCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Background",
-                    color = InkPrimary,
+                    color = LocalKinetixColors.current.inkPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -325,8 +338,14 @@ fun TextInspectorPanel(
         }
 
         // Range animator.
-        ObsidianCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Range", color = InkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        StudioCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "Range",
+                color = LocalKinetixColors.current.inkPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
             ObsidianSegmentedBar(
                 items = listOf("Char", "Word", "Line"),
                 selectedIndex =
@@ -491,15 +510,28 @@ private fun TextChip(
         modifier =
             Modifier
                 .defaultMinSize(minHeight = 44.dp)
-                .background(if (selected) KinetixCyan else ObsidianElevated, RoundedCornerShape(8.dp))
-                .border(1.dp, if (selected) KinetixCyan else ObsidianHairline, RoundedCornerShape(8.dp))
-                .clickable(role = Role.Button, onClick = onClick)
+                .background(
+                    if (selected) {
+                        LocalKinetixColors.current.accentPrimary
+                    } else {
+                        LocalKinetixColors.current.surfaceControl
+                    },
+                    RoundedCornerShape(8.dp),
+                ).border(
+                    1.dp,
+                    if (selected) {
+                        LocalKinetixColors.current.accentPrimary
+                    } else {
+                        LocalKinetixColors.current.dividerHairline
+                    },
+                    RoundedCornerShape(8.dp),
+                ).clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (selected) KinetixOnCyan else InkSecondary,
+            color = if (selected) LocalKinetixColors.current.onAccent else LocalKinetixColors.current.inkSecondary,
             fontSize = 12.sp,
             fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
             fontStyle =
@@ -531,7 +563,7 @@ private fun ColorRow(
     ) {
         Text(
             text = label,
-            color = InkPrimary,
+            color = LocalKinetixColors.current.inkPrimary,
             fontSize = 12.sp,
             maxLines = 1,
             softWrap = false,
@@ -550,7 +582,7 @@ private fun ColorRow(
                             color.a.coerceIn(0f, 1f),
                         ),
                         RoundedCornerShape(8.dp),
-                    ).border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp)),
+                    ).border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp)),
         )
     }
 }

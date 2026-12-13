@@ -129,18 +129,12 @@ import com.kinetix3d.render.demoKernelGraph
 import com.kinetix3d.render.glsl.BuiltinGlslRecipes
 import com.kinetix3d.render.glsl.GlslSandboxValidator
 import com.kinetix3d.render.glsl.GlslValidationResult
+import com.kinetix3d.ui.state.FilmstripLruCache
 import com.kinetix3d.ui.state.NodeGraphCoordinator
 import com.kinetix3d.ui.state.StudioStateHolder
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianCard
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianDialog
-import com.kinetix3d.ui.theme.ObsidianHairline
 import com.kinetix3d.ui.theme.ObsidianIconButton
-import com.kinetix3d.ui.theme.ObsidianPanel
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioIcons
@@ -672,7 +666,7 @@ internal fun StudioTimelineDeck(
                     layout(p.width, p.height) {
                         p.placeRelative(0, if (trackpadActive) 0 else 100_000)
                     }
-                }.background(ObsidianCanvas),
+                }.background(LocalKinetixColors.current.canvas),
         ) {
             Column(Modifier.fillMaxSize()) {
                 LowerDeckContextualHeader(
@@ -708,7 +702,7 @@ internal fun StudioTimelineDeck(
                     layout(p.width, p.height) {
                         p.placeRelative(0, if (curveActive) 0 else 100_000)
                     }
-                }.background(ObsidianCanvas),
+                }.background(LocalKinetixColors.current.canvas),
         ) {
             Column(Modifier.fillMaxSize()) {
                 LowerDeckContextualHeader(
@@ -734,7 +728,7 @@ internal fun StudioTimelineDeck(
                     layout(pp.width, pp.height) {
                         pp.placeRelative(0, if (maskActive) 0 else 100_000)
                     }
-                }.background(ObsidianCanvas),
+                }.background(LocalKinetixColors.current.canvas),
         ) {
             Column(Modifier.fillMaxSize()) {
                 LowerDeckContextualHeader(
@@ -770,7 +764,7 @@ internal fun LowerDeckContextualHeader(
     ) {
         Text(
             text = title,
-            color = InkPrimary,
+            color = LocalKinetixColors.current.inkPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -783,8 +777,8 @@ internal fun LowerDeckContextualHeader(
                     Modifier
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(com.kinetix3d.ui.theme.ObsidianElevated, RoundedCornerShape(999.dp))
-                        .border(1.dp, ObsidianHairline, RoundedCornerShape(999.dp))
+                        .background(LocalKinetixColors.current.surfaceControl, RoundedCornerShape(999.dp))
+                        .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(999.dp))
                         .semantics { contentDescription = "Reset clip transform" }
                         .clickable(role = Role.Button) { onReset() }
                         .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -792,7 +786,7 @@ internal fun LowerDeckContextualHeader(
             ) {
                 Text(
                     text = "Reset",
-                    color = InkPrimary,
+                    color = LocalKinetixColors.current.inkPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -805,14 +799,14 @@ internal fun LowerDeckContextualHeader(
                 Modifier
                     .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(KinetixCyan, RoundedCornerShape(999.dp))
+                    .background(LocalKinetixColors.current.accentPrimary, RoundedCornerShape(999.dp))
                     .clickable(role = Role.Button) { onDone() }
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "Done",
-                color = Color(0xFF0B0D12),
+                color = LocalKinetixColors.current.canvas,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -826,7 +820,7 @@ internal fun StudioTimelinePanel(
     modifier: Modifier,
     holder: StudioStateHolder,
     project: TimelineProjectUi,
-    thumbnails: Map<String, ImageBitmap>,
+    thumbnails: Map<String, ImageBitmap> = emptyMap(),
     waveforms: Map<String, FloatArray>,
     compactChrome: Boolean,
     minTouchTarget: Dp,
@@ -835,6 +829,10 @@ internal fun StudioTimelinePanel(
     playheadUsProvider: () -> Long,
     audioPositionUsProvider: () -> Long?,
     layoutMode: StudioLayoutMode = StudioLayoutMode.COMPACT_PORTRAIT,
+    formFactor: StudioFormFactor = StudioFormFactor.STANDARD_PORTRAIT,
+    filmstripCache: FilmstripLruCache? = null,
+    filmstripRevisionProvider: () -> Int = { 0 },
+    clipSourcePaths: Map<String, String> = emptyMap(),
 ) {
     val timeline = holder.timeline
     val context = LocalContext.current
@@ -1024,6 +1022,10 @@ internal fun StudioTimelinePanel(
         showBeatMarkers = holder.showBeatMarkersState.value,
         beatSnapEnabled = holder.beatSnapEnabledState.value,
         layoutMode = layoutMode,
+        formFactor = formFactor,
+        filmstripCache = filmstripCache,
+        filmstripRevisionProvider = filmstripRevisionProvider,
+        clipSourcePaths = clipSourcePaths,
         onOpenTransform = {
             when (layoutMode) {
                 StudioLayoutMode.COMPACT_PORTRAIT -> {

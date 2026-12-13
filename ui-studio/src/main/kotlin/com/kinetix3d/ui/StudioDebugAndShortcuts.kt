@@ -42,6 +42,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
@@ -53,6 +54,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -136,19 +138,12 @@ import com.kinetix3d.render.glsl.GlslSandboxValidator
 import com.kinetix3d.render.glsl.GlslValidationResult
 import com.kinetix3d.ui.state.NodeGraphCoordinator
 import com.kinetix3d.ui.state.StudioStateHolder
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianCard
 import com.kinetix3d.ui.theme.ObsidianDialog
-import com.kinetix3d.ui.theme.ObsidianHairline
 import com.kinetix3d.ui.theme.ObsidianIconButton
-import com.kinetix3d.ui.theme.ObsidianPanel
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioThemeId
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.CoroutineScope
@@ -241,6 +236,7 @@ internal fun StudioDebugAutomationEffect(
     platformApi: PlatformApi? = null,
     onFlushBeforeExport: suspend () -> Unit = {},
     timingCardExpandedState: MutableState<Boolean>? = null,
+    onDebugThemeSelect: (StudioThemeId) -> Unit = {},
 ) {
     val timeline = holder.timeline
     val media = holder.mediaImport
@@ -253,6 +249,28 @@ internal fun StudioDebugAutomationEffect(
             LocalConfiguration.current.screenWidthDp,
             LocalConfiguration.current.screenHeightDp,
         )
+    val currentOnDebugThemeSelect by rememberUpdatedState(onDebugThemeSelect)
+    DisposableEffect(dbgAutomationContext) {
+        val isDebuggable =
+            (dbgAutomationContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+        fun applyDebugTheme(intent: android.content.Intent?) {
+            if (!isDebuggable) return
+            intent
+                ?.getStringExtra("kinetix_debug_theme")
+                ?.let { key -> currentOnDebugThemeSelect(StudioThemeId.fromStorageKey(key)) }
+        }
+        val activity = dbgAutomationContext as? androidx.activity.ComponentActivity
+        applyDebugTheme((dbgAutomationContext as? android.app.Activity)?.intent)
+        val listener =
+            androidx.core.util.Consumer<android.content.Intent> { newIntent ->
+                applyDebugTheme(newIntent)
+            }
+        activity?.addOnNewIntentListener(listener)
+        onDispose {
+            activity?.removeOnNewIntentListener(listener)
+        }
+    }
     LaunchedEffect(debugAutomation, debugImportCompletedNonce) {
         val cfg = debugAutomation ?: return@LaunchedEffect
         if (cfg.importUri != null && debugImportCompletedNonce != cfg.nonce) return@LaunchedEffect

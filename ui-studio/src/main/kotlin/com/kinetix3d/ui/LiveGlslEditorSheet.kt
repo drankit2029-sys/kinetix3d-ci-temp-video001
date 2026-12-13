@@ -55,19 +55,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kinetix3d.ui.theme.InkMuted
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixDanger
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.ObsidianBottomSheet
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianElevated
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
-import com.kinetix3d.ui.theme.ObsidianPanel
 import com.kinetix3d.ui.theme.ObsidianPillBadge
+import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioIcons
 
 /**
@@ -116,7 +107,7 @@ data class GlslRecipeUi(
 private val GLSL_SYMBOLS = listOf("vec2", "vec3", "float", "uTime", "uTexture", "@param", ";", "{}")
 
 /**
- * Obsidian live GLSL editor, hostable in [ObsidianBottomSheet] or a side panel.
+ * Obsidian live GLSL editor, hostable in [StudioBottomSheet] or a side panel.
  *
  * @param validateGlsl decoupled validator (host bridges :engine-render here)
  * @param onParamPreview transient @param slider preview (name -> components)
@@ -216,11 +207,16 @@ fun LiveGlslEditorSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    ObsidianPillBadge(text = "GLSL ES 3.00", statusColor = KinetixCyan)
+                    ObsidianPillBadge(text = "GLSL ES 3.00", statusColor = LocalKinetixColors.current.accentPrimary)
                     if (screenWidthDp >= 360) {
                         ObsidianPillBadge(
                             text = if (gesturesEnabled) "SHEET DRAG" else "SCROLL LOCKED",
-                            statusColor = if (gesturesEnabled) InkMuted else KinetixCyan,
+                            statusColor =
+                                if (gesturesEnabled) {
+                                    LocalKinetixColors.current.inkMuted
+                                } else {
+                                    LocalKinetixColors.current.accentPrimary
+                                },
                         )
                     }
                 }
@@ -276,10 +272,16 @@ fun LiveGlslEditorSheet(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = codeMinMax.first, max = codeMinMax.second)
-                            .background(ObsidianCanvas, RoundedCornerShape(8.dp))
+                            .background(LocalKinetixColors.current.canvas, RoundedCornerShape(8.dp))
                             .border(
                                 1.dp,
-                                if (activeError != null) KinetixDanger else ObsidianHairline,
+                                if (activeError !=
+                                    null
+                                ) {
+                                    LocalKinetixColors.current.semanticDanger
+                                } else {
+                                    LocalKinetixColors.current.dividerHairline
+                                },
                                 RoundedCornerShape(8.dp),
                             ),
                 ) {
@@ -299,12 +301,23 @@ fun LiveGlslEditorSheet(
                                         Modifier
                                             .fillMaxWidth()
                                             .background(
-                                                if (isError) Color(0x33EF4444) else Color.Transparent,
+                                                if (isError) {
+                                                    LocalKinetixColors.current.semanticDanger.copy(
+                                                        alpha = 0.16f,
+                                                    )
+                                                } else {
+                                                    Color.Transparent
+                                                },
                                             ),
                                 ) {
                                     Text(
                                         text = idx.toString(),
-                                        color = if (isError) KinetixDanger else InkMuted,
+                                        color =
+                                            if (isError) {
+                                                LocalKinetixColors.current.inkPrimary
+                                            } else {
+                                                LocalKinetixColors.current.inkMuted
+                                            },
                                         style =
                                             TextStyle(
                                                 fontFamily = FontFamily.Monospace,
@@ -325,13 +338,13 @@ fun LiveGlslEditorSheet(
                             },
                             textStyle =
                                 TextStyle(
-                                    color = InkPrimary,
+                                    color = LocalKinetixColors.current.inkPrimary,
                                     fontSize = 12.sp,
                                     lineHeight = 17.sp,
                                     fontFamily = FontFamily.Monospace,
                                     fontFeatureSettings = "tnum",
                                 ),
-                            cursorBrush = SolidColor(KinetixCyan),
+                            cursorBrush = SolidColor(LocalKinetixColors.current.accentPrimary),
                             modifier =
                                 Modifier
                                     .weight(1f)
@@ -352,7 +365,7 @@ fun LiveGlslEditorSheet(
                 if (validation.params.isNotEmpty()) {
                     Text(
                         text = "Parameters",
-                        color = InkPrimary,
+                        color = LocalKinetixColors.current.inkPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -366,7 +379,7 @@ fun LiveGlslEditorSheet(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = compLabel,
-                                    color = InkSecondary,
+                                    color = LocalKinetixColors.current.inkSecondary,
                                     fontSize = 12.sp,
                                     maxLines = 1,
                                     softWrap = false,
@@ -420,7 +433,7 @@ fun LiveGlslEditorSheet(
     }
 
     if (sheetHosted) {
-        ObsidianBottomSheet(
+        StudioBottomSheet(
             show = visible,
             onDismiss = ::dismiss,
             title = title,
@@ -434,11 +447,11 @@ fun LiveGlslEditorSheet(
             modifier =
                 modifier
                     .fillMaxWidth()
-                    .background(ObsidianPanel)
+                    .background(LocalKinetixColors.current.surfaceChrome)
                     .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(title, color = InkPrimary, fontWeight = FontWeight.SemiBold)
+            Text(title, color = LocalKinetixColors.current.inkPrimary, fontWeight = FontWeight.SemiBold)
             content()
         }
     }
@@ -454,15 +467,15 @@ private fun GlslRecipeChip(
             Modifier
                 .defaultMinSize(minHeight = 44.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(ObsidianElevated)
-                .border(1.dp, KinetixCyan, RoundedCornerShape(8.dp))
+                .background(LocalKinetixColors.current.surfaceControl)
+                .border(1.dp, LocalKinetixColors.current.accentPrimary, RoundedCornerShape(8.dp))
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = InkPrimary,
+            color = LocalKinetixColors.current.inkPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -481,8 +494,8 @@ private fun GlslErrorBanner(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .background(Color(0x33EF4444), RoundedCornerShape(8.dp))
-                .border(1.dp, KinetixDanger, RoundedCornerShape(8.dp))
+                .background(LocalKinetixColors.current.semanticDanger.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                .border(1.dp, LocalKinetixColors.current.semanticDanger, RoundedCornerShape(8.dp))
                 .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -490,10 +503,10 @@ private fun GlslErrorBanner(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            ObsidianPillBadge(text = "L${error.lineNumber}", statusColor = KinetixDanger)
+            ObsidianPillBadge(text = "L${error.lineNumber}", statusColor = LocalKinetixColors.current.semanticDanger)
             Text(
                 text = error.message,
-                color = KinetixDanger,
+                color = LocalKinetixColors.current.inkPrimary,
                 fontSize = 10.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -502,7 +515,7 @@ private fun GlslErrorBanner(
         if (offendingLine != null) {
             Text(
                 text = "${error.lineNumber}: $offendingLine",
-                color = InkSecondary,
+                color = LocalKinetixColors.current.inkSecondary,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
@@ -525,15 +538,23 @@ private fun GlslActionButton(
             modifier
                 .defaultMinSize(minHeight = minTouchTarget)
                 .clip(RoundedCornerShape(8.dp))
-                .background(if (accent) KinetixCyan else ObsidianElevated)
-                .border(1.dp, if (accent) KinetixCyan else ObsidianHairline, RoundedCornerShape(8.dp))
-                .clickable(role = Role.Button, onClick = onClick)
+                .background(
+                    if (accent) LocalKinetixColors.current.accentPrimary else LocalKinetixColors.current.surfaceControl,
+                ).border(
+                    1.dp,
+                    if (accent) {
+                        LocalKinetixColors.current.accentPrimary
+                    } else {
+                        LocalKinetixColors.current.dividerHairline
+                    },
+                    RoundedCornerShape(8.dp),
+                ).clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (accent) KinetixOnCyan else InkPrimary,
+            color = if (accent) LocalKinetixColors.current.onAccent else LocalKinetixColors.current.inkPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,

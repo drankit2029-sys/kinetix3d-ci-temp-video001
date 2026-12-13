@@ -79,4 +79,67 @@ class StudioWindowLayoutTest {
         assertEquals(StudioFocusMode.FOCUS_PREVIEW, StudioFocusMode.valueOf("FOCUS_PREVIEW"))
         assertEquals(StudioFocusMode.FOCUS_DECK, StudioFocusMode.valueOf("FOCUS_DECK"))
     }
+
+    @Test
+    fun `classifies all six form factor buckets`() {
+        assertEquals(StudioFormFactor.COMPACT_PORTRAIT, classifyStudioFormFactor(320, 568))
+        assertEquals(StudioFormFactor.STANDARD_PORTRAIT, classifyStudioFormFactor(412, 915))
+        assertEquals(StudioFormFactor.PHONE_LANDSCAPE, classifyStudioFormFactor(800, 360))
+        assertEquals(StudioFormFactor.FOLDABLE_UNFOLDED, classifyStudioFormFactor(673, 841))
+        assertEquals(StudioFormFactor.TABLET_LANDSCAPE, classifyStudioFormFactor(1280, 800))
+        assertEquals(StudioFormFactor.DESKTOP_EXPANDED, classifyStudioFormFactor(1600, 900))
+        assertEquals(6, StudioFormFactor.entries.size)
+    }
+
+    @Test
+    fun `classifier has zero width height gaps`() {
+        val seen = mutableSetOf<StudioFormFactor>()
+        for (w in 200..1600 step 8) {
+            for (h in 200..1200 step 8) {
+                val factor = classifyStudioFormFactor(w, h)
+                seen += factor
+                // Every window maps to exactly one bucket and legacy routing stays total.
+                assertEquals(factor, classifyStudioFormFactor(w, h, safeHeightDp = h))
+                assertTrue(factor.toLegacyLayoutMode() in StudioLayoutMode.entries)
+            }
+        }
+        assertEquals(StudioFormFactor.entries.toSet(), seen)
+    }
+
+    @Test
+    fun `safe height under 434 falls back to compact portrait`() {
+        assertEquals(StudioFormFactor.COMPACT_PORTRAIT, classifyStudioFormFactor(412, 915, safeHeightDp = 433))
+        assertEquals(StudioFormFactor.STANDARD_PORTRAIT, classifyStudioFormFactor(412, 915, safeHeightDp = 434))
+        assertEquals(StudioFormFactor.STANDARD_PORTRAIT, classifyStudioFormFactor(360, 800))
+    }
+
+    @Test
+    fun `phone landscape covers 560 plus by sub 480 heights`() {
+        assertEquals(StudioFormFactor.PHONE_LANDSCAPE, classifyStudioFormFactor(560, 340))
+        assertEquals(StudioFormFactor.PHONE_LANDSCAPE, classifyStudioFormFactor(700, 400))
+        assertEquals(StudioFormFactor.PHONE_LANDSCAPE, classifyStudioFormFactor(839, 479))
+        assertEquals(StudioFormFactor.PHONE_LANDSCAPE, classifyStudioFormFactor(915, 412))
+        assertEquals(StudioFormFactor.COMPACT_PORTRAIT, classifyStudioFormFactor(559, 400))
+        assertEquals(StudioFormFactor.STANDARD_PORTRAIT, classifyStudioFormFactor(560, 480))
+    }
+
+    @Test
+    fun `track height is 44 on compact portrait and 48 elsewhere`() {
+        assertEquals(44f, StudioFormFactor.COMPACT_PORTRAIT.timelineTrackHeightDp.value, 0.01f)
+        StudioFormFactor.entries.filter { it != StudioFormFactor.COMPACT_PORTRAIT }.forEach {
+            assertEquals("$it track height", 48f, it.timelineTrackHeightDp.value, 0.01f)
+        }
+        assertEquals(28f, StudioFormFactor.COMPACT_PORTRAIT.paneSubBarHeightDp.value, 0.01f)
+        assertEquals(36f, StudioFormFactor.PHONE_LANDSCAPE.paneSubBarHeightDp.value, 0.01f)
+    }
+
+    @Test
+    fun `min touch target is 36 on phones and 48 on foldable plus`() {
+        assertEquals(36f, StudioFormFactor.COMPACT_PORTRAIT.minTouchTargetDp.value, 0.01f)
+        assertEquals(36f, StudioFormFactor.PHONE_LANDSCAPE.minTouchTargetDp.value, 0.01f)
+        assertEquals(48f, StudioFormFactor.STANDARD_PORTRAIT.minTouchTargetDp.value, 0.01f)
+        assertEquals(48f, StudioFormFactor.FOLDABLE_UNFOLDED.minTouchTargetDp.value, 0.01f)
+        assertEquals(48f, StudioFormFactor.TABLET_LANDSCAPE.minTouchTargetDp.value, 0.01f)
+        assertEquals(48f, StudioFormFactor.DESKTOP_EXPANDED.minTouchTargetDp.value, 0.01f)
+    }
 }

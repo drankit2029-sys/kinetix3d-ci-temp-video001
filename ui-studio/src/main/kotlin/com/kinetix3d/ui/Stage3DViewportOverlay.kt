@@ -29,7 +29,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import com.kinetix3d.ui.theme.InkPrimary
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import kotlin.math.max
 
 /** Gizmo axis colors (crisp RGB orientation triad). */
@@ -68,6 +68,7 @@ fun BoxScope.Stage3DViewportOverlay(
     val onTransientState = rememberUpdatedState(onTransientOverridesChanged)
     val onTapState = rememberUpdatedState(onSingleTapFocus)
 
+    val gizmoColors = LocalKinetixColors.current
     Canvas(
         modifier =
             modifier
@@ -169,7 +170,7 @@ fun BoxScope.Stage3DViewportOverlay(
                 )
                 drawCircle(color = color, radius = 3.dp.toPx(), center = end)
             }
-            drawCircle(color = InkPrimary, radius = 2.dp.toPx(), center = origin)
+            drawCircle(color = gizmoColors.inkPrimary, radius = 2.dp.toPx(), center = origin)
         }
     }
 }

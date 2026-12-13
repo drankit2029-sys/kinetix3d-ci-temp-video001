@@ -8,10 +8,9 @@
 
 package com.kinetix3d.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,26 +22,30 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -60,14 +63,17 @@ import com.kinetix3d.model.AudioBusSpec
 import com.kinetix3d.model.ClipAudioSpec
 import com.kinetix3d.model.ClipNode
 import com.kinetix3d.model.TrackNode
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixDanger
-import com.kinetix3d.ui.theme.ObsidianBottomSheet
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.LocalReduceMotion
+import com.kinetix3d.ui.theme.StudioBottomSheet
+import com.kinetix3d.ui.theme.StudioCapsuleSlider
+import com.kinetix3d.ui.theme.StudioCard
+import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
+import com.kinetix3d.ui.theme.studioSurfaceClickable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.pow
 
 @Composable
 fun AudioMixerSheet(
@@ -87,7 +93,7 @@ fun AudioMixerSheet(
     clipDuckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
     onClipDuckingChange: (String, ClipAudioDuckingConfig) -> Unit = { _, _ -> },
 ) {
-    ObsidianBottomSheet(
+    StudioBottomSheet(
         show = visible,
         onDismiss = onDismiss,
         title = "Audio Mixer",
@@ -158,15 +164,16 @@ fun AudioMixerDeck(
     clipDuckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
     onClipDuckingChange: (String, ClipAudioDuckingConfig) -> Unit = { _, _ -> },
 ) {
+    val colors = LocalKinetixColors.current
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (tracks.isEmpty()) {
-            ObsidianCard {
+            StudioCard {
                 Text(
                     text = "No audio tracks",
-                    color = InkSecondary,
+                    color = colors.inkSecondary,
                     fontSize = 11.sp,
                     maxLines = 1,
                     softWrap = false,
@@ -195,10 +202,10 @@ fun AudioMixerDeck(
                 onClipDuckingChange = onClipDuckingChange,
             )
         } else {
-            ObsidianCard {
+            StudioCard {
                 Text(
                     text = "Import or select a clip to configure fade curve & sidechain ducking",
-                    color = InkSecondary,
+                    color = colors.inkSecondary,
                     fontSize = 11.sp,
                 )
             }
@@ -223,7 +230,8 @@ private fun TrackStripCard(
     onBusChange: (AudioBusSpec) -> Unit,
     minTouchTarget: Dp,
 ) {
-    ObsidianCard {
+    val colors = LocalKinetixColors.current
+    StudioCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -231,7 +239,7 @@ private fun TrackStripCard(
         ) {
             Text(
                 text = track.name.ifBlank { track.trackId },
-                color = InkPrimary,
+                color = colors.inkPrimary,
                 fontSize = 12.sp,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                 maxLines = 1,
@@ -261,7 +269,6 @@ private fun TrackStripCard(
             valueRange = -96f..12f,
             format = { "${it.toInt()} dB" },
             onFinished = { onBusChange(track.audioBus.copy(volumeDb = it)) },
-            minTouchTarget = minTouchTarget,
         )
         MixerSliderRow(
             label = "Pan",
@@ -279,7 +286,6 @@ private fun TrackStripCard(
                 }
             },
             onFinished = { onBusChange(track.audioBus.copy(pan = it)) },
-            minTouchTarget = minTouchTarget,
         )
     }
 }
@@ -293,7 +299,8 @@ private fun SelectedClipAudioCard(
     clipDuckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
     onClipDuckingChange: (String, ClipAudioDuckingConfig) -> Unit = { _, _ -> },
 ) {
-    ObsidianCard {
+    val colors = LocalKinetixColors.current
+    StudioCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -301,7 +308,7 @@ private fun SelectedClipAudioCard(
         ) {
             Text(
                 text = "Clip audio",
-                color = InkPrimary,
+                color = colors.inkPrimary,
                 fontSize = 12.sp,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                 maxLines = 1,
@@ -323,7 +330,6 @@ private fun SelectedClipAudioCard(
             valueRange = -96f..12f,
             format = { "${it.toInt()} dB" },
             onFinished = { onClipAudioChange(clip.clipId, clip.audio.copy(volumeDb = it)) },
-            minTouchTarget = minTouchTarget,
         )
         MixerSliderRow(
             label = "Pan",
@@ -341,7 +347,6 @@ private fun SelectedClipAudioCard(
                 }
             },
             onFinished = { onClipAudioChange(clip.clipId, clip.audio.copy(pan = it)) },
-            minTouchTarget = minTouchTarget,
         )
         MixerSliderRow(
             label = "Fade In",
@@ -349,7 +354,6 @@ private fun SelectedClipAudioCard(
             valueRange = 0f..5f,
             format = { "%.1f s".format(it) },
             onFinished = { onClipAudioChange(clip.clipId, clip.audio.copy(fadeInUs = (it * 1_000_000f).toLong())) },
-            minTouchTarget = minTouchTarget,
         )
         MixerSliderRow(
             label = "Fade Out",
@@ -357,12 +361,11 @@ private fun SelectedClipAudioCard(
             valueRange = 0f..5f,
             format = { "%.1f s".format(it) },
             onFinished = { onClipAudioChange(clip.clipId, clip.audio.copy(fadeOutUs = (it * 1_000_000f).toLong())) },
-            minTouchTarget = minTouchTarget,
         )
         val ducking = clipDuckingByClipId[clip.clipId] ?: ClipAudioDuckingConfig()
         Text(
             text = "Fade Curve",
-            color = InkSecondary,
+            color = colors.inkSecondary,
             fontSize = 10.sp,
             maxLines = 1,
             softWrap = false,
@@ -392,7 +395,7 @@ private fun SelectedClipAudioCard(
         }
         Text(
             text = "Sidechain Ducking",
-            color = InkSecondary,
+            color = colors.inkSecondary,
             fontSize = 10.sp,
             maxLines = 1,
             softWrap = false,
@@ -438,10 +441,11 @@ private fun MasterBusCard(
     onMasterChange: (AudioBusSpec) -> Unit,
     minTouchTarget: Dp,
 ) {
-    ObsidianCard {
+    val colors = LocalKinetixColors.current
+    StudioCard {
         Text(
             text = "Master",
-            color = InkPrimary,
+            color = colors.inkPrimary,
             fontSize = 12.sp,
             fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
             maxLines = 1,
@@ -455,7 +459,6 @@ private fun MasterBusCard(
             valueRange = -96f..12f,
             format = { "${it.toInt()} dB" },
             onFinished = { onMasterChange(master.copy(volumeDb = it)) },
-            minTouchTarget = minTouchTarget,
         )
         MixerSliderRow(
             label = "Low 200 Hz",
@@ -463,7 +466,6 @@ private fun MasterBusCard(
             valueRange = -12f..12f,
             format = { "${it.toInt()} dB" },
             onFinished = { onMasterChange(master.copy(eqLowDb = it)) },
-            minTouchTarget = minTouchTarget,
         )
         MixerSliderRow(
             label = "Mid 1 kHz",
@@ -471,7 +473,6 @@ private fun MasterBusCard(
             valueRange = -12f..12f,
             format = { "${it.toInt()} dB" },
             onFinished = { onMasterChange(master.copy(eqMidDb = it)) },
-            minTouchTarget = minTouchTarget,
         )
         MixerSliderRow(
             label = "High 4 kHz",
@@ -479,7 +480,6 @@ private fun MasterBusCard(
             valueRange = -12f..12f,
             format = { "${it.toInt()} dB" },
             onFinished = { onMasterChange(master.copy(eqHighDb = it)) },
-            minTouchTarget = minTouchTarget,
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -508,7 +508,6 @@ private fun MasterBusCard(
                 valueRange = -60f..0f,
                 format = { "${it.toInt()} dB" },
                 onFinished = { onMasterChange(master.copy(compressorThresholdDb = it)) },
-                minTouchTarget = minTouchTarget,
             )
             MixerSliderRow(
                 label = "Ratio",
@@ -516,40 +515,213 @@ private fun MasterBusCard(
                 valueRange = 1f..20f,
                 format = { "${it.toInt()}:1" },
                 onFinished = { onMasterChange(master.copy(compressorRatio = it)) },
-                minTouchTarget = minTouchTarget,
             )
         }
     }
 }
 
+/**
+ * TASK-012C draw-phase VU meter. Meter values are pushed through a CONFLATED channel
+ * and consumed on the frame clock; the Canvas reads only snapshot draw state, so the
+ * meter never recomposes (KinetixRecomp == 0). Reduce Motion collapses to instant steps.
+ */
 @Composable
 private fun VuBarLeaf(
     vuSnapshot: StateFlow<AudioVuSnapshot>?,
     trackIndex: Int,
     master: Boolean,
 ) {
-    var snap by remember { mutableStateOf<AudioVuSnapshot?>(null) }
-    androidx.compose.runtime.LaunchedEffect(vuSnapshot) {
-        vuSnapshot?.collect { snap = it }
+    val colors = LocalKinetixColors.current
+    val reduceMotion = LocalReduceMotion.current
+    val meterChannel = remember { Channel<Float>(Channel.CONFLATED) }
+    val meterState = remember { VuMeterDrawState() }
+    val frameTickState = remember { mutableLongStateOf(0L) }
+    val clipActiveState = remember { mutableStateOf(false) }
+
+    LaunchedEffect(vuSnapshot, trackIndex, master) {
+        vuSnapshot?.collect { snap ->
+            val raw = if (master) snap.masterPeak else snap.trackPeaks.getOrElse(trackIndex) { 0f }
+            meterChannel.trySend(raw.coerceIn(0f, 1.5f))
+        }
     }
-    val peak =
-        snap?.let { if (master) it.masterPeak else it.trackPeaks.getOrElse(trackIndex) { 0f } } ?: 0f
-    Canvas(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .semantics { contentDescription = if (master) "Master level" else "Track level" },
+
+    LaunchedEffect(meterChannel, reduceMotion) {
+        var lastNs = 0L
+        while (true) {
+            val incoming = meterChannel.receive()
+            val nowMs = SystemClock.uptimeMillis()
+            meterState.ingest(incoming, nowMs, reduceMotion)
+            if (clipActiveState.value != meterState.clipActive) {
+                clipActiveState.value = meterState.clipActive
+            }
+            frameTickState.longValue += 1L
+            if (reduceMotion) continue
+            lastNs = 0L
+            while (meterState.needsDecay(SystemClock.uptimeMillis())) {
+                withFrameNanos { frameNs ->
+                    val dtSec = if (lastNs == 0L) 0f else ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                    lastNs = frameNs
+                    while (true) {
+                        val latest = meterChannel.tryReceive().getOrNull() ?: break
+                        meterState.ingest(latest, SystemClock.uptimeMillis(), reduceMotion = false)
+                    }
+                    meterState.stepDecay(dtSec, SystemClock.uptimeMillis())
+                    if (clipActiveState.value != meterState.clipActive) {
+                        clipActiveState.value = meterState.clipActive
+                    }
+                    frameTickState.longValue = frameNs
+                }
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        drawRect(color = Color(0xFF1A1E28), size = size)
-        val frac = peak.coerceIn(0f, 1f)
-        if (frac > 0f) {
-            drawRect(
-                color = if (frac > 0.85f) KinetixDanger else KinetixCyan,
-                topLeft = Offset.Zero,
-                size = Size(size.width * frac, size.height),
+        Canvas(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(StudioShapeTokens.radiusXs))
+                    .semantics {
+                        contentDescription = if (master) "Master level" else "Track level"
+                        stateDescription = if (clipActiveState.value) "Clipping" else "Normal"
+                    },
+        ) {
+            // Strictly draw-phase read -> KinetixRecomp == 0
+            @Suppress("UNUSED_VARIABLE")
+            val tick = frameTickState.longValue
+            drawRect(color = colors.surfaceControl, size = size)
+            val level = meterState.displayLevel.coerceIn(0f, 1f)
+            val w = size.width
+            val h = size.height
+            val fillW = w * level
+            if (fillW > 0f) {
+                val safeEnd = minOf(fillW, w * 0.65f)
+                drawRect(color = colors.vuSafe, topLeft = Offset.Zero, size = Size(safeEnd, h))
+                if (fillW > w * 0.65f) {
+                    val warnEnd = minOf(fillW, w * 0.85f)
+                    drawRect(
+                        color = colors.vuWarn,
+                        topLeft = Offset(w * 0.65f, 0f),
+                        size = Size(warnEnd - w * 0.65f, h),
+                    )
+                }
+                if (fillW > w * 0.85f) {
+                    drawRect(
+                        color = colors.vuClip,
+                        topLeft = Offset(w * 0.85f, 0f),
+                        size = Size(fillW - w * 0.85f, h),
+                    )
+                }
+            }
+            // Peak hold needle + non-color 45-deg hatched CLIP indicator (> 0.85f)
+            if (meterState.peakHold > 0.01f) {
+                val px = (w * meterState.peakHold.coerceIn(0f, 1f)).coerceAtMost(w - 2f)
+                drawRect(color = colors.inkPrimary, topLeft = Offset(px, 0f), size = Size(2f, h))
+            }
+            if (meterState.clipActive) {
+                val clipStart = w * 0.88f
+                var x = clipStart
+                while (x < w) {
+                    drawLine(
+                        color = colors.onAccent,
+                        start = Offset(x, h),
+                        end = Offset((x + h).coerceAtMost(w), 0f),
+                        strokeWidth = 1.5f,
+                    )
+                    x += 5f
+                }
+            }
+        }
+        Box(
+            modifier =
+                Modifier
+                    .graphicsLayer { alpha = if (clipActiveState.value) 1f else 0f }
+                    .clearAndSetSemantics {}
+                    .clip(RoundedCornerShape(StudioShapeTokens.radiusXs))
+                    .background(colors.vuClip)
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "CLIP",
+                color = colors.onAccent,
+                fontSize = 10.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                maxLines = 1,
             )
         }
+    }
+}
+
+/**
+ * Snapshot state for the VU meter: 0 ms attack, ~24 dB/s decay, 1200 ms peak hold and a
+ * 2500 ms CLIP hold at >= 0.85. Reduce Motion keeps values instantaneous (no frame loop).
+ */
+private class VuMeterDrawState {
+    var displayLevel: Float = 0f
+        private set
+    var peakHold: Float = 0f
+        private set
+    var clipActive: Boolean = false
+        private set
+
+    private var peakHoldUntilMs = 0L
+    private var clipUntilMs = 0L
+
+    fun ingest(
+        raw: Float,
+        nowMs: Long,
+        reduceMotion: Boolean,
+    ) {
+        val level = raw.coerceIn(0f, 1.5f)
+        if (reduceMotion) {
+            displayLevel = level.coerceIn(0f, 1f)
+            peakHold = level.coerceIn(0f, 1f)
+        } else if (level > displayLevel) {
+            displayLevel = level // 0 ms attack
+        }
+        if (level >= CLIP_LEVEL) {
+            clipActive = true
+            clipUntilMs = nowMs + CLIP_HOLD_MS
+        } else if (nowMs >= clipUntilMs) {
+            clipActive = false
+        }
+        if (level >= peakHold || reduceMotion) {
+            peakHold = level.coerceIn(0f, 1f)
+            peakHoldUntilMs = nowMs + PEAK_HOLD_MS
+        } else if (nowMs >= peakHoldUntilMs) {
+            peakHold = 0f
+        }
+    }
+
+    fun needsDecay(nowMs: Long): Boolean {
+        if (displayLevel > 0.001f || peakHold > 0.001f) return true
+        return clipActive && nowMs < clipUntilMs
+    }
+
+    fun stepDecay(
+        dtSec: Float,
+        nowMs: Long,
+    ) {
+        if (dtSec > 0f) {
+            val factor = 10f.pow(-DECAY_DB_PER_SEC * dtSec / 20f)
+            displayLevel = (displayLevel * factor).coerceAtLeast(0f)
+            if (displayLevel < 0.001f) displayLevel = 0f
+        }
+        if (nowMs >= peakHoldUntilMs) peakHold = 0f
+        if (clipActive && nowMs >= clipUntilMs) clipActive = false
+    }
+
+    companion object {
+        const val CLIP_LEVEL = 0.85f
+        const val PEAK_HOLD_MS = 1200L
+        const val CLIP_HOLD_MS = 2500L
+        const val DECAY_DB_PER_SEC = 24f
     }
 }
 
@@ -560,46 +732,18 @@ private fun MixerSliderRow(
     valueRange: ClosedFloatingPointRange<Float>,
     format: (Float) -> String,
     onFinished: (Float) -> Unit,
-    minTouchTarget: Dp,
 ) {
     var local by remember(value) { mutableFloatStateOf(value) }
-    Row(
-        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = minTouchTarget),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            text = label,
-            color = InkSecondary,
-            fontSize = 10.sp,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        Box(modifier = Modifier.weight(1f)) {
-            Slider(
-                value = local,
-                onValueChange = { local = it },
-                onValueChangeFinished = { onFinished(local) },
-                valueRange = valueRange,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = minTouchTarget)
-                        .semantics { contentDescription = label },
-            )
-        }
-        Text(
-            text = format(local),
-            color = InkPrimary,
-            fontSize = 10.sp,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-        )
-    }
+    StudioCapsuleSlider(
+        label = label,
+        value = local,
+        valueRange = valueRange,
+        formattedValue = format(local),
+        onValueChange = { local = it },
+        onValueChangeFinished = { onFinished(local) },
+        modifier = Modifier.fillMaxWidth(),
+        defaultValue = 0f,
+    )
 }
 
 @Composable
@@ -610,21 +754,25 @@ private fun MixerToggleButton(
     onClick: () -> Unit,
     minTouchTarget: Dp,
 ) {
+    val colors = LocalKinetixColors.current
     Box(
         modifier =
             Modifier
                 .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (active) KinetixCyan else Color(0xFF11141B))
-                .border(1.dp, if (active) KinetixCyan else ObsidianHairline, RoundedCornerShape(8.dp))
-                .clickable(role = Role.Button, onClick = onClick)
-                .semantics { this.contentDescription = contentDescription }
+                .studioSurfaceClickable(
+                    shape = RoundedCornerShape(8.dp),
+                    containerColor = if (active) colors.accentPrimary else colors.surfaceElevated,
+                    borderWidth = 1.dp,
+                    borderColor = if (active) colors.accentPrimary else colors.dividerHairline,
+                    role = Role.Button,
+                    onClick = onClick,
+                ).semantics { this.contentDescription = contentDescription }
                 .padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (active) Color(0xFF06222B) else InkPrimary,
+            color = if (active) colors.onAccent else colors.inkPrimary,
             fontSize = 11.sp,
             fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
             maxLines = 1,
@@ -640,33 +788,47 @@ private fun MixerChoiceChip(
     contentDescription: String,
     onClick: () -> Unit,
 ) {
+    val colors = LocalKinetixColors.current
     Box(
         modifier =
             Modifier
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (selected) Color(0xFF102E36) else Color(0xFF11141B))
-                .border(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) KinetixCyan else ObsidianHairline,
+                .studioSurfaceClickable(
                     shape = RoundedCornerShape(8.dp),
-                ).clickable(role = Role.Button, onClick = onClick)
-                .semantics {
+                    containerColor = if (selected) colors.accentSoft else colors.surfaceElevated,
+                    borderWidth = if (selected) 2.dp else 1.dp,
+                    borderColor = if (selected) colors.accentPrimary else colors.dividerHairline,
+                    role = Role.Button,
+                    onClick = onClick,
+                ).semantics {
                     this.contentDescription = contentDescription
                     this.selected = selected
                     stateDescription = if (selected) "Selected" else "Not selected"
                 }.padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = if (selected) "✓ $label" else label,
-            color = if (selected) KinetixCyan else InkPrimary,
-            fontSize = 11.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            softWrap = true,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = StudioIcons.Check,
+                    contentDescription = null,
+                    tint = colors.accentPrimary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Text(
+                text = label,
+                color = if (selected) colors.accentPrimary else colors.inkPrimary,
+                fontSize = 11.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                softWrap = true,
+            )
+        }
     }
 }
 
@@ -678,20 +840,24 @@ private fun MixerActionButton(
     accent: Boolean = false,
     minTouchTarget: Dp = 44.dp,
 ) {
+    val colors = LocalKinetixColors.current
     Box(
         modifier =
             modifier
                 .defaultMinSize(minHeight = minTouchTarget)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (accent) KinetixCyan else Color(0xFF11141B))
-                .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
-                .clickable(role = Role.Button, onClick = onClick)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .studioSurfaceClickable(
+                    shape = RoundedCornerShape(8.dp),
+                    containerColor = if (accent) colors.accentPrimary else colors.surfaceElevated,
+                    borderWidth = 1.dp,
+                    borderColor = colors.dividerHairline,
+                    role = Role.Button,
+                    onClick = onClick,
+                ).padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (accent) Color(0xFF06222B) else InkPrimary,
+            color = if (accent) colors.onAccent else colors.inkPrimary,
             fontSize = 12.sp,
             fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
             maxLines = 1,

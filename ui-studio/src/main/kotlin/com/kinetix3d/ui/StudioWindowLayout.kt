@@ -56,6 +56,53 @@ fun classifyStudioLayout(
         else -> StudioLayoutMode.EXPANDED_DESKTOP
     }
 
+/**
+ * TASK-012C: contiguous 6-bucket form-factor classifier (zero (w, h) gaps).
+ * Phone-first: COMPACT_PORTRAIT keeps the smallest chrome, PHONE_LANDSCAPE is the
+ * 560..839 x 340..479 two-pane split bucket, and foldables/tablets/desktop share 48.dp
+ * touch targets.
+ */
+enum class StudioFormFactor {
+    COMPACT_PORTRAIT,
+    STANDARD_PORTRAIT,
+    PHONE_LANDSCAPE,
+    FOLDABLE_UNFOLDED,
+    TABLET_LANDSCAPE,
+    DESKTOP_EXPANDED,
+    ;
+
+    val timelineTrackHeightDp: Dp
+        get() = if (this == COMPACT_PORTRAIT) 44.dp else 48.dp
+
+    val paneSubBarHeightDp: Dp
+        get() = if (this == COMPACT_PORTRAIT) 28.dp else 36.dp
+
+    val minTouchTargetDp: Dp
+        get() = if (this == COMPACT_PORTRAIT || this == PHONE_LANDSCAPE) 36.dp else 48.dp
+
+    fun toLegacyLayoutMode(): StudioLayoutMode =
+        when (this) {
+            COMPACT_PORTRAIT, STANDARD_PORTRAIT -> StudioLayoutMode.COMPACT_PORTRAIT
+            PHONE_LANDSCAPE -> StudioLayoutMode.COMPACT_LANDSCAPE
+            FOLDABLE_UNFOLDED -> StudioLayoutMode.MEDIUM_FOLDABLE
+            TABLET_LANDSCAPE, DESKTOP_EXPANDED -> StudioLayoutMode.EXPANDED_DESKTOP
+        }
+}
+
+fun classifyStudioFormFactor(
+    widthDp: Int,
+    heightDp: Int,
+    safeHeightDp: Int = heightDp,
+): StudioFormFactor =
+    when {
+        widthDp >= 1440 && heightDp >= 480 -> StudioFormFactor.DESKTOP_EXPANDED
+        widthDp >= 840 && heightDp >= 480 -> StudioFormFactor.TABLET_LANDSCAPE
+        widthDp >= 600 && heightDp >= 480 -> StudioFormFactor.FOLDABLE_UNFOLDED
+        heightDp < 480 && widthDp >= 560 -> StudioFormFactor.PHONE_LANDSCAPE
+        widthDp in 360..599 && heightDp >= 480 && safeHeightDp >= 434 -> StudioFormFactor.STANDARD_PORTRAIT
+        else -> StudioFormFactor.COMPACT_PORTRAIT
+    }
+
 fun useCompactTimelineChrome(
     layoutMode: StudioLayoutMode,
     heightDp: Int,

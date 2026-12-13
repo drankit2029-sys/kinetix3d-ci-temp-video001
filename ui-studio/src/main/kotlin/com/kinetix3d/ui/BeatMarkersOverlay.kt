@@ -15,7 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
-import com.kinetix3d.ui.theme.KinetixAmber
+import com.kinetix3d.ui.theme.LocalKinetixColors
 
 object BeatSnapMath {
     const val DEFAULT_TOLERANCE_US: Long = 80_000L
@@ -66,10 +66,6 @@ object BeatSnapMath {
     }
 }
 
-/** Crisp vertical translucent beat guide lines + subtle top-ruler beat diamonds. */
-private val BeatGuideColor = KinetixAmber.copy(alpha = 0.35f)
-private val BeatTickColor = KinetixAmber.copy(alpha = 0.6f)
-
 /**
  * Zero-recomposition beat marker overlay. Early-returns immediately when
  * [beatsUs] is empty or [durationUs] <= 0L. Pure Canvas; no gestures.
@@ -82,6 +78,7 @@ fun BeatMarkersOverlay(
 ) {
     if (beatsUs.isEmpty() || durationUs <= 0L) return
 
+    val beatColor = LocalKinetixColors.current.semanticWarn
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -94,7 +91,7 @@ fun BeatMarkersOverlay(
 
             // Crisp vertical translucent beat guide line.
             drawLine(
-                color = BeatGuideColor,
+                color = beatColor.copy(alpha = 0.35f),
                 start = Offset(x, 0f),
                 end = Offset(x, h),
                 strokeWidth = 1f,
@@ -109,7 +106,7 @@ fun BeatMarkersOverlay(
                     lineTo(x - diamondRadiusPx, diamondHalfHeightPx)
                     close()
                 }
-            drawPath(diamond, color = BeatTickColor)
+            drawPath(diamond, color = beatColor.copy(alpha = 0.6f))
         }
     }
 }

@@ -60,17 +60,10 @@ import com.kinetix3d.model.ParamChannel
 import com.kinetix3d.model.ParamSpec
 import com.kinetix3d.model.Stage3DAndSimSchemas
 import com.kinetix3d.model.UnitType
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixDanger
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianElevated
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioIcons
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -109,7 +102,7 @@ fun OperatorInspectorPanel(
         ) {
             Text(
                 text = schema?.displayName ?: node.schemaId,
-                color = InkPrimary,
+                color = LocalKinetixColors.current.inkPrimary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -127,7 +120,12 @@ fun OperatorInspectorPanel(
                     },
                 onClick = { onToggleBypass(node.nodeId) },
                 minTouchTarget = 44.dp,
-                tint = if (node.enabled) KinetixCyan else InkSecondary,
+                tint =
+                    if (node.enabled) {
+                        LocalKinetixColors.current.accentPrimary
+                    } else {
+                        LocalKinetixColors.current.inkSecondary
+                    },
             )
             Box {
                 ObsidianIconButton(
@@ -175,7 +173,7 @@ fun OperatorInspectorPanel(
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text("Delete", color = KinetixDanger, maxLines = 1) },
+                        text = { Text("Delete", color = LocalKinetixColors.current.semanticDanger, maxLines = 1) },
                         onClick = {
                             menuOpen = false
                             onDeleteNode(node.nodeId)
@@ -192,8 +190,8 @@ fun OperatorInspectorPanel(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(ObsidianElevated, RoundedCornerShape(8.dp))
-                        .border(1.dp, KinetixCyan, RoundedCornerShape(8.dp))
+                        .background(LocalKinetixColors.current.surfaceControl, RoundedCornerShape(8.dp))
+                        .border(1.dp, LocalKinetixColors.current.accentPrimary, RoundedCornerShape(8.dp))
                         .clickable(role = Role.Button, onClick = onOpenGlslEditor)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
@@ -205,12 +203,12 @@ fun OperatorInspectorPanel(
                     Icon(
                         StudioIcons.Code,
                         contentDescription = null,
-                        tint = KinetixCyan,
+                        tint = LocalKinetixColors.current.accentPrimary,
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
                         "GLSL Code",
-                        color = KinetixCyan,
+                        color = LocalKinetixColors.current.accentPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -221,7 +219,13 @@ fun OperatorInspectorPanel(
         }
 
         if (schema == null) {
-            Text(node.schemaId, color = InkSecondary, fontSize = 11.sp, maxLines = 1, softWrap = false)
+            Text(
+                node.schemaId,
+                color = LocalKinetixColors.current.inkSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
             return@Column
         }
 
@@ -358,7 +362,7 @@ private fun InspectorControl(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = control.label,
-                        color = InkPrimary,
+                        color = LocalKinetixColors.current.inkPrimary,
                         fontSize = 12.sp,
                         maxLines = 1,
                         softWrap = false,
@@ -367,7 +371,7 @@ private fun InspectorControl(
                     )
                     Text(
                         text = control.labels.getOrElse(current - control.min) { "$current" },
-                        color = KinetixCyan,
+                        color = LocalKinetixColors.current.accentPrimary,
                         fontSize = 12.sp,
                         maxLines = 1,
                         softWrap = false,
@@ -400,11 +404,19 @@ private fun InspectorControl(
                                         .defaultMinSize(minHeight = 44.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(
-                                            if (selected) KinetixCyan else ObsidianElevated,
+                                            if (selected) {
+                                                LocalKinetixColors.current.accentPrimary
+                                            } else {
+                                                LocalKinetixColors.current.surfaceControl
+                                            },
                                             RoundedCornerShape(8.dp),
                                         ).border(
                                             1.dp,
-                                            if (selected) KinetixCyan else ObsidianHairline,
+                                            if (selected) {
+                                                LocalKinetixColors.current.accentPrimary
+                                            } else {
+                                                LocalKinetixColors.current.dividerHairline
+                                            },
                                             RoundedCornerShape(8.dp),
                                         ).clickable(role = Role.Button) {
                                             onCommitChannels(
@@ -416,7 +428,12 @@ private fun InspectorControl(
                             ) {
                                 Text(
                                     text = label,
-                                    color = if (selected) KinetixOnCyan else InkSecondary,
+                                    color =
+                                        if (selected) {
+                                            LocalKinetixColors.current.onAccent
+                                        } else {
+                                            LocalKinetixColors.current.inkSecondary
+                                        },
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -447,7 +464,7 @@ private fun InspectorControl(
             ) {
                 Text(
                     text = control.label,
-                    color = InkPrimary,
+                    color = LocalKinetixColors.current.inkPrimary,
                     fontSize = 12.sp,
                     maxLines = 1,
                     softWrap = false,
@@ -456,7 +473,12 @@ private fun InspectorControl(
                 )
                 Text(
                     text = if (current) "On" else "Off",
-                    color = if (current) KinetixCyan else InkSecondary,
+                    color =
+                        if (current) {
+                            LocalKinetixColors.current.accentPrimary
+                        } else {
+                            LocalKinetixColors.current.inkSecondary
+                        },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -470,7 +492,7 @@ private fun InspectorControl(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = control.label,
-                    color = InkPrimary,
+                    color = LocalKinetixColors.current.inkPrimary,
                     fontSize = 12.sp,
                     maxLines = 1,
                     softWrap = false,
@@ -490,7 +512,7 @@ private fun InspectorControl(
                                     color.a.coerceIn(0f, 1f),
                                 ),
                                 RoundedCornerShape(8.dp),
-                            ).border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
+                            ).border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
                             .clickable(role = Role.Button) {
                                 onColorPickRequest(
                                     color,
@@ -664,8 +686,8 @@ private fun InspectorControl(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(ObsidianElevated, RoundedCornerShape(8.dp))
-                        .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
+                        .background(LocalKinetixColors.current.surfaceControl, RoundedCornerShape(8.dp))
+                        .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
                         .clickable(role = Role.Button) {
                             onSelectNode(node.nodeId)
                             onSplineAction()
@@ -674,7 +696,7 @@ private fun InspectorControl(
             ) {
                 Text(
                     text = "Edit ${control.label.lowercase()} path",
-                    color = KinetixCyan,
+                    color = LocalKinetixColors.current.accentPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -797,7 +819,7 @@ internal fun InspectorParamSlider(
         ) {
             Text(
                 text = label,
-                color = InkPrimary,
+                color = LocalKinetixColors.current.inkPrimary,
                 fontSize = 12.sp,
                 maxLines = 1,
                 softWrap = false,
@@ -817,9 +839,9 @@ internal fun InspectorParamSlider(
             if (showKeyframe) {
                 val tint =
                     when (keyframeTint) {
-                        KEYFRAME_TINT_CYAN -> KinetixCyan
-                        KEYFRAME_TINT_AMBER -> KinetixAmber
-                        else -> InkSecondary
+                        KEYFRAME_TINT_CYAN -> LocalKinetixColors.current.accentPrimary
+                        KEYFRAME_TINT_AMBER -> LocalKinetixColors.current.semanticWarn
+                        else -> LocalKinetixColors.current.inkSecondary
                     }
                 ObsidianIconButton(
                     icon = StudioIcons.KeyframeDiamond,
@@ -870,25 +892,26 @@ internal fun InspectorParamSlider(
                         }
                     },
         ) {
+            val inspectorSliderColors = LocalKinetixColors.current
             Canvas(Modifier.matchParentSize()) {
                 val cy = size.height / 2f
                 val thumbX = frac * size.width
                 drawLine(
-                    color = ObsidianHairline,
+                    color = inspectorSliderColors.dividerHairline,
                     start = Offset(0f, cy),
                     end = Offset(size.width, cy),
                     strokeWidth = 6f,
                     cap = StrokeCap.Round,
                 )
                 drawLine(
-                    color = KinetixCyan,
+                    color = inspectorSliderColors.accentPrimary,
                     start = Offset(0f, cy),
                     end = Offset(thumbX, cy),
                     strokeWidth = 6f,
                     cap = StrokeCap.Round,
                 )
-                drawCircle(color = KinetixCyan, radius = 11f, center = Offset(thumbX, cy))
-                drawCircle(color = KinetixOnCyan, radius = 5f, center = Offset(thumbX, cy))
+                drawCircle(color = inspectorSliderColors.accentPrimary, radius = 11f, center = Offset(thumbX, cy))
+                drawCircle(color = inspectorSliderColors.onAccent, radius = 5f, center = Offset(thumbX, cy))
             }
         }
     }
@@ -929,7 +952,7 @@ private fun ColorWheelsSection(
         )
     }
 
-    ObsidianCard(modifier = Modifier.fillMaxWidth()) {
+    StudioCard(modifier = Modifier.fillMaxWidth()) {
         ObsidianSegmentedBar(
             items = listOf("Lift", "Gamma", "Gain"),
             selectedIndex = wheelIndex,
@@ -986,10 +1009,15 @@ private fun ColorWheelsSection(
         ) {
             val knobFx = ((curR - defaults.first) / range + 0.5f).coerceIn(0f, 1f)
             val knobFy = ((curB - defaults.third) / range + 0.5f).coerceIn(0f, 1f)
+            val inspectorWheelColors = LocalKinetixColors.current
             Canvas(Modifier.matchParentSize()) {
-                drawCircle(color = ObsidianElevated, radius = size.minDimension / 2f, center = center)
                 drawCircle(
-                    color = KinetixCyan,
+                    color = inspectorWheelColors.surfaceControl,
+                    radius = size.minDimension / 2f,
+                    center = center,
+                )
+                drawCircle(
+                    color = inspectorWheelColors.accentPrimary,
                     radius = size.minDimension / 2f,
                     center = center,
                     style =
@@ -997,24 +1025,24 @@ private fun ColorWheelsSection(
                             .Stroke(width = 2f),
                 )
                 drawLine(
-                    color = ObsidianHairline,
+                    color = inspectorWheelColors.dividerHairline,
                     start = Offset(center.x, 0f),
                     end = Offset(center.x, size.height),
                     strokeWidth = 1.5f,
                 )
                 drawLine(
-                    color = ObsidianHairline,
+                    color = inspectorWheelColors.dividerHairline,
                     start = Offset(0f, center.y),
                     end = Offset(size.width, center.y),
                     strokeWidth = 1.5f,
                 )
                 drawCircle(
-                    color = KinetixCyan,
+                    color = inspectorWheelColors.accentPrimary,
                     radius = 9f,
                     center = Offset(knobFx * size.width, knobFy * size.height),
                 )
                 drawCircle(
-                    color = KinetixOnCyan,
+                    color = inspectorWheelColors.onAccent,
                     radius = 4f,
                     center = Offset(knobFx * size.width, knobFy * size.height),
                 )

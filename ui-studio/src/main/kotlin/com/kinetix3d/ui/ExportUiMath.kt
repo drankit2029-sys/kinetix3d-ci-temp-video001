@@ -8,6 +8,7 @@
 
 package com.kinetix3d.ui
 
+import com.kinetix3d.ui.theme.studioTimecodeStyle
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -255,7 +256,7 @@ fun formatFileSize(bytes: Long): String {
 
 /**
  * `m:ss` / `h:mm:ss` ETA, or `--:--` when unknown/negative.
- * Rendered by [com.kinetix3d.ui.theme.KinetixTimecodeStyle] (tabular `tnum`).
+ * Rendered by [studioTimecodeStyle()] (tabular `tnum`).
  */
 fun formatEta(etaSeconds: Int?): String {
     if (etaSeconds == null || etaSeconds < 0) return "--:--"

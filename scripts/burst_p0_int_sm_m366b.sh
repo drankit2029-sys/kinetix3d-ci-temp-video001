@@ -545,30 +545,37 @@ capture_vd_png() {
 # a 1.5 s settle, up to 3 attempts; fail-closed if still suspect-black.
 vd_preview_mean_luma() {
   local p="$1"
-  python3 - "$p" << 'PY'
+  local tag="${2:-default}"
+  local x0="0.30" y0="0.20" x1="0.70" y1="0.40"
+  case "$tag" in
+    *landscape*) x0="0.10"; y0="0.22"; x1="0.46"; y1="0.60" ;;
+    *foldable*)  x0="0.10"; y0="0.22"; x1="0.48"; y1="0.42" ;;
+  esac
+  python3 - "$p" "$x0" "$y0" "$x1" "$y1" << 'PY'
 import sys
 from PIL import Image
 
 
 img = Image.open(sys.argv[1]).convert("RGB")
 w, h = img.size
-crop = img.crop((int(w * 0.30), int(h * 0.20), int(w * 0.70), int(h * 0.40)))
+fx0, fy0, fx1, fy1 = map(float, sys.argv[2:6])
+crop = img.crop((int(w * fx0), int(h * fy0), int(w * fx1), int(h * fy1)))
 px = list(crop.getdata())
-mean_luma = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b in px) / len(px)
+mean_luma = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b in px) / max(len(px), 1)
 print(f"{mean_luma:.2f}")
 PY
 }
 
 
 capture_vd_png_checked() {
-  local out="$1" attempt mean_luma=""
+  local out="$1" tag="${2:-default}" attempt mean_luma=""
   for attempt in 1 2 3; do
     capture_vd_png "$out" || return 1
-    if ! mean_luma="$(vd_preview_mean_luma "$out" 2>/dev/null)" || ! [[ "$mean_luma" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    if ! mean_luma="$(vd_preview_mean_luma "$out" "$tag" 2>/dev/null)" || ! [[ "$mean_luma" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
       echo "FAIL: VD preview luma check could not measure $out (attempt=$attempt/3)" >&2
       return 1
     fi
-    echo "INFO: VD preview check attempt=$attempt/3 mean_luma=$mean_luma file=$out"
+    echo "INFO: VD preview check attempt=$attempt/3 tag=$tag mean_luma=$mean_luma file=$out"
     if awk -v v="$mean_luma" 'BEGIN{exit !(v >= 8.0)}'; then
       return 0
     fi
@@ -909,7 +916,7 @@ for entry in \
   adb -s "$PHONE" shell am start --display "$VD_ID" -W -n "$ACTIVITY" \
     --es kinetix_import_path "$MEDIA_DIR/v1_base.mp4" >/dev/null
   wait_for_vd_ready "$tag" "" 15
-  capture_vd_png_checked "$OUT_DIR/shots/p0int_ff_${tag}_workspace.png"
+  capture_vd_png_checked "$OUT_DIR/shots/p0int_ff_${tag}_workspace.png" "$tag"
   if [ "$tag" = "foldable" ]; then
     adb -s "$PHONE" shell am force-stop "$PKG"
     adb -s "$PHONE" logcat -c
@@ -917,7 +924,7 @@ for entry in \
       --es kinetix_import_path "$MEDIA_DIR/v1_base.mp4" \
       --es kinetix_debug_fx "audio_mixer" >/dev/null
     wait_for_vd_ready "foldable_audio_mixer" "audio_mixer" 15
-    capture_vd_png_checked "$OUT_DIR/shots/p0int_ff_foldable_audio_mixer.png"
+    capture_vd_png_checked "$OUT_DIR/shots/p0int_ff_foldable_audio_mixer.png" "foldable"
   fi
   cleanup_vd
   if [ "$fscale" != "1.0" ]; then
