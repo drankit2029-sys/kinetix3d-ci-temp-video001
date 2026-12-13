@@ -624,8 +624,12 @@ PY
   avd_pid() { adb -s "$AVD_SERIAL" shell pidof -s "$PKG" 2>/dev/null | tr -d '\r' || true; }
 
   wait_avd_resumed() {
+    local dump
     for _ in $(seq 1 30); do
-      if adb -s "$AVD_SERIAL" shell dumpsys activity activities 2>/dev/null | tr -d '\r' | grep -q "$PKG"; then
+      # Capture first: piping into `grep -q` under `set -o pipefail` makes grep exit on
+      # the first match, SIGPIPE-killing adb/tr and turning a match into rc=141.
+      dump="$(adb -s "$AVD_SERIAL" shell dumpsys activity activities 2>/dev/null | tr -d '\r' || true)"
+      if grep -q "$PKG" <<< "$dump"; then
         return 0
       fi
       sleep 1
