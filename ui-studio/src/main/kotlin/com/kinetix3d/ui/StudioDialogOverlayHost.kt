@@ -11,7 +11,6 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -142,10 +141,11 @@ import com.kinetix3d.render.glsl.GlslValidationResult
 import com.kinetix3d.ui.state.NodeGraphCoordinator
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
-import com.kinetix3d.ui.theme.ObsidianDialog
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioBottomSheet
+import com.kinetix3d.ui.theme.StudioDialog
 import com.kinetix3d.ui.theme.StudioIcons
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
@@ -425,7 +425,6 @@ internal fun PermissionStatusPill(
             Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .background(color.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                .border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
                 .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
@@ -591,7 +590,7 @@ internal fun PermissionsHubDialog(
     if (holder.showPermissionsHubState.value) {
         val snapshot = permissionSnapshotState?.value ?: PermissionSnapshot.allGranted()
         val sdkInt = Build.VERSION.SDK_INT
-        ObsidianDialog(
+        StudioDialog(
             onDismissRequest = { holder.showPermissionsHubState.value = false },
             title = { Text("Permissions & Restrictions") },
             text = {
@@ -852,7 +851,7 @@ internal fun ArchiveTransferDialogs(
 ) {
     val transferStatus = archiveTransferStatusState?.value
     if (!transferStatus.isNullOrBlank()) {
-        ObsidianDialog(
+        StudioDialog(
             onDismissRequest = {},
             title = { Text("Project archive") },
             text = {
@@ -877,7 +876,7 @@ internal fun ArchiveTransferDialogs(
     }
     val archiveError = archiveErrorMessageState?.value
     if (!archiveError.isNullOrBlank()) {
-        ObsidianDialog(
+        StudioDialog(
             onDismissRequest = onDismissArchiveError,
             title = { Text("Archive error") },
             text = {
@@ -901,7 +900,7 @@ internal fun ArchiveTransferDialogs(
     }
     val missingIds = missingArchiveMediaIdsState?.value
     if (!missingIds.isNullOrEmpty()) {
-        ObsidianDialog(
+        StudioDialog(
             onDismissRequest = onDismissMissingArchiveMedia,
             title = { Text("Missing media") },
             text = {
@@ -946,6 +945,101 @@ internal fun ArchiveTransferDialogs(
                 ) {
                     Text("Dismiss", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
+            },
+        )
+    }
+}
+
+/**
+ * TASK-012D §4.4: compact preset package manager. Phone form factors get a
+ * height-capped StudioBottomSheet(0.55f) so the live preview stays visible;
+ * tablet/desktop get the compact borderless 360.dp StudioDialog.
+ */
+@Composable
+internal fun PresetManagerOverlayHost(
+    layoutMode: StudioLayoutMode,
+    show: Boolean,
+    onDismiss: () -> Unit,
+    holder: StudioStateHolder,
+    nodeGraph: NodeGraphCoordinator,
+    activeClipProvider: () -> ScheduledClip?,
+) {
+    if (!show) return
+    val media = holder.mediaImport
+    val body: @Composable (Modifier) -> Unit = { bodyModifier ->
+        Column(modifier = bodyModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PresetPackageManager(
+                modifier = Modifier.fillMaxWidth(),
+                builtInPresets = com.kinetix3d.model.BuiltInTransitions.all,
+                pendingImportBytes = nodeGraph.pendingKpresetImportBytesState.value,
+                onApplyPreset = { bundle ->
+                    nodeGraph.applyPreset(bundle.graph)
+                    resolveFxTargetClipId(
+                        holder.timeline.demoState,
+                        holder.selectedClipIdState.value,
+                        activeClipProvider(),
+                    )?.let { clipId ->
+                        holder.timeline.updateClipNodeGraph(clipId, bundle.graph, "Preset applied")
+                    }
+                },
+                onExportPresetBytes = { bundle, bytes ->
+                    nodeGraph.kpresetExportBytesState.value = bytes
+                    nodeGraph.kpresetExportNameState.value = "${bundle.name}.kpreset"
+                    media.launchKpresetExport(nodeGraph.kpresetExportNameState.value)
+                },
+                onRequestImportBytes = { media.launchKpresetImport() },
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = { holder.showPresetShareSheetState.value = true },
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 44.dp),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = LocalKinetixColors.current.surfaceElevated,
+                            contentColor = LocalKinetixColors.current.accentPrimary,
+                        ),
+                ) {
+                    Text("Share / Import Card")
+                }
+                ObsidianIconButton(
+                    icon = StudioIcons.Close,
+                    contentDescription = "Close presets",
+                    onClick = onDismiss,
+                    minTouchTarget = 48.dp,
+                    tint = LocalKinetixColors.current.inkSecondary,
+                )
+            }
+        }
+    }
+    if (layoutMode == StudioLayoutMode.COMPACT_PORTRAIT || layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE) {
+        StudioBottomSheet(
+            show = true,
+            onDismiss = onDismiss,
+            title = "Workspace Presets",
+            maxHeightFraction = 0.55f,
+        ) {
+            body(Modifier.fillMaxWidth())
+        }
+    } else {
+        StudioDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Workspace Presets") },
+            text = {
+                body(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.52f).dp),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onDismiss) { Text("Close") }
             },
         )
     }
