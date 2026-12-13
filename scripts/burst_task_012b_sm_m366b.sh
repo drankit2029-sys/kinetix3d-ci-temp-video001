@@ -1269,11 +1269,14 @@ adb -s "$PHONE" exec-out screencap -p > "$SHOT_DIR/02_d0_blend_overlay.png"
 verify_png "$SHOT_DIR/02_d0_blend_overlay.png" 1080 2340 8.0
 
 
+adb -s "$PHONE" logcat -c
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
   --grant-read-uri-permission -d "$CLIP_B_URI" -t "video/mp4" \
   --es kinetix_import_uri "$CLIP_B_URI" --es kinetix_import_mode "append" \
-  --es kinetix_apply_transition "Cross Dissolve" \
   --el kinetix_seek_us 0 --ez kinetix_autoplay true >/dev/null
+wait_for_latched_frames 25 >/dev/null
+for _ in $(seq 1 45); do adb -s "$PHONE" logcat -d -s KinetixProxy:V 2>/dev/null | grep -qi "proxy ready" && break; sleep 1; done
+adb -s "$PHONE" shell am start -W -n "$ACTIVITY" --es kinetix_apply_transition "Cross Dissolve" >/dev/null
 wait_for_workflow_event "event=cut_transition" 25
 wait_for_render_frame_advance 15 2
 adb -s "$PHONE" exec-out screencap -p > "$SHOT_DIR/03_d0_cut_transition.png"
