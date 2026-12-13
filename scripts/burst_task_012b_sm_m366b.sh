@@ -1280,6 +1280,9 @@ adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
 wait_for_latched_frames 25 >/dev/null
 wait_for_workflow_event "event=blend_mode" 25
 wait_advance_heal 15 2
+# Clip A is 3 s: re-seek to 0 and resume so the 02 capture is not an end-of-clip black frame.
+adb -s "$PHONE" shell am start -W -n "$ACTIVITY" --el kinetix_seek_us 0 --ez kinetix_autoplay true >/dev/null
+sleep 1
 adb -s "$PHONE" exec-out screencap -p > "$SHOT_DIR/02_d0_blend_overlay.png"
 verify_png "$SHOT_DIR/02_d0_blend_overlay.png" 1080 2340 8.0
 
