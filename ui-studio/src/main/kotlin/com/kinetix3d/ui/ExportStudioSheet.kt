@@ -12,7 +12,6 @@ package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -48,8 +47,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -66,21 +63,13 @@ import androidx.compose.ui.unit.sp
 import com.kinetix3d.media.ThermalLevel
 import com.kinetix3d.media.ThermalThrottlePolicy
 import com.kinetix3d.platform.api.ThermalStatus
-import com.kinetix3d.ui.theme.InkMuted
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixDanger
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.ObsidianBottomSheet
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianElevated
-import com.kinetix3d.ui.theme.ObsidianHairline
-import com.kinetix3d.ui.theme.ObsidianPanel
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioBottomSheet
+import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.studioSurfaceClickable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -118,6 +107,7 @@ fun ExportStudioSheet(
     thermalStatusFlow: StateFlow<ThermalStatus>? = null,
     thermalOverrideForDebugState: State<String?>? = null,
 ) {
+    val colors = LocalKinetixColors.current
     val touchTarget = Stage3DViewportMath.touchTarget(layoutMode, 0)
     val primaryTarget = maxOf(touchTarget, 48.dp)
     // Root collects ONLY the running flag so progress ticks never recompose it (TASK-P0D §3.5).
@@ -252,7 +242,7 @@ fun ExportStudioSheet(
                 thermalStatusFlow = thermalStatusFlow,
                 thermalOverrideForDebugState = thermalOverrideForDebugState,
             )
-            ObsidianCard {
+            StudioCard {
                 SectionHeader("FORMAT")
                 ObsidianSegmentedBar(
                     items = listOf("Video", "Sequence", "GIF", "Audio"),
@@ -286,26 +276,26 @@ fun ExportStudioSheet(
                     }
 
                     2 -> {
-                        ObsidianPillBadge(text = "GIF89A", statusColor = KinetixCyan)
+                        ObsidianPillBadge(text = "GIF89A", statusColor = colors.accentPrimary)
                     }
 
                     else -> {
-                        ObsidianPillBadge(text = "WAV 48 KHZ", statusColor = KinetixCyan)
+                        ObsidianPillBadge(text = "WAV 48 KHZ", statusColor = colors.accentPrimary)
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ObsidianPillBadge(text = format.defaultLabel(), statusColor = KinetixCyan)
-                    ObsidianPillBadge(text = "RATE ${rateControl.name}", statusColor = InkMuted)
+                    ObsidianPillBadge(text = format.defaultLabel(), statusColor = colors.accentPrimary)
+                    ObsidianPillBadge(text = "RATE ${rateControl.name}", statusColor = colors.inkMuted)
                     if (!isAudio) {
                         ObsidianPillBadge(
                             text = "${resolution.width}×${resolution.height}",
-                            statusColor = InkMuted,
+                            statusColor = colors.inkMuted,
                         )
                     }
                 }
             }
 
-            ObsidianCard {
+            StudioCard {
                 SectionHeader("RANGE")
                 ObsidianSegmentedBar(
                     items = listOf("Full Timeline", "In–Out Range"),
@@ -320,7 +310,7 @@ fun ExportStudioSheet(
                 if (!rangeValid) {
                     Text(
                         text = "Set In/Out markers on timeline to enable range export",
-                        color = InkSecondary,
+                        color = colors.inkSecondary,
                         fontSize = 10.sp,
                         maxLines = 1,
                         softWrap = false,
@@ -330,7 +320,7 @@ fun ExportStudioSheet(
             }
 
             if (!isAudio) {
-                ObsidianCard {
+                StudioCard {
                     SectionHeader("RESOLUTION · FRAME RATE")
                     ObsidianSegmentedBar(
                         items = resolutionPresets.map { it.label },
@@ -360,7 +350,7 @@ fun ExportStudioSheet(
             }
 
             if (!isAudio && format.isVideoFormat) {
-                ObsidianCard {
+                StudioCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         SectionHeader("BITRATE")
                         Spacer(Modifier.weight(1f))
@@ -374,14 +364,14 @@ fun ExportStudioSheet(
                     )
                 }
             } else if (isAudio) {
-                ObsidianCard {
+                StudioCard {
                     SectionHeader("AUDIO")
-                    ObsidianPillBadge(text = "WAV 48 KHZ STEREO", statusColor = KinetixCyan)
+                    ObsidianPillBadge(text = "WAV 48 KHZ STEREO", statusColor = colors.accentPrimary)
                 }
             }
 
             if (!isAudio) {
-                ObsidianCard {
+                StudioCard {
                     ObsidianToggleRow(
                         label = "Low-RAM safe mode",
                         checked = lowRamMode,
@@ -401,32 +391,32 @@ fun ExportStudioSheet(
                     ) {
                         ObsidianPillBadge(
                             text = "EST ${formatFileSize(estimateBytes)}",
-                            statusColor = KinetixCyan,
+                            statusColor = colors.accentPrimary,
                         )
                         if (tier3Risk) {
-                            ObsidianPillBadge(text = "TIER-3 RISK", statusColor = KinetixAmber)
+                            ObsidianPillBadge(text = "TIER-3 RISK", statusColor = colors.semanticWarn)
                         }
                     }
                 }
             } else {
-                ObsidianCard {
+                StudioCard {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         ObsidianPillBadge(
                             text = "EST ${formatFileSize(estimateBytes)}",
-                            statusColor = KinetixCyan,
+                            statusColor = colors.accentPrimary,
                         )
                     }
                 }
             }
 
             if (!spaceOk) {
-                ObsidianCard {
+                StudioCard {
                     Text(
                         text =
                             "Not enough space: need ${formatFileSize(
                                 estimateBytes,
                             )} · free ${formatFileSize(availableBytes)}",
-                        color = KinetixDanger,
+                        color = colors.semanticDanger,
                         fontSize = 11.sp,
                         maxLines = 1,
                         softWrap = false,
@@ -436,7 +426,7 @@ fun ExportStudioSheet(
                 }
             }
 
-            ObsidianCard {
+            StudioCard {
                 ExportStatusLeaf(exportStateFlow = exportStateFlow)
             }
 
@@ -483,7 +473,7 @@ fun ExportStudioSheet(
     }
 
     if (sheetHosted) {
-        ObsidianBottomSheet(
+        StudioBottomSheet(
             show = visible,
             onDismiss = { if (!isExportRunning) onDismiss() },
             title = "Export Studio",
@@ -498,11 +488,11 @@ fun ExportStudioSheet(
             modifier =
                 modifier
                     .fillMaxWidth()
-                    .background(ObsidianPanel)
+                    .background(colors.surfaceChrome)
                     .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Export Studio", color = InkPrimary, fontWeight = FontWeight.SemiBold)
+            Text("Export Studio", color = colors.inkPrimary, fontWeight = FontWeight.SemiBold)
             sheetContent()
             Spacer(Modifier.height(8.dp))
         }
@@ -518,9 +508,10 @@ private fun ExportFormat.defaultLabel(): String =
 
 @Composable
 private fun SectionHeader(text: String) {
+    val colors = LocalKinetixColors.current
     Text(
         text = text,
-        color = InkSecondary,
+        color = colors.inkSecondary,
         fontSize = 10.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.8.sp,
@@ -536,26 +527,29 @@ private fun ObsidianToggleRow(
     supporting: String? = null,
     minTouchTarget: Dp = 44.dp,
 ) {
+    val colors = LocalKinetixColors.current
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = minTouchTarget)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(role = Role.Switch) { onCheckedChange(!checked) }
-                .padding(horizontal = 4.dp, vertical = 6.dp),
+                .studioSurfaceClickable(
+                    shape = RoundedCornerShape(8.dp),
+                    role = Role.Switch,
+                    onClick = { onCheckedChange(!checked) },
+                ).padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = label, color = InkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(text = label, color = colors.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             if (supporting != null) {
-                Text(text = supporting, color = InkSecondary, fontSize = 10.sp, maxLines = 1)
+                Text(text = supporting, color = colors.inkSecondary, fontSize = 10.sp, maxLines = 1)
             }
         }
         ObsidianPillBadge(
             text = if (checked) "ON" else "OFF",
-            statusColor = if (checked) KinetixCyan else InkMuted,
+            statusColor = if (checked) colors.accentPrimary else colors.inkMuted,
         )
     }
 }
@@ -567,29 +561,42 @@ private fun ObsidianActionButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     accent: Boolean = false,
+    danger: Boolean = false,
     minTouchTarget: Dp = 44.dp,
 ) {
+    val colors = LocalKinetixColors.current
     val background =
         when {
-            !enabled -> ObsidianCard
-            accent -> KinetixCyan
-            else -> ObsidianElevated
+            !enabled -> colors.surfaceElevated
+            danger -> colors.semanticDanger
+            accent -> colors.accentPrimary
+            else -> colors.surfaceControl
         }
     val foreground =
         when {
-            !enabled -> InkMuted
-            accent -> KinetixOnCyan
-            else -> InkPrimary
+            !enabled -> colors.inkMuted
+            danger -> colors.onAccent
+            accent -> colors.onAccent
+            else -> colors.inkPrimary
         }
     Box(
         modifier =
             modifier
                 .defaultMinSize(minHeight = minTouchTarget)
-                .clip(RoundedCornerShape(8.dp))
-                .background(background)
-                .border(1.dp, if (accent && enabled) KinetixCyan else ObsidianHairline, RoundedCornerShape(8.dp))
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .studioSurfaceClickable(
+                    shape = RoundedCornerShape(8.dp),
+                    containerColor = background,
+                    borderWidth = 1.dp,
+                    borderColor =
+                        when {
+                            danger && enabled -> colors.semanticDanger
+                            accent && enabled -> colors.accentPrimary
+                            else -> colors.dividerHairline
+                        },
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick,
+                ).padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -616,6 +623,7 @@ private fun ObsidianValueSlider(
     modifier: Modifier = Modifier,
     minTouchTarget: Dp = 44.dp,
 ) {
+    val colors = LocalKinetixColors.current
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
     BoxWithConstraints(
@@ -649,13 +657,13 @@ private fun ObsidianValueSlider(
             Modifier
                 .fillMaxWidth()
                 .height(4.dp)
-                .background(ObsidianHairline, RoundedCornerShape(2.dp)),
+                .background(colors.dividerHairline, RoundedCornerShape(2.dp)),
         )
         Box(
             Modifier
                 .fillMaxWidth(fraction)
                 .height(4.dp)
-                .background(KinetixCyan, RoundedCornerShape(2.dp)),
+                .background(colors.accentPrimary, RoundedCornerShape(2.dp)),
         )
         Box(
             Modifier
@@ -665,7 +673,7 @@ private fun ObsidianValueSlider(
                         y = 0,
                     )
                 }.size(14.dp)
-                .background(KinetixCyan, CircleShape),
+                .background(colors.accentPrimary, CircleShape),
         )
     }
 }
@@ -676,6 +684,7 @@ private fun ThermalWarningBanner(
     thermalStatusFlow: StateFlow<ThermalStatus>? = null,
     thermalOverrideForDebugState: State<String?>? = null,
 ) {
+    val colors = LocalKinetixColors.current
     val state by exportStateFlow.collectAsState()
     val fallbackFlow = remember { MutableStateFlow(ThermalStatus.NONE) }
     val effectiveFlow = thermalStatusFlow ?: fallbackFlow
@@ -695,8 +704,8 @@ private fun ThermalWarningBanner(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .background(Color(0x33F59E0B), RoundedCornerShape(8.dp))
-                .border(1.dp, KinetixAmber, RoundedCornerShape(8.dp))
+                .background(colors.semanticWarn.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                .border(1.dp, colors.semanticWarn, RoundedCornerShape(8.dp))
                 .padding(horizontal = 8.dp, vertical = 6.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag("export_thermal_warning_banner"),
@@ -706,12 +715,12 @@ private fun ThermalWarningBanner(
         Icon(
             imageVector = StudioIcons.Warning,
             contentDescription = null,
-            tint = KinetixAmber,
+            tint = colors.semanticWarn,
             modifier = Modifier.size(16.dp),
         )
         Text(
             text = (state as? ExportState.Running)?.thermalNotice ?: "Device is throttling \u00b7 export may slow down",
-            color = KinetixAmber,
+            color = colors.inkPrimary,
             fontSize = 10.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -728,7 +737,7 @@ private fun ThermalWarningBanner(
             Icon(
                 imageVector = StudioIcons.Close,
                 contentDescription = "Dismiss thermal warning",
-                tint = KinetixAmber,
+                tint = colors.semanticWarn,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -737,11 +746,12 @@ private fun ThermalWarningBanner(
 
 @Composable
 private fun ExportStatusLeaf(exportStateFlow: StateFlow<ExportState>) {
+    val colors = LocalKinetixColors.current
     val state by exportStateFlow.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         when (val current = state) {
             ExportState.Idle -> {
-                ObsidianPillBadge(text = "READY", statusColor = KinetixCyan)
+                ObsidianPillBadge(text = "READY", statusColor = colors.accentPrimary)
             }
 
             is ExportState.Running -> {
@@ -754,36 +764,36 @@ private fun ExportStatusLeaf(exportStateFlow: StateFlow<ExportState>) {
                     }
                 ObsidianPillBadge(
                     text = "$percent% · $frames · ETA ${formatEta(current.etaSeconds)}",
-                    statusColor = if (current.thermalWarning) KinetixAmber else KinetixCyan,
+                    statusColor = if (current.thermalWarning) colors.semanticWarn else colors.accentPrimary,
                 )
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .height(3.dp)
-                        .background(ObsidianHairline, RoundedCornerShape(2.dp)),
+                        .background(colors.dividerHairline, RoundedCornerShape(2.dp)),
                 ) {
                     Box(
                         Modifier
                             .fillMaxWidth(current.progress.coerceIn(0f, 1f))
                             .height(3.dp)
-                            .background(KinetixCyan, RoundedCornerShape(2.dp)),
+                            .background(colors.accentPrimary, RoundedCornerShape(2.dp)),
                     )
                 }
             }
 
             is ExportState.Success -> {
-                ObsidianPillBadge(text = "DONE · ${current.frames} frames", statusColor = KinetixCyan)
+                ObsidianPillBadge(text = "DONE · ${current.frames} frames", statusColor = colors.accentPrimary)
             }
 
             is ExportState.Failure -> {
                 ObsidianPillBadge(
                     text = "FAILED · ${current.message.take(40)}",
-                    statusColor = KinetixDanger,
+                    statusColor = colors.semanticDanger,
                 )
             }
 
             ExportState.Cancelled -> {
-                ObsidianPillBadge(text = "CANCELLED", statusColor = InkMuted)
+                ObsidianPillBadge(text = "CANCELLED", statusColor = colors.inkMuted)
             }
         }
     }
@@ -862,14 +872,15 @@ private fun ExportCompletionCardLeaf(
     onDone: () -> Unit,
     minTouchTarget: Dp,
 ) {
+    val colors = LocalKinetixColors.current
     val state by exportStateFlow.collectAsState()
     when (val current = state) {
         is ExportState.Success -> {
-            ObsidianCard {
+            StudioCard {
                 SectionHeader("COMPLETE")
                 Text(
                     text = formatLabel,
-                    color = InkPrimary,
+                    color = colors.inkPrimary,
                     fontSize = 12.sp,
                     maxLines = 1,
                     softWrap = false,
@@ -901,21 +912,26 @@ private fun ExportCompletionCardLeaf(
         }
 
         is ExportState.Failure -> {
-            ObsidianCard {
+            StudioCard {
                 SectionHeader("EXPORT FAILED")
                 Text(
                     text = current.message,
-                    color = KinetixDanger,
+                    color = colors.inkPrimary,
                     fontSize = 11.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .background(colors.semanticDanger.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ObsidianActionButton(
                         label = "Retry",
                         onClick = onRetry,
                         modifier = Modifier.weight(1f),
-                        accent = true,
+                        danger = true,
                         minTouchTarget = minTouchTarget,
                     )
                     ObsidianActionButton(

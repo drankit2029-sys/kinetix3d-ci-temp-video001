@@ -43,7 +43,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -52,7 +51,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -67,11 +65,14 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -106,15 +107,14 @@ import com.kinetix3d.model.TextClipPayload
 import com.kinetix3d.model.TimelineMarker
 import com.kinetix3d.model.TrackType
 import com.kinetix3d.model.VideoClipPayload
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.KinetixTimecodeStyle
-import com.kinetix3d.ui.theme.ObsidianElevated
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.state.FilmstripLruCache
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
+import com.kinetix3d.ui.theme.ObsidianProPalette
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
+import com.kinetix3d.ui.theme.studioSurfaceClickable
+import com.kinetix3d.ui.theme.studioTimecodeStyle
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -123,20 +123,12 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val TimelineBackground = Color(0xFF090B0E)
-private val TimelineTrack = Color(0xFF11151D)
-private val TimelineTrackAlt = Color(0xFF0D1016)
-private val TimelineGrid = Color(0xFF1E2430)
-private val TimelineText = Color(0xFFF1F5F9)
-private val TimelineMuted = Color(0xFF94A3B8)
-private val TimelineAccent = Color(0xFF22D3EE)
-private val TimelineAudioBadge = Color(0xFF10B981)
 private val ClipColors =
     listOf(
-        Color(0xFF1E3A5F), // primary video
-        Color(0xFF4A2B1D), // b-roll
-        Color(0xFF312659), // overlay
-        Color(0xFF194338), // audio
+        ObsidianProPalette.trackVideo, // primary video
+        ObsidianProPalette.track3d, // b-roll
+        ObsidianProPalette.trackFx, // overlay
+        ObsidianProPalette.trackAudio, // audio
     )
 
 data class TimelineClipUi(
@@ -375,8 +367,13 @@ fun TimelinePanel(
     onDragMetric: ((action: String, recompDuringDrag: Int, undoDelta: Int) -> Unit)? = null,
     onToggleTrackMute: (String) -> Unit = {},
     onToggleTrackSolo: (String) -> Unit = {},
+    formFactor: StudioFormFactor = StudioFormFactor.STANDARD_PORTRAIT,
+    filmstripCache: FilmstripLruCache? = null,
+    filmstripRevisionProvider: () -> Int = { 0 },
+    clipSourcePaths: Map<String, String> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
+    val colors = LocalKinetixColors.current
     var pxPerSecond by remember { mutableFloatStateOf(72f) }
     var pendingZoomScrollPx by remember { mutableStateOf<Int?>(null) }
     val dragPreviewState = remember { mutableStateOf<TimelineDragPreview?>(null) }
@@ -391,7 +388,7 @@ fun TimelinePanel(
     val currentPlayheadUsProvider by rememberUpdatedState(playheadUsProvider)
     val durationUs = project.durationUs.coerceAtLeast(1_000_000L)
     val stickyRulerDurationUs = project.durationUs.coerceAtLeast(1_000_000L)
-    val stickyRulerTickStyle = remember { TextStyle(color = TimelineMuted, fontSize = 8.sp) }
+    val stickyRulerTickStyle = remember(colors.inkSecondary) { TextStyle(color = colors.inkSecondary, fontSize = 8.sp) }
     val stickyRulerTickLayouts =
         remember(stickyRulerDurationUs, textMeasurer, stickyRulerTickStyle) {
             val totalSeconds = (stickyRulerDurationUs / 1_000_000L).toInt().coerceAtLeast(1)
@@ -415,7 +412,7 @@ fun TimelinePanel(
         recompCount[0]++
         android.util.Log.d("KinetixRecomp", "scope=TimelinePanel count=${recompCount[0]}")
     }
-    val trackHeight = 48.dp
+    val trackHeight = formFactor.timelineTrackHeightDp
     // TASK-008E §3.1: 36.dp visual ruler (32.dp compact) inside a 48.dp hit band.
     val rulerHeight = if (compactChrome) 32.dp else 36.dp
     val rulerTouchHeight = 48.dp
@@ -599,12 +596,17 @@ fun TimelinePanel(
         }
     }
 
-    BoxWithConstraints(modifier = modifier.background(TimelineBackground)) {
+    BoxWithConstraints(modifier = modifier.background(colors.canvas)) {
         val isCompactVertical = !compactChrome && maxWidth < 600.dp && maxHeight < 290.dp
         val isNarrowPortrait = !compactChrome && !isCompactVertical && maxWidth < 600.dp
         val isUltraCompact = !compactChrome && maxWidth < 360.dp
         val isWideChrome = !compactChrome && !isCompactVertical && !isNarrowPortrait
-        val effectiveRulerTouchHeight = if (isCompactVertical) 32.dp else rulerTouchHeight
+        val effectiveRulerTouchHeight =
+            if (formFactor == StudioFormFactor.COMPACT_PORTRAIT || formFactor == StudioFormFactor.PHONE_LANDSCAPE) {
+                36.dp
+            } else {
+                rulerTouchHeight.coerceAtLeast(48.dp)
+            }
         val availableStripWidth = (maxWidth - 16.dp - 136.dp - 8.dp).coerceAtLeast(0.dp)
 
         @Composable
@@ -614,7 +616,7 @@ fun TimelinePanel(
                 contentDescription = if (muted) "Unmute" else "Mute",
                 onClick = { onMutedChange(!muted) },
                 minTouchTarget = minTouchTarget.coerceAtLeast(44.dp),
-                tint = if (muted) KinetixAmber else InkPrimary,
+                tint = if (muted) colors.semanticWarn else colors.inkPrimary,
             )
         }
 
@@ -625,14 +627,14 @@ fun TimelinePanel(
                     Modifier
                         .size(size)
                         .clip(CircleShape)
-                        .background(KinetixCyan)
+                        .background(colors.accentPrimary)
                         .clickable { onPlayingChange(!isPlaying) },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = if (isPlaying) StudioIcons.Pause else StudioIcons.PlayArrow,
                     contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = KinetixOnCyan,
+                    tint = colors.onAccent,
                     modifier = Modifier.size(if (size < 44.dp) 18.dp else 22.dp),
                 )
             }
@@ -640,7 +642,6 @@ fun TimelinePanel(
 
         @Composable
         fun TransportStepButton(
-            label: String,
             description: String,
             forward: Boolean,
         ) {
@@ -649,8 +650,8 @@ fun TimelinePanel(
                     Modifier
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(ObsidianElevated, RoundedCornerShape(10.dp))
-                        .border(1.dp, ObsidianHairline, RoundedCornerShape(10.dp))
+                        .background(colors.surfaceControl, RoundedCornerShape(10.dp))
+                        .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                         .semantics { contentDescription = description }
                         .clickable(role = Role.Button) {
                             if (isPlaying) onPlayingChange(false)
@@ -663,15 +664,26 @@ fun TimelinePanel(
                         }.padding(horizontal = 6.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = label,
-                    color = TimelineMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Clip,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Icon(
+                        imageVector = if (forward) StudioIcons.SkipNext else StudioIcons.SkipPrevious,
+                        contentDescription = null,
+                        tint = colors.inkSecondary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "1f",
+                        color = colors.inkSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                    )
+                }
             }
         }
 
@@ -682,13 +694,14 @@ fun TimelinePanel(
             description: String,
             onClick: () -> Unit,
         ) {
+            val pillColor = if (active) colors.accentPrimary else colors.surfaceControl
             Box(
                 modifier =
                     Modifier
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (active) KinetixCyan else ObsidianElevated, RoundedCornerShape(999.dp))
-                        .border(1.dp, ObsidianHairline, RoundedCornerShape(999.dp))
+                        .background(pillColor, RoundedCornerShape(999.dp))
+                        .border(1.dp, colors.dividerHairline, RoundedCornerShape(999.dp))
                         .semantics { contentDescription = description }
                         .clickable(role = Role.Button) { onClick() }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -696,7 +709,7 @@ fun TimelinePanel(
             ) {
                 Text(
                     text = label,
-                    color = if (active) KinetixOnCyan else TimelineMuted,
+                    color = if (active) colors.onAccent else colors.inkSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -718,15 +731,15 @@ fun TimelinePanel(
                         .defaultMinSize(minWidth = size, minHeight = size)
                         .size(size)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF171C25), RoundedCornerShape(10.dp))
-                        .border(1.dp, ObsidianHairline, RoundedCornerShape(10.dp))
+                        .background(colors.surfaceControl, RoundedCornerShape(10.dp))
+                        .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                         .clickable { onAddTrack?.invoke(type) }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
-                    color = if (type == TrackType.AUDIO) TimelineAudioBadge else KinetixCyan,
+                    color = if (type == TrackType.AUDIO) colors.semanticSuccess else colors.accentPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -803,8 +816,8 @@ fun TimelinePanel(
                                 narrowPortrait = true,
                             )
                             TransportMuteButton()
-                            TransportStepButton("◀1f", "Step back 1 frame", forward = false)
-                            TransportStepButton("1f▶", "Step forward 1 frame", forward = true)
+                            TransportStepButton("Step back 1 frame", forward = false)
+                            TransportStepButton("Step forward 1 frame", forward = true)
                             if (onAddTrack != null) {
                                 TransportAddTrackButton("+V", TrackType.VIDEO, 44.dp)
                                 TransportAddTrackButton("+A", TrackType.AUDIO, 44.dp)
@@ -833,7 +846,7 @@ fun TimelinePanel(
                     ) {
                         Text(
                             text = project.name,
-                            color = TimelineText,
+                            color = colors.inkPrimary,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -857,9 +870,9 @@ fun TimelinePanel(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(if (isUltraCompact) 4.dp else 6.dp),
                         ) {
-                            TransportStepButton("◀1f", "Step back 1 frame", forward = false)
+                            TransportStepButton("Step back 1 frame", forward = false)
                             TransportPlayButton(44.dp)
-                            TransportStepButton("1f▶", "Step forward 1 frame", forward = true)
+                            TransportStepButton("Step forward 1 frame", forward = true)
                         }
                         Spacer(Modifier.weight(1f))
                         TimecodeBadge(
@@ -914,7 +927,7 @@ fun TimelinePanel(
                         ) {
                             Text(
                                 text = project.name,
-                                color = TimelineText,
+                                color = colors.inkPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 13.sp,
                                 maxLines = 1,
@@ -974,22 +987,22 @@ fun TimelinePanel(
                                 icon = if (muted) StudioIcons.VolumeOff else StudioIcons.VolumeUp,
                                 contentDescription = if (muted) "Unmute" else "Mute",
                                 onClick = { onMutedChange(!muted) },
-                                minTouchTarget = if (compactChrome) 32.dp else minTouchTarget,
-                                tint = if (muted) KinetixAmber else InkPrimary,
+                                minTouchTarget = if (compactChrome) 36.dp else minTouchTarget,
+                                tint = if (muted) colors.semanticWarn else colors.inkPrimary,
                             )
                             if (onToggleRippleMode != null) {
                                 Box(
                                     modifier =
                                         Modifier
-                                            .then(if (compactChrome) Modifier.height(32.dp) else Modifier)
+                                            .then(if (compactChrome) Modifier.height(36.dp) else Modifier)
                                             .defaultMinSize(
-                                                minWidth = if (compactChrome) 32.dp else 44.dp,
-                                                minHeight = if (compactChrome) 32.dp else 44.dp,
+                                                minWidth = if (compactChrome) 36.dp else minTouchTarget,
+                                                minHeight = if (compactChrome) 36.dp else minTouchTarget,
                                             ).clip(RoundedCornerShape(999.dp))
                                             .background(
-                                                if (rippleMode) KinetixCyan else ObsidianElevated,
+                                                if (rippleMode) colors.accentPrimary else colors.surfaceControl,
                                                 RoundedCornerShape(999.dp),
-                                            ).border(1.dp, ObsidianHairline, RoundedCornerShape(999.dp))
+                                            ).border(1.dp, colors.dividerHairline, RoundedCornerShape(999.dp))
                                             .semantics {
                                                 contentDescription =
                                                     if (rippleMode) "Ripple mode on" else "Ripple mode off"
@@ -1002,7 +1015,7 @@ fun TimelinePanel(
                                 ) {
                                     Text(
                                         text = "Ripple",
-                                        color = if (rippleMode) KinetixOnCyan else TimelineMuted,
+                                        color = if (rippleMode) colors.onAccent else colors.inkSecondary,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -1013,15 +1026,15 @@ fun TimelinePanel(
                                 Box(
                                     modifier =
                                         Modifier
-                                            .then(if (compactChrome) Modifier.height(32.dp) else Modifier)
+                                            .then(if (compactChrome) Modifier.height(36.dp) else Modifier)
                                             .defaultMinSize(
-                                                minWidth = if (compactChrome) 32.dp else 44.dp,
-                                                minHeight = if (compactChrome) 32.dp else 44.dp,
+                                                minWidth = if (compactChrome) 36.dp else minTouchTarget,
+                                                minHeight = if (compactChrome) 36.dp else minTouchTarget,
                                             ).clip(RoundedCornerShape(999.dp))
                                             .background(
-                                                if (syncLock) KinetixCyan else ObsidianElevated,
+                                                if (syncLock) colors.accentPrimary else colors.surfaceControl,
                                                 RoundedCornerShape(999.dp),
-                                            ).border(1.dp, ObsidianHairline, RoundedCornerShape(999.dp))
+                                            ).border(1.dp, colors.dividerHairline, RoundedCornerShape(999.dp))
                                             .semantics {
                                                 contentDescription = if (syncLock) "Sync lock on" else "Sync lock off"
                                             }.clickable(role = Role.Button) { onToggleSyncLock() }
@@ -1033,7 +1046,7 @@ fun TimelinePanel(
                                 ) {
                                     Text(
                                         text = "Sync",
-                                        color = if (syncLock) KinetixOnCyan else TimelineMuted,
+                                        color = if (syncLock) colors.onAccent else colors.inkSecondary,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -1057,8 +1070,8 @@ fun TimelinePanel(
                                             Modifier
                                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                                                 .clip(RoundedCornerShape(10.dp))
-                                                .background(ObsidianElevated, RoundedCornerShape(10.dp))
-                                                .border(1.dp, ObsidianHairline, RoundedCornerShape(10.dp))
+                                                .background(colors.surfaceControl, RoundedCornerShape(10.dp))
+                                                .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                                                 .semantics { contentDescription = "Step back 1 frame" }
                                                 .clickable(role = Role.Button) {
                                                     if (isPlaying) onPlayingChange(false)
@@ -1067,28 +1080,39 @@ fun TimelinePanel(
                                                 }.padding(horizontal = 8.dp, vertical = 6.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(
-                                            text = "◀1f",
-                                            color = TimelineMuted,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = StudioIcons.SkipPrevious,
+                                                contentDescription = null,
+                                                tint = colors.inkSecondary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                text = "1f",
+                                                color = colors.inkSecondary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 }
                                 Box(
                                     modifier =
                                         Modifier
-                                            .size(if (compactChrome) 32.dp else 44.dp)
+                                            .size(if (compactChrome) 36.dp else minTouchTarget.coerceAtLeast(44.dp))
                                             .clip(CircleShape)
-                                            .background(KinetixCyan)
+                                            .background(colors.accentPrimary)
                                             .clickable { onPlayingChange(!isPlaying) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = if (isPlaying) StudioIcons.Pause else StudioIcons.PlayArrow,
                                         contentDescription = if (isPlaying) "Pause" else "Play",
-                                        tint = KinetixOnCyan,
+                                        tint = colors.onAccent,
                                         modifier = Modifier.size(if (compactChrome) 18.dp else 22.dp),
                                     )
                                 }
@@ -1098,8 +1122,8 @@ fun TimelinePanel(
                                             Modifier
                                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                                                 .clip(RoundedCornerShape(10.dp))
-                                                .background(ObsidianElevated, RoundedCornerShape(10.dp))
-                                                .border(1.dp, ObsidianHairline, RoundedCornerShape(10.dp))
+                                                .background(colors.surfaceControl, RoundedCornerShape(10.dp))
+                                                .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                                                 .semantics { contentDescription = "Step forward 1 frame" }
                                                 .clickable(role = Role.Button) {
                                                     if (isPlaying) onPlayingChange(false)
@@ -1110,13 +1134,24 @@ fun TimelinePanel(
                                                 }.padding(horizontal = 8.dp, vertical = 6.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(
-                                            text = "1f▶",
-                                            color = TimelineMuted,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Text(
+                                                text = "1f",
+                                                color = colors.inkSecondary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                            )
+                                            Icon(
+                                                imageVector = StudioIcons.SkipNext,
+                                                contentDescription = null,
+                                                tint = colors.inkSecondary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
                                     }
                                 }
                                 TimecodeBadge(
@@ -1138,18 +1173,22 @@ fun TimelinePanel(
                                     Box(
                                         modifier =
                                             Modifier
-                                                .height(32.dp)
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(Color(0xFF171C25), RoundedCornerShape(999.dp))
-                                                .border(1.dp, ObsidianHairline, RoundedCornerShape(999.dp))
+                                                .height(36.dp)
+                                                .defaultMinSize(minWidth = 36.dp, minHeight = 36.dp)
                                                 .alpha(if (enabled) 1f else 0.45f)
-                                                .clickable(enabled = enabled, onClick = onClick)
-                                                .padding(horizontal = 10.dp),
+                                                .studioSurfaceClickable(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    containerColor = colors.surfaceControl,
+                                                    borderWidth = 1.dp,
+                                                    borderColor = colors.dividerHairline,
+                                                    enabled = enabled,
+                                                    onClick = onClick,
+                                                ).padding(horizontal = 10.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
                                             label,
-                                            color = InkPrimary,
+                                            color = colors.inkPrimary,
                                             fontSize = 11.sp,
                                             maxLines = 1,
                                             softWrap = false,
@@ -1172,18 +1211,21 @@ fun TimelinePanel(
                                             Box(
                                                 modifier =
                                                     Modifier
-                                                        .height(32.dp)
-                                                        .clip(RoundedCornerShape(999.dp))
-                                                        .background(Color(0xFF171C25), RoundedCornerShape(999.dp))
-                                                        .border(1.dp, ObsidianHairline, RoundedCornerShape(999.dp))
-                                                        .semantics { contentDescription = "Timeline Mask" }
-                                                        .clickable { onOpenMask() }
+                                                        .height(36.dp)
+                                                        .defaultMinSize(minWidth = 36.dp, minHeight = 36.dp)
+                                                        .studioSurfaceClickable(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            containerColor = colors.surfaceControl,
+                                                            borderWidth = 1.dp,
+                                                            borderColor = colors.dividerHairline,
+                                                            onClick = { onOpenMask() },
+                                                        ).semantics { contentDescription = "Timeline Mask" }
                                                         .padding(horizontal = 10.dp),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Text(
                                                     "Mask",
-                                                    color = InkPrimary,
+                                                    color = colors.inkPrimary,
                                                     fontSize = 11.sp,
                                                     maxLines = 1,
                                                     softWrap = false,
@@ -1245,7 +1287,7 @@ fun TimelinePanel(
                                 contentDescription = "Zoom out",
                                 onClick = { zoomTo(pxPerSecond - 16f) },
                                 modifier = Modifier.testTag("timeline_zoom_out"),
-                                minTouchTarget = if (compactChrome) 32.dp else minTouchTarget,
+                                minTouchTarget = if (compactChrome) 36.dp else minTouchTarget,
                             )
                             ObsidianIconButton(
                                 icon = StudioIcons.FitScreen,
@@ -1258,14 +1300,14 @@ fun TimelinePanel(
                                     pxPerSecond = (availableDp / (durationUs / 1_000_000f)).coerceIn(24f, 240f)
                                 },
                                 modifier = Modifier.testTag("timeline_zoom_fit"),
-                                minTouchTarget = if (compactChrome) 32.dp else minTouchTarget,
+                                minTouchTarget = if (compactChrome) 36.dp else minTouchTarget,
                             )
                             ObsidianIconButton(
                                 icon = StudioIcons.ZoomIn,
                                 contentDescription = "Zoom in",
                                 onClick = { zoomTo(pxPerSecond + 16f) },
                                 modifier = Modifier.testTag("timeline_zoom_in"),
-                                minTouchTarget = if (compactChrome) 32.dp else minTouchTarget,
+                                minTouchTarget = if (compactChrome) 36.dp else minTouchTarget,
                             )
                         }
                     }
@@ -1288,15 +1330,20 @@ fun TimelinePanel(
                                             .heightIn(min = 48.dp)
                                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(Color(0xFF171C25), RoundedCornerShape(10.dp))
-                                            .border(1.dp, ObsidianHairline, RoundedCornerShape(10.dp))
+                                            .background(colors.surfaceControl, RoundedCornerShape(10.dp))
+                                            .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                                             .clickable { onAddTrack(type) }
                                             .padding(horizontal = 12.dp, vertical = 6.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         text = label,
-                                        color = if (type == TrackType.AUDIO) TimelineAudioBadge else KinetixCyan,
+                                        color =
+                                            if (type == TrackType.AUDIO) {
+                                                colors.semanticSuccess
+                                            } else {
+                                                colors.accentPrimary
+                                            },
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -1320,9 +1367,9 @@ fun TimelinePanel(
                     if (!isCompactVertical) {
                         Text(
                             text = "${selectedClip.label} · ${formatTime(selectedClip.durationUs)}",
-                            color = KinetixAmber,
+                            color = colors.semanticWarn,
                             fontSize = 11.sp,
-                            style = KinetixTimecodeStyle,
+                            style = studioTimecodeStyle(),
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -1348,24 +1395,27 @@ fun TimelinePanel(
                                 modifier =
                                     modifier
                                         .heightIn(min = minTouchTarget.coerceAtLeast(44.dp))
-                                        .background(Color(0xFF171C25), RoundedCornerShape(999.dp))
-                                        .border(1.dp, ObsidianHairline, RoundedCornerShape(999.dp))
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable(enabled = enabled, onClick = onClick)
                                         .alpha(if (enabled) 1f else 0.45f)
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        .studioSurfaceClickable(
+                                            shape = RoundedCornerShape(999.dp),
+                                            containerColor = colors.surfaceControl,
+                                            borderWidth = 1.dp,
+                                            borderColor = colors.dividerHairline,
+                                            enabled = enabled,
+                                            onClick = onClick,
+                                        ).padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(
                                     icon,
                                     contentDescription = null,
-                                    tint = InkPrimary,
+                                    tint = colors.inkPrimary,
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Text(
                                     label,
-                                    color = InkPrimary,
+                                    color = colors.inkPrimary,
                                     fontSize = 11.sp,
                                     maxLines = 1,
                                     softWrap = false,
@@ -1473,7 +1523,7 @@ fun TimelinePanel(
                         ) {
                             Text(
                                 text = "TRACKS",
-                                color = TimelineMuted,
+                                color = colors.inkSecondary,
                                 fontSize = 9.sp,
                                 modifier = Modifier.padding(start = 8.dp),
                             )
@@ -1505,12 +1555,12 @@ fun TimelinePanel(
                                             // TASK-009A §3.3: resolve once at cache time (never per draw).
                                             val zeroTickOffsetPx = RULER_ZERO_CLEARANCE_DP.toPx()
                                             onDrawBehind {
-                                                drawRect(TimelineTrack, size = Size(size.width, rulerPx))
+                                                drawRect(colors.surfaceElevated, size = Size(size.width, rulerPx))
                                                 val seconds = (durationUsLocal / 1_000_000L).toInt().coerceAtLeast(1)
                                                 for (second in 0..seconds) {
                                                     val x = (second.toFloat() / seconds.toFloat()) * size.width
                                                     drawLine(
-                                                        TimelineGrid,
+                                                        colors.dividerHairline,
                                                         Offset(x, 0f),
                                                         Offset(x, rulerPx),
                                                         strokeWidth = 1f,
@@ -1540,18 +1590,18 @@ fun TimelinePanel(
                                                     val outX =
                                                         (outPointUs.toFloat() / durationUsLocal.toFloat()) * size.width
                                                     drawRect(
-                                                        color = TimelineAccent.copy(alpha = 0.12f),
+                                                        color = colors.accentPrimary.copy(alpha = 0.12f),
                                                         topLeft = Offset(inX, 0f),
                                                         size = Size((outX - inX).coerceAtLeast(1f), rulerPx),
                                                     )
                                                     drawLine(
-                                                        TimelineAccent,
+                                                        colors.accentPrimary,
                                                         Offset(inX, 0f),
                                                         Offset(inX, rulerPx),
                                                         strokeWidth = 2f,
                                                     )
                                                     drawLine(
-                                                        TimelineAccent,
+                                                        colors.accentPrimary,
                                                         Offset(outX, 0f),
                                                         Offset(outX, rulerPx),
                                                         strokeWidth = 2f,
@@ -1562,12 +1612,12 @@ fun TimelinePanel(
                                                         (marker.ptsUs.toFloat() / durationUsLocal.toFloat()) *
                                                             size.width
                                                     drawLine(
-                                                        Color(0xFFFFB454),
+                                                        colors.semanticWarn,
                                                         Offset(x, 0f),
                                                         Offset(x, rulerPx),
                                                         strokeWidth = 2f,
                                                     )
-                                                    drawCircle(Color(0xFFFFB454), radius = 3f, center = Offset(x, 2f))
+                                                    drawCircle(colors.semanticWarn, radius = 3f, center = Offset(x, 2f))
                                                 }
                                             }
                                         },
@@ -1615,7 +1665,7 @@ fun TimelinePanel(
                                             lineTo(capW * 0.2f, capH * 0.62f)
                                             close()
                                         }
-                                    drawPath(path, color = KinetixCyan)
+                                    drawPath(path, color = colors.accentPrimary)
                                 }
                             }
                         }
@@ -1641,12 +1691,14 @@ fun TimelinePanel(
                                         .graphicsLayer { translationY = -trackVerticalScrollState.value.toFloat() },
                             ) {
                                 project.tracks.forEachIndexed { index, track ->
+                                    val trackRowColor =
+                                        if (index % 2 == 0) colors.surfaceElevated else colors.surfaceChrome
                                     Column(
                                         modifier =
                                             Modifier
                                                 .height(trackHeight)
                                                 .fillMaxWidth()
-                                                .background(if (index % 2 == 0) TimelineTrack else TimelineTrackAlt)
+                                                .background(trackRowColor)
                                                 .pointerInput(track.trackId) {
                                                     detectTapGestures(
                                                         onTap = { currentOnToggleTrackMute(track.trackId) },
@@ -1686,7 +1738,11 @@ fun TimelinePanel(
                                         // TASK-008A §4: distinct track-type badges
                                         // (V<n> cyan, A<n> emerald) + muted type label.
                                         val badgeColor =
-                                            if (track.type == TrackType.AUDIO.name) TimelineAudioBadge else KinetixCyan
+                                            if (track.type == TrackType.AUDIO.name) {
+                                                colors.semanticSuccess
+                                            } else {
+                                                colors.accentPrimary
+                                            }
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1700,7 +1756,7 @@ fun TimelinePanel(
                                             ) {
                                                 Text(
                                                     text = track.name,
-                                                    color = Color(0xFF0B0D12),
+                                                    color = colors.canvas,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
@@ -1711,7 +1767,7 @@ fun TimelinePanel(
                                             if (!compactChrome) {
                                                 Text(
                                                     text = track.type,
-                                                    color = TimelineMuted,
+                                                    color = colors.inkSecondary,
                                                     fontSize = 8.sp,
                                                     maxLines = 1,
                                                     softWrap = false,
@@ -1725,10 +1781,10 @@ fun TimelinePanel(
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 if (track.isMuted) {
-                                                    TrackStatePill(label = "M", color = KinetixAmber)
+                                                    TrackStatePill(label = "M", color = colors.semanticWarn)
                                                 }
                                                 if (track.isSolo) {
-                                                    TrackStatePill(label = "S", color = KinetixCyan)
+                                                    TrackStatePill(label = "S", color = colors.accentPrimary)
                                                 }
                                             }
                                         }
@@ -1823,6 +1879,9 @@ fun TimelinePanel(
                                 overlapCountProvider = overlapCountProvider,
                                 undoStackDepthProvider = undoStackDepthProvider,
                                 onDragMetric = onDragMetric,
+                                filmstripCache = filmstripCache,
+                                filmstripRevisionProvider = filmstripRevisionProvider,
+                                clipSourcePaths = clipSourcePaths,
                             )
                             TimelinePlayheadOverlay(
                                 playheadUsProvider = playheadUsProvider,
@@ -1860,6 +1919,7 @@ private fun TimelineDragHudOverlay(
     viewportWidthPx: Float,
     modifier: Modifier = Modifier,
 ) {
+    val colors = LocalKinetixColors.current
     val preview = dragPreviewState.value ?: return
     val density = LocalDensity.current
     var pillWidthPx by remember { mutableFloatStateOf(0f) }
@@ -1898,15 +1958,15 @@ private fun TimelineDragHudOverlay(
                     .offset {
                         IntOffset(clampedX.roundToInt(), with(density) { 6.dp.toPx() }.roundToInt())
                     }.onSizeChanged { pillWidthPx = it.width.toFloat() }
-                    .background(Color(0xFF121821), RoundedCornerShape(999.dp))
-                    .border(1.dp, KinetixCyan, RoundedCornerShape(999.dp))
+                    .background(colors.surfaceElevated, RoundedCornerShape(999.dp))
+                    .border(1.dp, colors.accentPrimary, RoundedCornerShape(999.dp))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "${formatTime(durUs)} ($deltaText)",
-                style = KinetixTimecodeStyle,
-                color = KinetixCyan,
+                style = studioTimecodeStyle(),
+                color = colors.accentPrimary,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
@@ -1920,6 +1980,7 @@ private fun TrackStatePill(
     label: String,
     color: Color,
 ) {
+    val colors = LocalKinetixColors.current
     Box(
         modifier =
             Modifier
@@ -1929,7 +1990,7 @@ private fun TrackStatePill(
     ) {
         Text(
             text = label,
-            color = Color(0xFF0B0D12),
+            color = colors.canvas,
             fontSize = 8.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -1990,6 +2051,9 @@ private fun TimelineStaticTracksLayer(
     overlapCountProvider: () -> Int = { 0 },
     undoStackDepthProvider: () -> Int = { 0 },
     onDragMetric: ((action: String, recompDuringDrag: Int, undoDelta: Int) -> Unit)? = null,
+    filmstripCache: FilmstripLruCache? = null,
+    filmstripRevisionProvider: () -> Int = { 0 },
+    clipSourcePaths: Map<String, String> = emptyMap(),
 ) {
     val recompCount = remember { intArrayOf(0) }
     SideEffect {
@@ -1998,11 +2062,12 @@ private fun TimelineStaticTracksLayer(
     }
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
+    val colors = LocalKinetixColors.current
     val textMeasurer = rememberTextMeasurer()
     val durationUs = project.durationUs.coerceAtLeast(1_000_000L)
     val widthPx = with(density) { width.toPx() }
     val rulerDurationUs = project.durationUs.coerceAtLeast(1_000_000L)
-    val rulerTickStyle = remember { TextStyle(color = TimelineMuted, fontSize = 8.sp) }
+    val rulerTickStyle = remember(colors.inkSecondary) { TextStyle(color = colors.inkSecondary, fontSize = 8.sp) }
     val rulerTickLayouts =
         remember(rulerDurationUs, textMeasurer, rulerTickStyle) {
             val totalSeconds = (rulerDurationUs / 1_000_000L).toInt().coerceAtLeast(1)
@@ -2013,9 +2078,13 @@ private fun TimelineStaticTracksLayer(
             }
         }
     val clipLabelStyle =
-        remember { TextStyle(color = InkPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium) }
+        remember(colors.inkPrimary) {
+            TextStyle(color = colors.inkPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+        }
     val clipBadgeStyle =
-        remember { TextStyle(color = InkPrimary, fontSize = 8.sp, fontWeight = FontWeight.SemiBold) }
+        remember(colors.inkPrimary) {
+            TextStyle(color = colors.inkPrimary, fontSize = 8.sp, fontWeight = FontWeight.SemiBold)
+        }
     val revBadgeLayout =
         remember(textMeasurer, clipBadgeStyle) { textMeasurer.measure(text = "REV", style = clipBadgeStyle) }
     val frzBadgeLayout =
@@ -2061,6 +2130,13 @@ private fun TimelineStaticTracksLayer(
             }
         }
     val markerPath = remember { Path() }
+    val filmstripClipPath = remember { Path() }
+    val filmstripScrim =
+        remember(colors) {
+            Brush.verticalGradient(
+                listOf(colors.canvas.copy(alpha = 0.08f), colors.canvas.copy(alpha = 0.80f)),
+            )
+        }
     val emptyCueColor = MaterialTheme.colorScheme.onSurfaceVariant
     val emptyCueLayout =
         remember(emptyTimelineCue, emptyCueColor, textMeasurer) {
@@ -2576,15 +2652,19 @@ private fun TimelineStaticTracksLayer(
                     }
                 },
     ) {
+        // Draw-phase revision read: async filmstrip batch arrivals invalidate draw only
+        // (KinetixRecomp == 0), never this layer's composition.
+        @Suppress("UNUSED_VARIABLE")
+        val filmstripRevision = filmstripRevisionProvider()
         if (rulerPx > 0f) {
-            drawRect(TimelineTrack, size = Size(size.width, rulerPx))
+            drawRect(colors.surfaceElevated, size = Size(size.width, rulerPx))
         }
         val seconds = (durationUs / 1_000_000L).toInt().coerceAtLeast(1)
         // TASK-009A §3.3: keep the "0s" label clear of the playhead cap.
         val zeroTickOffsetPx = RULER_ZERO_CLEARANCE_DP.toPx()
         for (second in 0..seconds) {
             val x = (second.toFloat() / seconds.toFloat()) * widthPx
-            drawLine(TimelineGrid, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+            drawLine(colors.dividerHairline, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
             if (rulerPx > 0f && second % 5 == 0) {
                 rulerTickLayouts[second]?.let {
                     drawText(it, topLeft = Offset(if (second == 0) x + zeroTickOffsetPx else x + 3f, 4f))
@@ -2594,7 +2674,7 @@ private fun TimelineStaticTracksLayer(
         project.tracks.forEachIndexed { index, track ->
             val top = rulerPx + index * trackPx
             drawRect(
-                color = if (index % 2 == 0) TimelineTrack else TimelineTrackAlt,
+                color = if (index % 2 == 0) colors.surfaceElevated else colors.surfaceChrome,
                 topLeft = Offset(0f, top),
                 size = Size(size.width, trackPx),
             )
@@ -2699,6 +2779,57 @@ private fun TimelineStaticTracksLayer(
                         size = Size((clipW - 2f).coerceAtLeast(1f), 2.dp.toPx()),
                         cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
                     )
+                    // TASK-012C filmstrip: source path + cache tiles resolved strictly in draw
+                    // phase, clipped to a 10.dp rounded clip and finished with a luminance scrim.
+                    val filmstripSourcePath = clipSourcePaths[clip.id]
+                    val filmstrip = filmstripCache
+                    if (filmstrip != null && filmstripSourcePath != null) {
+                        val tileWidthPx =
+                            (clipH * FilmstripLruCache.TILE_WIDTH_PX / FilmstripLruCache.TILE_HEIGHT_PX)
+                                .coerceAtLeast(1f)
+                        filmstripClipPath.reset()
+                        filmstripClipPath.addRoundRect(
+                            RoundRect(
+                                left = left + 1f,
+                                top = rectTop,
+                                right = left + 1f + clipW,
+                                bottom = rectBottom,
+                                radiusX = StudioShapeTokens.radiusMd.toPx(),
+                                radiusY = StudioShapeTokens.radiusMd.toPx(),
+                            ),
+                        )
+                        clipPath(filmstripClipPath) {
+                            var tileX = left + 1f
+                            var bucketIndex = 0
+                            while (tileX < left + 1f + clipW) {
+                                val frame =
+                                    filmstrip.get(
+                                        filmstripSourcePath,
+                                        bucketIndex % TIMELINE_FILMSTRIP_BUCKETS,
+                                    )
+                                if (frame != null) {
+                                    drawImage(
+                                        image = frame,
+                                        srcOffset = IntOffset.Zero,
+                                        srcSize = IntSize(frame.width, frame.height),
+                                        dstOffset = IntOffset(tileX.toInt(), rectTop.toInt()),
+                                        dstSize =
+                                            IntSize(
+                                                tileWidthPx.toInt().coerceAtLeast(1),
+                                                clipH.toInt().coerceAtLeast(1),
+                                            ),
+                                    )
+                                }
+                                tileX += tileWidthPx
+                                bucketIndex++
+                            }
+                        }
+                        drawRect(
+                            brush = filmstripScrim,
+                            topLeft = Offset(left + 1f, rectTop),
+                            size = Size(clipW, clipH),
+                        )
+                    }
                     val thumb = thumbnails[clip.id]
                     if (thumb != null) {
                         val thumbWidth =
@@ -2735,7 +2866,7 @@ private fun TimelineStaticTracksLayer(
                                 val x = left + 1f + index * step
                                 val half = (peak * maxHeight / 2f).coerceAtLeast(0.5f)
                                 drawLine(
-                                    color = Color(0xCCB7F7EE).copy(alpha = alpha),
+                                    color = colors.accentPrimary.copy(alpha = 0.80f * alpha),
                                     start = Offset(x, centerY - half),
                                     end = Offset(x, centerY + half),
                                     strokeWidth = 1.5f,
@@ -2745,78 +2876,49 @@ private fun TimelineStaticTracksLayer(
                     }
                     val isActiveMove =
                         dragPreview is TimelineDragPreview.Move && dragPreview.clipId == clip.id
-                    val activeTrimEdge =
-                        (dragPreview as? TimelineDragPreview.Trim)
-                            ?.takeIf { it.clipId == clip.id }
-                            ?.edge
                     if (clip.id == selectedClipId || isActiveMove) {
+                        // TASK-012C selected-clip ring + trim grips (cta tokens, >= 17.4:1).
                         drawRoundRect(
-                            color =
-                                if (isActiveMove) {
-                                    KinetixAmber
-                                } else {
-                                    Color.White
-                                },
+                            color = if (isActiveMove) colors.semanticWarn else colors.ctaBackground,
                             topLeft = Offset(left + 1f, rectTop),
                             size = Size(clipW, clipH),
                             cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
-                            style = Stroke(width = if (isActiveMove) 2.dp.toPx() else 1.5.dp.toPx()),
+                            style = Stroke(width = 1.8.dp.toPx()),
                         )
-                        val idleHandleWidth = 8.dp.toPx()
-                        val activeHandleWidth = 10.dp.toPx()
-                        val leftHandleWidth =
-                            if (activeTrimEdge == ClipEdge.START || isActiveMove) {
-                                activeHandleWidth
-                            } else {
-                                idleHandleWidth
-                            }
-                        val rightHandleWidth =
-                            if (activeTrimEdge == ClipEdge.END || isActiveMove) {
-                                activeHandleWidth
-                            } else {
-                                idleHandleWidth
-                            }
-                        val leftHandleColor =
-                            if (activeTrimEdge == ClipEdge.START || isActiveMove) KinetixAmber else KinetixCyan
-                        val rightHandleColor =
-                            if (activeTrimEdge == ClipEdge.END || isActiveMove) KinetixAmber else KinetixCyan
-                        val handleHeight = (clipH - 8.dp.toPx()).coerceAtLeast(4f)
-                        drawRoundRect(
-                            color = leftHandleColor,
-                            topLeft = Offset(left + 1f, rectTop + 4.dp.toPx()),
-                            size = Size(leftHandleWidth, handleHeight),
-                            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-                        )
-                        drawLine(
-                            color = KinetixOnCyan,
-                            start = Offset(left + 1f + leftHandleWidth / 2f, rectTop + 6.dp.toPx()),
-                            end =
-                                Offset(
-                                    left + 1f + leftHandleWidth / 2f,
-                                    rectTop + 4.dp.toPx() + handleHeight - 2.dp.toPx(),
-                                ),
-                            strokeWidth = 1.5.dp.toPx(),
-                        )
-                        drawRoundRect(
-                            color = rightHandleColor,
-                            topLeft = Offset(right - 1f - rightHandleWidth, rectTop + 4.dp.toPx()),
-                            size = Size(rightHandleWidth, handleHeight),
-                            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-                        )
-                        drawLine(
-                            color = KinetixOnCyan,
-                            start =
-                                Offset(
-                                    right - 1f - rightHandleWidth / 2f,
-                                    rectTop + 6.dp.toPx(),
-                                ),
-                            end =
-                                Offset(
-                                    right - 1f - rightHandleWidth / 2f,
-                                    rectTop + 4.dp.toPx() + handleHeight - 2.dp.toPx(),
-                                ),
-                            strokeWidth = 1.5.dp.toPx(),
-                        )
+                        val gripZone = computeTrimGripHitZone(clipW.toDp())
+                        if (gripZone.enabled) {
+                            val gripWidth = 9.dp.toPx()
+                            val gripHeight = (clipH - 8.dp.toPx()).coerceAtLeast(4f)
+                            val gripTop = rectTop + 4.dp.toPx()
+                            val gripRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                            drawRoundRect(
+                                color = colors.ctaBackground,
+                                topLeft = Offset(left + 1f, gripTop),
+                                size = Size(gripWidth, gripHeight),
+                                cornerRadius = gripRadius,
+                            )
+                            drawRoundRect(
+                                color = colors.ctaBackground,
+                                topLeft = Offset(right - 1f - gripWidth, gripTop),
+                                size = Size(gripWidth, gripHeight),
+                                cornerRadius = gripRadius,
+                            )
+                            val tickInset = 3.dp.toPx()
+                            val tickTop = gripTop + 3.dp.toPx()
+                            val tickBottom = gripTop + gripHeight - 3.dp.toPx()
+                            drawLine(
+                                color = colors.ctaInk,
+                                start = Offset(left + 1f + tickInset, tickTop),
+                                end = Offset(left + 1f + tickInset, tickBottom),
+                                strokeWidth = 1.5.dp.toPx(),
+                            )
+                            drawLine(
+                                color = colors.ctaInk,
+                                start = Offset(right - 1f - tickInset, tickTop),
+                                end = Offset(right - 1f - tickInset, tickBottom),
+                                strokeWidth = 1.5.dp.toPx(),
+                            )
+                        }
                     }
                     clipLabelLayouts[clip.id]?.let {
                         drawText(it, topLeft = Offset(left + 8f, rectTop + 6f))
@@ -2827,7 +2929,7 @@ private fun TimelineStaticTracksLayer(
                     if (clip.isFreezeFrame) {
                         val w = frzBadgeLayout.size.width + 6f
                         drawRoundRect(
-                            color = Color(0xFF312659),
+                            color = colors.trackFx,
                             topLeft = Offset(badgeRight - w, badgeTop),
                             size = Size(w, badgeH),
                             cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
@@ -2845,7 +2947,7 @@ private fun TimelineStaticTracksLayer(
                     if (clip.reversed) {
                         val w = revBadgeLayout.size.width + 6f
                         drawRoundRect(
-                            color = Color(0xFF4A2B1D),
+                            color = colors.track3d,
                             topLeft = Offset(badgeRight - w, badgeTop),
                             size = Size(w, badgeH),
                             cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
@@ -2864,7 +2966,7 @@ private fun TimelineStaticTracksLayer(
         if (rulerPx > 0f) {
             markers.forEach { marker ->
                 val x = (marker.ptsUs.toFloat() / durationUs.toFloat()) * widthPx
-                drawLine(KinetixAmber, Offset(x, 0f), Offset(x, rulerPx), strokeWidth = 1.5f)
+                drawLine(colors.semanticWarn, Offset(x, 0f), Offset(x, rulerPx), strokeWidth = 1.5f)
                 val d = 4.dp.toPx()
                 markerPath.reset()
                 markerPath.moveTo(x, 0f)
@@ -2872,25 +2974,25 @@ private fun TimelineStaticTracksLayer(
                 markerPath.lineTo(x, d * 2f)
                 markerPath.lineTo(x - d, d)
                 markerPath.close()
-                drawPath(markerPath, color = KinetixAmber)
+                drawPath(markerPath, color = colors.semanticWarn)
             }
         }
         if (outPointUs > inPointUs) {
             val inX = (inPointUs.toFloat() / durationUs.toFloat()) * widthPx
             val outX = (outPointUs.toFloat() / durationUs.toFloat()) * widthPx
             drawRect(
-                color = TimelineAccent.copy(alpha = 0.12f),
+                color = colors.accentPrimary.copy(alpha = 0.12f),
                 topLeft = Offset(inX, 0f),
                 size = Size((outX - inX).coerceAtLeast(1f), size.height),
             )
-            drawLine(TimelineAccent, Offset(inX, 0f), Offset(inX, size.height), strokeWidth = 2f)
-            drawLine(TimelineAccent, Offset(outX, 0f), Offset(outX, size.height), strokeWidth = 2f)
+            drawLine(colors.accentPrimary, Offset(inX, 0f), Offset(inX, size.height), strokeWidth = 2f)
+            drawLine(colors.accentPrimary, Offset(outX, 0f), Offset(outX, size.height), strokeWidth = 2f)
         }
         val snapUsVal = activeSnapUsState.value
         if (snapUsVal != null) {
             val snapX = usToX(snapUsVal, widthPx, durationUs)
             drawLine(
-                color = KinetixCyan,
+                color = colors.accentPrimary,
                 start = Offset(snapX, 0f),
                 end = Offset(snapX, size.height),
                 strokeWidth = 2.dp.toPx(),
@@ -2915,6 +3017,29 @@ private fun TimelineStaticTracksLayer(
 
 private const val TRIM_STEP_US = 500_000L
 private const val SNAP_DP = 10f
+
+/** TASK-012C: evenly spaced filmstrip buckets produced by MediaImportCoordinator (<= 6 frames). */
+private const val TIMELINE_FILMSTRIP_BUCKETS = 6
+
+/** TASK-012C: narrow-clip trim-grip arbitration result (inward/outward hit extents). */
+internal data class TrimGripHitZone(
+    val enabled: Boolean,
+    val inwardDp: Dp,
+    val outwardDp: Dp,
+)
+
+/**
+ * TASK-012C narrow-clip arbitration: clips under 72.dp hide trim grips, clips at or above
+ * 120.dp keep a symmetric 24.dp/24.dp zone, and in between the zone trades outward reach
+ * for inward reach while keeping the 48.dp total constant.
+ */
+internal fun computeTrimGripHitZone(clipWidthDp: Dp): TrimGripHitZone {
+    if (clipWidthDp < 72.dp) return TrimGripHitZone(enabled = false, inwardDp = 0.dp, outwardDp = 0.dp)
+    if (clipWidthDp >= 120.dp) return TrimGripHitZone(enabled = true, inwardDp = 24.dp, outwardDp = 24.dp)
+    val inward = ((clipWidthDp - 48.dp) / 2f).coerceIn(0.dp, 24.dp)
+    val outward = 48.dp - inward
+    return TrimGripHitZone(enabled = true, inwardDp = inward, outwardDp = outward)
+}
 
 // TASK-009A §3.3: keep the sticky/static ruler "0s" label clear of the playhead cap.
 private val PLAYHEAD_CAP_HALF_WIDTH_DP = 6.dp
@@ -2947,6 +3072,7 @@ private fun TimecodeBadge(
     narrowPortrait: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val colors = LocalKinetixColors.current
     val quantizedUs by remember(isPlaying) {
         derivedStateOf { quantizeTimecodeUs(playheadUsProvider(), isPlaying) }
     }
@@ -2955,8 +3081,8 @@ private fun TimecodeBadge(
             modifier
                 .semantics(mergeDescendants = true) {}
                 .testTag("timeline_timecode_badge")
-                .background(Color(0xFF121821), RoundedCornerShape(6.dp))
-                .border(1.dp, ObsidianHairline, RoundedCornerShape(6.dp))
+                .background(colors.surfaceElevated, RoundedCornerShape(6.dp))
+                .border(1.dp, colors.dividerHairline, RoundedCornerShape(6.dp))
                 .padding(
                     horizontal = if (compactChrome || narrowPortrait) 6.dp else 10.dp,
                     vertical = if (compactChrome) 2.dp else 5.dp,
@@ -2964,8 +3090,8 @@ private fun TimecodeBadge(
     ) {
         Text(
             text = formatTime(quantizedUs),
-            style = KinetixTimecodeStyle,
-            color = KinetixCyan,
+            style = studioTimecodeStyle(),
+            color = colors.accentPrimary,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
@@ -2983,6 +3109,7 @@ private fun TimelinePlayheadOverlay(
     maxHeightPx: Float? = null,
     modifier: Modifier = Modifier,
 ) {
+    val colors = LocalKinetixColors.current
     // TASK-008C §0A.2: RenderThread-only playhead. The needle + optional scrubber
     // cap are recorded ONCE inside drawWithCache (Path allocation strictly at cache
     // time, never per frame); movement happens purely in graphicsLayer, whose
@@ -3019,8 +3146,13 @@ private fun TimelinePlayheadOverlay(
                             null
                         }
                     onDrawBehind {
-                        drawLine(KinetixCyan, Offset(centerX, 0f), Offset(centerX, needleEndY), strokeWidth = strokePx)
-                        capPath?.let { drawPath(it, color = KinetixCyan) }
+                        drawLine(
+                            colors.accentPrimary,
+                            Offset(centerX, 0f),
+                            Offset(centerX, needleEndY),
+                            strokeWidth = strokePx,
+                        )
+                        capPath?.let { drawPath(it, color = colors.accentPrimary) }
                     }
                 },
     )

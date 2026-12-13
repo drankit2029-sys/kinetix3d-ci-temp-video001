@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.compose.runtime.Stable
@@ -40,6 +41,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -68,6 +71,10 @@ internal data class ProbedAssetResult(
 /** Safety headroom required beyond the reported SAF import size (16 MB). */
 private const val IMPORT_FREE_SPACE_HEADROOM_BYTES = 16L * 1024L * 1024L
 
+/** TASK-012C filmstrip extraction: max in-flight frame decoders and frames per video clip. */
+private const val FILMSTRIP_DECODE_PARALLELISM = 2
+private const val FILMSTRIP_FRAME_COUNT = 6
+
 @Stable
 class MediaImportCoordinator(
     initialMediaPath: String?,
@@ -80,6 +87,18 @@ class MediaImportCoordinator(
     val importedSourceFpsState = mutableIntStateOf(30)
     val importedSourceVfrState = mutableStateOf(false)
     val importedSourceVideoMimeState = mutableStateOf<String?>(null)
+
+    /** TASK-012C: bounded 96×54 RGB_565 filmstrip tile cache (<= 12 MB). */
+    val filmstripCache = FilmstripLruCache()
+
+    /** TASK-012C: bumped on Main after each async filmstrip batch so draws invalidate only. */
+    val filmstripRevisionState = mutableIntStateOf(0)
+
+    /**
+     * TASK-012C Wave 2 compile bridge (deleted by WS-D in Wave 3): retained so WS-B keeps
+     * compiling against the pre-filmstrip thumbnail contract while WS-C lands in parallel.
+     */
+    @Deprecated("Migrated to filmstripCache")
     val thumbnailsByPathState = mutableStateOf<Map<String, ImageBitmap>>(emptyMap())
     val waveformsByPathState = mutableStateOf<Map<String, FloatArray>>(emptyMap())
     val importStatusState = mutableStateOf<String?>(null)
@@ -90,6 +109,9 @@ class MediaImportCoordinator(
     val glbErrorState = mutableStateOf<String?>(null)
     val importedGlbUriState = mutableStateOf<String?>(null)
     private val importSeq = AtomicLong(0L)
+
+    /** TASK-012C: bounded frame-decode concurrency (2) so filmstrip extraction never starves proxies. */
+    private val filmstripDecodeSemaphore = Semaphore(FILMSTRIP_DECODE_PARALLELISM)
 
     @Volatile private var cacheManagerInstance: ProxyCacheManager? = null
 
@@ -662,6 +684,7 @@ class MediaImportCoordinator(
         val waveUpdates = mutableMapOf<String, FloatArray>()
         val cacheMgr = proxyCacheManager()
         syncActivePinnedKeys(cacheMgr)
+        var filmstripDecoded = false
         withContext(Dispatchers.IO) {
             peaksDir.mkdirs()
             for ((assetKey, uri, fastFingerprint) in distinctAssets) {
@@ -680,11 +703,99 @@ class MediaImportCoordinator(
                             cacheManager = cacheMgr,
                         )
                 }
+                if (extractFilmstripFramesLocked(uri) > 0) filmstripDecoded = true
             }
         }
         if (thumbUpdates.isNotEmpty()) thumbnailsByPathState.value = thumbnailsByPathState.value + thumbUpdates
         if (waveUpdates.isNotEmpty()) waveformsByPathState.value = waveformsByPathState.value + waveUpdates
+        if (filmstripDecoded) {
+            // Compose state is only touched back on Main (MediaImportCoordinator Main-thread rule).
+            withContext(Dispatchers.Main.immediate) {
+                filmstripRevisionState.intValue += 1
+            }
+        }
     }
+
+    /** Drops cached filmstrip tiles under memory pressure (level >= TRIM_MEMORY_RUNNING_LOW). */
+    fun onTrimMemory(level: Int) {
+        filmstripCache.onTrimMemory(level)
+    }
+
+    /** Frees every filmstrip tile before a Low-RAM direct export starts. */
+    fun evictFilmstripForLowRamExport() {
+        filmstripCache.evictForLowRamExport()
+    }
+
+    /**
+     * TASK-012C: decodes up to [FILMSTRIP_FRAME_COUNT] evenly spaced 96×54 RGB_565 frames for
+     * [sourcePath] on bounded Dispatchers.IO concurrency, then bumps [filmstripRevisionState]
+     * strictly on Dispatchers.Main.immediate so timeline draws invalidate without recomposing.
+     */
+    suspend fun buildFilmstripFrames(sourcePath: String): Int {
+        val decoded = withContext(Dispatchers.IO) { extractFilmstripFramesLocked(sourcePath) }
+        if (decoded > 0) {
+            withContext(Dispatchers.Main.immediate) {
+                filmstripRevisionState.intValue += 1
+            }
+        }
+        return decoded
+    }
+
+    /** Caller must already be on Dispatchers.IO; bounds native decodes with a Semaphore(2). */
+    private suspend fun extractFilmstripFramesLocked(sourcePath: String): Int =
+        filmstripDecodeSemaphore.withPermit {
+            if (filmstripCache.get(sourcePath, 0) != null) return@withPermit 0
+            val retriever = MediaMetadataRetriever()
+            var decoded = 0
+            try {
+                retriever.setDataSource(sourcePath)
+                val durationMs =
+                    retriever
+                        .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull()
+                        ?: 0L
+                if (durationMs <= 0L) return@withPermit 0
+                val durationUs = durationMs * 1000L
+                for (bucketIndex in 0 until FILMSTRIP_FRAME_COUNT) {
+                    val timeUs = durationUs * bucketIndex / FILMSTRIP_FRAME_COUNT
+                    val raw =
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                            retriever.getScaledFrameAtTime(
+                                timeUs,
+                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                FilmstripLruCache.TILE_WIDTH_PX,
+                                FilmstripLruCache.TILE_HEIGHT_PX,
+                            )
+                        } else {
+                            retriever
+                                .getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                ?.let { frame ->
+                                    val scaled =
+                                        android.graphics.Bitmap.createScaledBitmap(
+                                            frame,
+                                            FilmstripLruCache.TILE_WIDTH_PX,
+                                            FilmstripLruCache.TILE_HEIGHT_PX,
+                                            true,
+                                        )
+                                    if (scaled !== frame) frame.recycle()
+                                    scaled
+                                }
+                        } ?: continue
+                    // Recycle the intermediate ARGB_8888 frame as soon as the bounded tile exists.
+                    val bounded = FilmstripLruCache.ensureBoundedRgb565(raw)
+                    if (bounded !== raw) raw.recycle()
+                    filmstripCache.putBitmap(sourcePath, bucketIndex, bounded)
+                    decoded++
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Malformed streams never crash the import pipeline; partial tiles stay cached.
+            } finally {
+                runCatching { retriever.release() }
+            }
+            decoded
+        }
 
     private fun extractThumbnail(
         path: String,
