@@ -1064,10 +1064,12 @@ capture_vd_form_factor() {
   local name="$1" geom="$2" exp_w="$3" exp_h="$4" font_scale="${5:-1.0}"
   shift 5
   local extra_args=("$@")
-  local crop_x0="0.30" crop_y0="0.20" crop_x1="0.70" crop_y1="0.40"
-  if [ "$name" = "08_vd_foldable" ]; then
-    crop_x0="0.10"; crop_y0="0.22"; crop_x1="0.48"; crop_y1="0.42"
-  fi
+  local crop_x0 crop_y0 crop_x1 crop_y1
+  case "$name" in
+    *landscape*) crop_x0="0.10"; crop_y0="0.22"; crop_x1="0.46"; crop_y1="0.60" ;;
+    *foldable*)  crop_x0="0.10"; crop_y0="0.22"; crop_x1="0.48"; crop_y1="0.42" ;;
+    *)           crop_x0="0.30"; crop_y0="0.20"; crop_x1="0.70"; crop_y1="0.40" ;;
+  esac
   adb -s "$PHONE" shell am force-stop "$PKG" >/dev/null 2>&1 || true
   adb -s "$PHONE" shell "run-as $PKG rm -rf files/projects files/wal shared_prefs" >/dev/null 2>&1 || true
   if [ "$font_scale" != "1.0" ]; then

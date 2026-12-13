@@ -43,14 +43,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kinetix3d.ui.theme.InkMuted
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
+import com.kinetix3d.ui.theme.StudioCard
 import kotlin.math.roundToInt
 
 /** Tier-3 preview particle cap. */
@@ -136,18 +131,28 @@ fun Particles3DPhysicsPanel(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ObsidianCard {
+        StudioCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ParticleSectionLabel("PARTICLES 3D")
                 Spacer(Modifier.weight(1f))
                 ObsidianPillBadge(
                     text = if (isTier3) "TIER-3" else "TIER-1",
-                    statusColor = if (isTier3) KinetixAmber else KinetixCyan,
+                    statusColor =
+                        if (isTier3) {
+                            LocalKinetixColors.current.semanticWarn
+                        } else {
+                            LocalKinetixColors.current.accentPrimary
+                        },
                 )
             }
             ObsidianPillBadge(
                 text = "≤ ${previewCap / 1000}k prev · ≤ ${exportCap / 1000}k exp",
-                statusColor = if (overPreviewCap) KinetixAmber else KinetixCyan,
+                statusColor =
+                    if (overPreviewCap) {
+                        LocalKinetixColors.current.semanticWarn
+                    } else {
+                        LocalKinetixColors.current.accentPrimary
+                    },
             )
             Text(
                 text =
@@ -156,18 +161,23 @@ fun Particles3DPhysicsPanel(
                     } else {
                         "Full-resolution particle budget."
                     },
-                color = InkSecondary,
+                color = LocalKinetixColors.current.inkSecondary,
                 fontSize = 10.sp,
             )
         }
 
-        ObsidianCard {
+        StudioCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ParticleSectionLabel("EMITTER")
                 Spacer(Modifier.weight(1f))
                 ObsidianPillBadge(
                     text = "$liveParticles live",
-                    statusColor = if (overPreviewCap) KinetixAmber else InkMuted,
+                    statusColor =
+                        if (overPreviewCap) {
+                            LocalKinetixColors.current.semanticWarn
+                        } else {
+                            LocalKinetixColors.current.inkMuted
+                        },
                 )
             }
             ParticleSliderRow(
@@ -202,7 +212,7 @@ fun Particles3DPhysicsPanel(
             )
         }
 
-        ObsidianCard {
+        StudioCard {
             ParticleSectionLabel("FORCES")
             ParticleSliderRow(
                 label = "Gravity",
@@ -226,7 +236,7 @@ fun Particles3DPhysicsPanel(
             )
         }
 
-        ObsidianCard {
+        StudioCard {
             ParticleSectionLabel("COLLIDERS")
             ParticleToggleRow(
                 label = "Ground plane",
@@ -256,7 +266,7 @@ fun Particles3DPhysicsPanel(
 private fun ParticleSectionLabel(text: String) {
     Text(
         text = text,
-        color = InkSecondary,
+        color = LocalKinetixColors.current.inkSecondary,
         fontSize = 10.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.8.sp,
@@ -283,14 +293,19 @@ private fun ParticleToggleRow(
     ) {
         Text(
             text = label,
-            color = InkPrimary,
+            color = LocalKinetixColors.current.inkPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(1f),
         )
         ObsidianPillBadge(
             text = if (checked) "ON" else "OFF",
-            statusColor = if (checked) KinetixCyan else InkMuted,
+            statusColor =
+                if (checked) {
+                    LocalKinetixColors.current.accentPrimary
+                } else {
+                    LocalKinetixColors.current.inkMuted
+                },
         )
     }
 }
@@ -308,7 +323,7 @@ private fun ParticleSliderRow(
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text = label, color = InkPrimary, fontSize = 12.sp)
+            Text(text = label, color = LocalKinetixColors.current.inkPrimary, fontSize = 12.sp)
             Spacer(Modifier.weight(1f))
             ObsidianPillBadge(text = valueText)
         }
@@ -377,13 +392,13 @@ private fun ParticleSlider(
             Modifier
                 .fillMaxWidth()
                 .height(4.dp)
-                .background(ObsidianHairline, RoundedCornerShape(2.dp)),
+                .background(LocalKinetixColors.current.dividerHairline, RoundedCornerShape(2.dp)),
         )
         Box(
             Modifier
                 .fillMaxWidth(fraction)
                 .height(4.dp)
-                .background(KinetixCyan, RoundedCornerShape(2.dp)),
+                .background(LocalKinetixColors.current.accentPrimary, RoundedCornerShape(2.dp)),
         )
         Box(
             Modifier
@@ -393,7 +408,7 @@ private fun ParticleSlider(
                         y = 0,
                     )
                 }.size(14.dp)
-                .background(KinetixCyan, CircleShape),
+                .background(LocalKinetixColors.current.accentPrimary, CircleShape),
         )
     }
 }

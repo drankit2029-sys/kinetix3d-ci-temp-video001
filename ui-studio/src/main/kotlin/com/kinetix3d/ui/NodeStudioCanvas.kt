@@ -8,9 +8,9 @@
  *   empty canvas pan; desktop PointerEventType.Scroll zooms around cursor.
  * - 0-Recomp 120 Hz Canvas state: panOffsetState, zoomScaleState, dragState are
  *   non-delegated MutableState read ONLY inside draw / layout / graphicsLayer.
- * - NodeGraph nodes rendered ObsidianCard-styled with category accent header,
+ * - NodeGraph nodes rendered LocalKinetixColors.current.surfaceElevated-styled with category accent header,
  *   color-coded cubic-Bezier wires, accessible single-letter socket badges
- *   (I blue, M orange, P green, G purple, T teal), KinetixCyan selection
+ *   (I blue, M orange, P green, G purple, T teal), LocalKinetixColors.current.accentPrimary selection
  *   highlight, bypass + delete controls.
  * - Toggleable 160.dp x 90.dp mini-PiP preview anchor slot at Alignment.TopEnd,
  *   clear of the 48.dp + Add Node FAB at Alignment.BottomEnd.
@@ -89,19 +89,10 @@ import com.kinetix3d.model.SocketDataType
 import com.kinetix3d.model.SocketDirection
 import com.kinetix3d.model.SocketSpec
 import com.kinetix3d.model.Vec2
-import com.kinetix3d.ui.theme.InkMuted
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixDanger
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianElevated
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
-import com.kinetix3d.ui.theme.ObsidianPanel
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioThemePalette
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -223,7 +214,7 @@ private data class NodeStudioTextCache(
  * Obsidian Node Studio canvas.
  *
  * @param graph node graph (nodes positioned by [com.kinetix3d.model.GraphNode.canvasPosition] world units)
- * @param selectedNodeId KinetixCyan-highlighted node id
+ * @param selectedNodeId LocalKinetixColors.current.accentPrimary-highlighted node id
  * @param layoutMode adaptive form-factor for touch targets
  * @param pipPreview optional mini-PiP content in the 160x90 anchor slot
  * @param onRequestAddNode +Add Node FAB; world position at viewport center
@@ -297,21 +288,22 @@ fun NodeStudioCanvas(
     // Pre-measure every Canvas text layout outside the draw phase (TASK-007I-B
     // §1.5): the drag-free geometries supply display names + socket specs, so
     // pan/zoom/drag frames never call measure again.
+    val nodeColors = LocalKinetixColors.current
     val nodeGeoms =
-        remember(graph, densityPx, nodeWidthWorld) {
+        remember(graph, densityPx, nodeWidthWorld, nodeColors) {
             graph.nodes.keys.mapNotNull { nodeId ->
-                drawNodeGeom(graph, nodeId, NodeDragState(), densityPx, nodeWidthWorld)
+                drawNodeGeom(graph, nodeId, NodeDragState(), densityPx, nodeWidthWorld, nodeColors)
             }
         }
     val textCache =
-        remember(nodeGeoms, textMeasurer) {
+        remember(nodeGeoms, textMeasurer, nodeColors) {
             val titleStyle =
-                TextStyle(color = KinetixOnCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                TextStyle(color = nodeColors.onAccent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             val fxEnabledStyle =
-                TextStyle(color = KinetixCyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                TextStyle(color = nodeColors.accentPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             val fxDisabledStyle =
-                TextStyle(color = InkMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-            val socketNameStyle = TextStyle(color = InkSecondary, fontSize = 8.sp)
+                TextStyle(color = nodeColors.inkMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            val socketNameStyle = TextStyle(color = nodeColors.inkSecondary, fontSize = 8.sp)
             val titles = LinkedHashMap<String, TextLayoutResult>()
             val badges = LinkedHashMap<Pair<String, Long>, TextLayoutResult>()
             val names = LinkedHashMap<String, TextLayoutResult>()
@@ -357,11 +349,12 @@ fun NodeStudioCanvas(
 
     BoxWithConstraints(modifier = modifier) {
         val canvasWidthDp = maxWidth
+        val nodeGeomColors = LocalKinetixColors.current
         Box(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .background(ObsidianCanvas)
+                    .background(LocalKinetixColors.current.canvas)
                     .semantics { contentDescription = "Node Studio canvas" }
                     .onSizeChanged { canvasSizeState.value = it }
                     .pointerInput(Unit) {
@@ -403,7 +396,7 @@ fun NodeStudioCanvas(
                                 inputs = inputs,
                                 outputs = outputs,
                                 displayName = schema?.displayName ?: node.schemaId,
-                                accent = schema?.let { categoryAccent(it.category) } ?: InkSecondary,
+                                accent = schema?.let { categoryAccent(it.category) } ?: nodeGeomColors.inkSecondary,
                                 enabled = node.enabled,
                                 connectedInputs =
                                     node.inputs.entries
@@ -851,6 +844,7 @@ fun NodeStudioCanvas(
                     },
         ) {
             // ------------------------------ wires + nodes (0-recomp: reads inside draw) ------------------------------
+            val canvasColors = LocalKinetixColors.current
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val pan = panOffsetState.value
                 val z = NodeStudioMath.clampZoom(zoomScaleState.value)
@@ -859,7 +853,8 @@ fun NodeStudioCanvas(
 
                 fun w2s(world: Vec2): Offset = Offset(world.x * z + pan.x, world.y * z + pan.y)
 
-                fun geomOf(nodeId: String): NodeGeom? = drawNodeGeom(graph, nodeId, drag, densityPx, nodeWidthWorld)
+                fun geomOf(nodeId: String): NodeGeom? =
+                    drawNodeGeom(graph, nodeId, drag, densityPx, nodeWidthWorld, canvasColors)
 
                 // color-coded cubic-Bezier wires
                 for (wire in NodeStudioMath.wiresOf(graph)) {
@@ -879,7 +874,7 @@ fun NodeStudioCanvas(
                 }
 
                 // live wire-splice highlight
-                drag.spliceCandidate?.let { drawWire(it, KinetixCyan, z, densityPx, highlight = true) }
+                drag.spliceCandidate?.let { drawWire(it, canvasColors.accentPrimary, z, densityPx, highlight = true) }
 
                 // socket-drag temp wire + snap
                 if (drag.mode == NodeDragMode.SOCKET && drag.socket != null) {
@@ -904,7 +899,7 @@ fun NodeStudioCanvas(
                                 val list = if (snap.isOutput) snapGeom.outputs else snapGeom.inputs
                                 val snapIndex = list.indexOfFirst { it.name == snap.socketName }.coerceAtLeast(0)
                                 drawCircle(
-                                    color = KinetixCyan,
+                                    color = canvasColors.accentPrimary,
                                     radius = SOCKET_DRAW_RADIUS_DP * densityPx * z + 4f * densityPx,
                                     center = w2s(drawSocketWorld(snapGeom, snap.isOutput, snapIndex, densityPx)),
                                     style = Stroke(width = 2f * densityPx),
@@ -914,7 +909,7 @@ fun NodeStudioCanvas(
                     }
                 }
 
-                // ObsidianCard-styled nodes
+                // LocalKinetixColors.current.surfaceElevated-styled nodes
                 for (nodeId in graph.nodes.keys.sorted()) {
                     val geom = geomOf(nodeId) ?: continue
                     drawNode(
@@ -925,6 +920,7 @@ fun NodeStudioCanvas(
                         densityPx = densityPx,
                         socketRadiusWorld = socketRadiusWorld,
                         textCache = textCache,
+                        colors = canvasColors,
                     )
                 }
             }
@@ -938,15 +934,19 @@ fun NodeStudioCanvas(
                                 Modifier
                                     .fillMaxSize()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(ObsidianPanel)
-                                    .border(1.dp, ObsidianHairline, RoundedCornerShape(10.dp)),
+                                    .background(LocalKinetixColors.current.surfaceChrome)
+                                    .border(
+                                        1.dp,
+                                        LocalKinetixColors.current.dividerHairline,
+                                        RoundedCornerShape(10.dp),
+                                    ),
                         ) {
                             if (pipPreview != null) {
                                 pipPreview()
                             } else {
                                 Text(
                                     text = "PiP",
-                                    color = InkMuted,
+                                    color = LocalKinetixColors.current.inkMuted,
                                     fontSize = 11.sp,
                                     modifier = Modifier.align(Alignment.Center),
                                 )
@@ -1032,13 +1032,13 @@ fun NodeStudioCanvas(
                     onRequestAddNodeState.value(world)
                 },
                 minTouchTarget = NODE_STUDIO_ADD_FAB_SIZE,
-                tint = KinetixOnCyan,
+                tint = LocalKinetixColors.current.onAccent,
                 modifier =
                     Modifier
                         .align(Alignment.BottomEnd)
                         .padding(16.dp)
                         .size(NODE_STUDIO_ADD_FAB_SIZE)
-                        .background(KinetixCyan, RoundedCornerShape(14.dp)),
+                        .background(LocalKinetixColors.current.accentPrimary, RoundedCornerShape(14.dp)),
             )
         }
     }
@@ -1056,8 +1056,8 @@ private fun NodeStudioActionChip(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 44.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(ObsidianElevated, RoundedCornerShape(10.dp))
-                .border(1.dp, KinetixCyan, RoundedCornerShape(10.dp))
+                .background(LocalKinetixColors.current.surfaceControl, RoundedCornerShape(10.dp))
+                .border(1.dp, LocalKinetixColors.current.accentPrimary, RoundedCornerShape(10.dp))
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -1066,10 +1066,15 @@ private fun NodeStudioActionChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(imageVector = icon, contentDescription = null, tint = KinetixCyan, modifier = Modifier.size(17.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = LocalKinetixColors.current.accentPrimary,
+                modifier = Modifier.size(17.dp),
+            )
             Text(
                 text = label,
-                color = InkPrimary,
+                color = LocalKinetixColors.current.inkPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -1112,6 +1117,7 @@ private fun drawNodeGeom(
     drag: NodeDragState,
     densityPx: Float,
     nodeWidthWorld: Float,
+    colors: StudioThemePalette,
 ): NodeGeom? {
     val node = graph.nodes[nodeId] ?: return null
     val schema = KinetixOperatorCatalog.byId(node.schemaId)
@@ -1135,7 +1141,7 @@ private fun drawNodeGeom(
         inputs = inputs,
         outputs = outputs,
         displayName = schema?.displayName ?: node.schemaId,
-        accent = schema?.let { categoryAccent(it.category) } ?: InkSecondary,
+        accent = schema?.let { categoryAccent(it.category) } ?: colors.inkSecondary,
         enabled = node.enabled,
         connectedInputs =
             node.inputs.entries
@@ -1188,6 +1194,7 @@ private fun DrawScope.drawNode(
     densityPx: Float,
     socketRadiusWorld: Float,
     textCache: NodeStudioTextCache,
+    colors: StudioThemePalette,
 ) {
     val w = geom.widthWorld * z
     val h = geom.heightWorld * z
@@ -1195,10 +1202,15 @@ private fun DrawScope.drawNode(
     val headerH = NODE_HEADER_DP * densityPx * z
     val alpha = if (geom.enabled) 1f else 0.45f
 
-    // ObsidianCard-styled node body
-    drawRoundRect(color = ObsidianCard.copy(alpha = alpha), topLeft = topLeft, size = Size(w, h), cornerRadius = corner)
+    // colors.surfaceElevated-styled node body
     drawRoundRect(
-        color = ObsidianHairline,
+        color = colors.surfaceElevated.copy(alpha = alpha),
+        topLeft = topLeft,
+        size = Size(w, h),
+        cornerRadius = corner,
+    )
+    drawRoundRect(
+        color = colors.dividerHairline,
         topLeft = topLeft,
         size = Size(w, h),
         cornerRadius = corner,
@@ -1221,7 +1233,7 @@ private fun DrawScope.drawNode(
             ),
     )
     drawLine(
-        color = ObsidianHairline,
+        color = colors.dividerHairline,
         start = Offset(topLeft.x, topLeft.y + headerH),
         end =
             Offset(
@@ -1230,10 +1242,10 @@ private fun DrawScope.drawNode(
             ),
         strokeWidth = densityPx,
     )
-    // KinetixCyan selection highlight
+    // colors.accentPrimary selection highlight
     if (selected) {
         drawRoundRect(
-            color = KinetixCyan,
+            color = colors.accentPrimary,
             topLeft = Offset(topLeft.x - 2f, topLeft.y - 2f),
             size = Size(w + 4f, h + 4f),
             cornerRadius = corner,
@@ -1261,27 +1273,28 @@ private fun DrawScope.drawNode(
     val controlTop = topLeft.y + 4f * densityPx * z
     val deleteLeft = topLeft.x + w - controlDraw - 4f * densityPx * z
     val bypassLeft = deleteLeft - controlDraw - 4f * densityPx * z
-    drawDeleteGlyph(deleteLeft, controlTop, controlDraw, densityPx, KinetixDanger)
+    drawDeleteGlyph(deleteLeft, controlTop, controlDraw, densityPx, colors.semanticDanger, colors)
     drawBypassGlyph(
         bypassLeft,
         controlTop,
         controlDraw,
         densityPx,
-        if (geom.enabled) KinetixCyan else InkMuted,
+        if (geom.enabled) colors.accentPrimary else colors.inkMuted,
         if (geom.enabled) textCache.fxEnabled else textCache.fxDisabled,
+        colors,
     )
     // sockets + accessible single-letter badges
     geom.inputs.forEachIndexed {
         index,
         spec,
         ->
-        drawSocket(geom, false, index, spec, topLeft, z, densityPx, socketRadiusWorld, textCache)
+        drawSocket(geom, false, index, spec, topLeft, z, densityPx, socketRadiusWorld, textCache, colors)
     }
     geom.outputs.forEachIndexed {
         index,
         spec,
         ->
-        drawSocket(geom, true, index, spec, topLeft, z, densityPx, socketRadiusWorld, textCache)
+        drawSocket(geom, true, index, spec, topLeft, z, densityPx, socketRadiusWorld, textCache, colors)
     }
 }
 
@@ -1291,9 +1304,10 @@ private fun DrawScope.drawDeleteGlyph(
     size: Float,
     densityPx: Float,
     color: Color,
+    colors: StudioThemePalette,
 ) {
     drawRoundRect(
-        color = ObsidianPanel,
+        color = colors.surfaceChrome,
         topLeft = Offset(left, top),
         size = Size(size, size),
         cornerRadius =
@@ -1331,9 +1345,10 @@ private fun DrawScope.drawBypassGlyph(
     densityPx: Float,
     color: Color,
     textLayoutResult: TextLayoutResult,
+    colors: StudioThemePalette,
 ) {
     drawRoundRect(
-        color = ObsidianPanel,
+        color = colors.surfaceChrome,
         topLeft = Offset(left, top),
         size = Size(size, size),
         cornerRadius =
@@ -1364,6 +1379,7 @@ private fun DrawScope.drawSocket(
     densityPx: Float,
     socketRadiusWorld: Float,
     textCache: NodeStudioTextCache,
+    colors: StudioThemePalette,
 ) {
     val socketWorld = drawSocketWorld(geom, isOutput, index, densityPx)
     val rel = Offset(socketWorld.x - geom.topLeftWorld.x, socketWorld.y - geom.topLeftWorld.y)
@@ -1371,7 +1387,7 @@ private fun DrawScope.drawSocket(
     val badge = NodeStudioMath.socketBadgeFor(spec.dataType)
     val color = Color(badge.argb)
     val radius = socketRadiusWorld * z
-    drawCircle(color = ObsidianCanvas, radius = radius + 1.5f * densityPx, center = screenCenter)
+    drawCircle(color = colors.canvas, radius = radius + 1.5f * densityPx, center = screenCenter)
     drawCircle(color = color, radius = radius, center = screenCenter)
     // accessible single-letter badge
     val badgeSize = 12f * densityPx * z
@@ -1382,7 +1398,7 @@ private fun DrawScope.drawSocket(
             Offset(screenCenter.x - radius - badgeSize - 2f, screenCenter.y - badgeSize / 2f)
         }
     drawRoundRect(
-        color = ObsidianCanvas,
+        color = colors.canvas,
         topLeft = badgeOffset,
         size = Size(badgeSize, badgeSize),
         cornerRadius =
@@ -1409,7 +1425,7 @@ private fun DrawScope.drawSocket(
     }
     if (!isOutput && geom.connectedInputs.contains(spec.name)) {
         drawCircle(
-            color = ObsidianHairline,
+            color = colors.dividerHairline,
             radius = radius + 2f * densityPx,
             center = screenCenter,
             style = Stroke(width = densityPx),

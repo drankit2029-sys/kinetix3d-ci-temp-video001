@@ -49,15 +49,9 @@ import com.kinetix3d.model.Easing
 import com.kinetix3d.model.Keyframe
 import com.kinetix3d.model.KeyframeCurve
 import com.kinetix3d.platform.api.HapticsAndInputApiManager
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixTimecodeStyle
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianHairline
-import com.kinetix3d.ui.theme.ObsidianPanel
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.studioTimecodeStyle
 import kotlin.math.abs
 
 /** Toggleable graph mode. */
@@ -153,8 +147,8 @@ fun DualModeGraphEditor(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .background(ObsidianPanel, RoundedCornerShape(12.dp))
-                    .border(1.dp, ObsidianHairline, RoundedCornerShape(12.dp))
+                    .background(LocalKinetixColors.current.surfaceChrome, RoundedCornerShape(12.dp))
+                    .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(12.dp))
                     .verticalScroll(rememberScrollState())
                     .padding(rootPadding),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -259,7 +253,7 @@ fun DualModeGraphEditor(
                         .fillMaxWidth()
                         .height(canvasHeight)
                         .semantics { contentDescription = "curve_graph_canvas" }
-                        .background(ObsidianCanvas, RoundedCornerShape(8.dp)),
+                        .background(LocalKinetixColors.current.canvas, RoundedCornerShape(8.dp)),
             ) {
                 GraphCanvas(
                     modifier = Modifier.matchParentSize(),
@@ -281,14 +275,14 @@ fun DualModeGraphEditor(
                 // tabular monospace axis labels
                 Text(
                     text = "t (s)",
-                    color = InkSecondary,
-                    style = KinetixTimecodeStyle,
+                    color = LocalKinetixColors.current.inkSecondary,
+                    style = studioTimecodeStyle(),
                     modifier = Modifier.align(Alignment.BottomStart).padding(4.dp),
                 )
                 Text(
                     text = if (currentMode == GraphEditorMode.VALUE) "value" else "speed ×",
-                    color = InkSecondary,
-                    style = KinetixTimecodeStyle,
+                    color = LocalKinetixColors.current.inkSecondary,
+                    style = studioTimecodeStyle(),
                     modifier = Modifier.align(Alignment.TopStart).padding(4.dp),
                 )
             }
@@ -317,8 +311,8 @@ fun DualModeGraphEditor(
             if (!emptyMessage.isNullOrBlank()) {
                 Text(
                     text = emptyMessage,
-                    color = InkSecondary,
-                    style = KinetixTimecodeStyle,
+                    color = LocalKinetixColors.current.inkSecondary,
+                    style = studioTimecodeStyle(),
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
@@ -346,7 +340,12 @@ fun DualModeGraphEditor(
                         onClick = onResetSpeedToConstant,
                         modifier = Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp),
                     ) {
-                        Text("Reset 1x", color = KinetixCyan, style = KinetixTimecodeStyle, maxLines = 1)
+                        Text(
+                            "Reset 1x",
+                            color = LocalKinetixColors.current.accentPrimary,
+                            style = studioTimecodeStyle(),
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -399,7 +398,7 @@ private fun GraphKeyframeNavLeaf(
                     GraphEditorMath.prevKeyframeTimeUs(currentCurve, provider())?.let(onSeekPlayhead)
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
-        ) { Text(text = "<", color = InkPrimary, maxLines = 1, softWrap = false) }
+        ) { Text(text = "<", color = LocalKinetixColors.current.inkPrimary, maxLines = 1, softWrap = false) }
         Box(
             Modifier
                 .defaultMinSize(minWidth = 64.dp, minHeight = 44.dp)
@@ -432,7 +431,7 @@ private fun GraphKeyframeNavLeaf(
                     } else {
                         "+ Key"
                     },
-                color = InkPrimary,
+                color = LocalKinetixColors.current.inkPrimary,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -446,7 +445,7 @@ private fun GraphKeyframeNavLeaf(
                     GraphEditorMath.nextKeyframeTimeUs(currentCurve, provider())?.let(onSeekPlayhead)
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
-        ) { Text(text = ">", color = InkPrimary, maxLines = 1, softWrap = false) }
+        ) { Text(text = ">", color = LocalKinetixColors.current.inkPrimary, maxLines = 1, softWrap = false) }
         // selected keyframe readout (reads provider only via derived above; format from near key if any)
         val readoutText =
             if (nearKeyIdx >= 0) {
@@ -466,8 +465,8 @@ private fun GraphKeyframeNavLeaf(
             ) {
                 Text(
                     text = readoutText,
-                    color = InkSecondary,
-                    style = KinetixTimecodeStyle.copy(fontFeatureSettings = "tnum"),
+                    color = LocalKinetixColors.current.inkSecondary,
+                    style = studioTimecodeStyle().copy(fontFeatureSettings = "tnum"),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
@@ -532,10 +531,11 @@ private fun GraphTimeRuler(
                     }
                 },
     ) {
+        val scrubColors = LocalKinetixColors.current
         Canvas(modifier = Modifier.matchParentSize()) {
             val w = size.width
             val h = size.height
-            val tickColor = ObsidianHairline
+            val tickColor = scrubColors.dividerHairline
             val cy = h / 2f
             drawLine(
                 tickColor,
@@ -562,7 +562,7 @@ private fun GraphTimeRuler(
             val dur = currentDuration.coerceAtLeast(1L)
             val frac = (currentProvider().toFloat() / dur).coerceIn(0f, 1f)
             drawLine(
-                KinetixCyan,
+                scrubColors.accentPrimary,
                 androidx.compose.ui.geometry
                     .Offset(w * frac, 2.dp.toPx()),
                 androidx.compose.ui.geometry
@@ -642,6 +642,7 @@ private fun GraphCanvas(
         return yMin + (1f - (py / h).coerceIn(0f, 1f)) * range
     }
 
+    val graphColors = LocalKinetixColors.current
     Canvas(
         modifier =
             modifier.pointerInput(Unit) {
@@ -861,9 +862,9 @@ private fun GraphCanvas(
     ) {
         val w = size.width
         val h = size.height
-        drawRect(ObsidianCanvas)
+        drawRect(graphColors.canvas)
         val (dynMin, dynMax) = GraphEditorMath.computeDynamicYRange(curve, valueBounds, mode)
-        val grid = ObsidianHairline
+        val grid = graphColors.dividerHairline
         for (i in 1..3) {
             val yy = h * i / 4f
             drawLine(grid, Offset(0f, yy), Offset(w, yy), strokeWidth = 1f)
@@ -901,7 +902,7 @@ private fun GraphCanvas(
                 }
                 drawPath(
                     path,
-                    if (isActive) KinetixCyan else KinetixCyan.copy(alpha = 0.55f),
+                    if (isActive) graphColors.accentPrimary else graphColors.accentPrimary.copy(alpha = 0.55f),
                     style = Stroke(width = if (isActive) 2.5.dp.toPx() else 1.8.dp.toPx()),
                 )
             }
@@ -917,20 +918,20 @@ private fun GraphCanvas(
                     val y1 = yFor(k1.value)
                     val handles = GraphEditorMath.computeBezierHandles(x0, y0, x1, y1, e, h)
                     drawLine(
-                        KinetixCyan.copy(alpha = 0.5f),
+                        graphColors.accentPrimary.copy(alpha = 0.5f),
                         Offset(x0, y0),
                         Offset(handles.outX, handles.outY),
                         strokeWidth = 1f,
                     )
                     drawLine(
-                        KinetixCyan.copy(alpha = 0.5f),
+                        graphColors.accentPrimary.copy(alpha = 0.5f),
                         Offset(x1, y1),
                         Offset(handles.inX, handles.inY),
                         strokeWidth = 1f,
                     )
                     val r = if (seg == selectedSegmentIndex) 6.dp.toPx() else 4.dp.toPx()
-                    drawCircle(KinetixCyan, r, Offset(handles.outX, handles.outY))
-                    drawCircle(KinetixCyan, r, Offset(handles.inX, handles.inY))
+                    drawCircle(graphColors.accentPrimary, r, Offset(handles.outX, handles.outY))
+                    drawCircle(graphColors.accentPrimary, r, Offset(handles.inX, handles.inY))
                     if (seg == selectedSegmentIndex) {
                         drawCircle(
                             androidx.compose.ui.graphics.Color.White,
@@ -958,7 +959,7 @@ private fun GraphCanvas(
                 diamond.lineTo(px, py + r)
                 diamond.lineTo(px - r, py)
                 diamond.close()
-                drawPath(diamond, KinetixCyan)
+                drawPath(diamond, graphColors.accentPrimary)
                 if (i == selectedKeyIndex) {
                     drawCircle(
                         androidx.compose.ui.graphics.Color.White,
@@ -973,7 +974,7 @@ private fun GraphCanvas(
             val phX = (ph / duration) * w
             if (phX in 0f..w) {
                 drawLine(
-                    com.kinetix3d.ui.theme.KinetixAmber,
+                    graphColors.semanticWarn,
                     Offset(phX, 0f),
                     Offset(phX, h),
                     strokeWidth = 2.dp.toPx(),
@@ -1022,14 +1023,14 @@ private fun SpringXyPad(
     val currentOnSpringCommit by rememberUpdatedState(onSpringCommit)
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("SPRING XY", color = InkPrimary, style = KinetixTimecodeStyle)
+        Text("SPRING XY", color = LocalKinetixColors.current.inkPrimary, style = studioTimecodeStyle())
         Box(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .height(120.dp)
-                    .background(ObsidianCanvas, RoundedCornerShape(8.dp))
-                    .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
+                    .background(LocalKinetixColors.current.canvas, RoundedCornerShape(8.dp))
+                    .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
                     .pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {
@@ -1058,6 +1059,7 @@ private fun SpringXyPad(
                         }
                     },
         ) {
+            val springColors = LocalKinetixColors.current
             Canvas(modifier = Modifier.matchParentSize()) {
                 val w = size.width
                 val h = size.height
@@ -1071,16 +1073,16 @@ private fun SpringXyPad(
                     val py = h * 0.5f - v * h * 0.4f
                     if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
                 }
-                drawPath(path, KinetixCyan, style = Stroke(width = 2.dp.toPx()))
+                drawPath(path, springColors.accentPrimary, style = Stroke(width = 2.dp.toPx()))
                 // current handle
-                drawCircle(KinetixCyan, 6.dp.toPx(), Offset(w * xNorm, h * (1f - yNorm)))
+                drawCircle(springColors.accentPrimary, 6.dp.toPx(), Offset(w * xNorm, h * (1f - yNorm)))
             }
         }
         // settleSeconds readout (tnum)
         Text(
             text = "stiffness %.0f · ζ %.2f · settle %.2fs".format(stiffness, zeta, settleSeconds),
-            color = InkSecondary,
-            style = KinetixTimecodeStyle,
+            color = LocalKinetixColors.current.inkSecondary,
+            style = studioTimecodeStyle(),
         )
     }
 }
@@ -1096,14 +1098,30 @@ private fun EasingChip(
             Modifier
                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                 .background(
-                    if (selected) ObsidianCard else androidx.compose.ui.graphics.Color.Transparent,
+                    if (selected) {
+                        LocalKinetixColors.current.surfaceElevated
+                    } else {
+                        androidx.compose.ui.graphics.Color.Transparent
+                    },
                     RoundedCornerShape(8.dp),
-                ).border(1.dp, if (selected) KinetixCyan else ObsidianHairline, RoundedCornerShape(8.dp))
-                .clickable(role = Role.Button, onClick = onClick)
+                ).border(
+                    1.dp,
+                    if (selected) {
+                        LocalKinetixColors.current.accentPrimary
+                    } else {
+                        LocalKinetixColors.current.dividerHairline
+                    },
+                    RoundedCornerShape(8.dp),
+                ).clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (selected) KinetixCyan else InkSecondary, style = KinetixTimecodeStyle, maxLines = 1)
+        Text(
+            label,
+            color = if (selected) LocalKinetixColors.current.accentPrimary else LocalKinetixColors.current.inkSecondary,
+            style = studioTimecodeStyle(),
+            maxLines = 1,
+        )
     }
 }
 

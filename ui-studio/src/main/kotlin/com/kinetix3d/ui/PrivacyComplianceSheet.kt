@@ -3,7 +3,7 @@
  * Phase 7B 100% offline privacy & diagnostics sheet.
  *
  * Presents Kinetix3D Studio's offline-first Play Store Data Safety
- * commitments in an Obsidian bottom sheet. Hosted via ObsidianBottomSheet
+ * commitments in an Obsidian bottom sheet. Hosted via StudioBottomSheet
  * (never stock Material3 AlertDialog), vertically scrollable, with
  * >= 44.dp touch targets.
  */
@@ -29,14 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.ObsidianBottomSheet
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
+import com.kinetix3d.ui.theme.StudioBottomSheet
 
 private data class PrivacyCommitment(
     val title: String,
@@ -74,7 +69,7 @@ fun PrivacyComplianceSheet(
     onShareDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ObsidianBottomSheet(
+    StudioBottomSheet(
         show = visible,
         onDismiss = onDismiss,
         title = "Privacy & Data Safety",
@@ -90,7 +85,7 @@ fun PrivacyComplianceSheet(
                 text =
                     "Kinetix3D Studio is offline-first. Your media, presets, and project " +
                         "files stay on this device unless you explicitly share them.",
-                color = InkSecondary,
+                color = LocalKinetixColors.current.inkSecondary,
                 fontSize = 12.sp,
             )
             PrivacyCommitments.forEach { commitment ->
@@ -98,26 +93,26 @@ fun PrivacyComplianceSheet(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .background(ObsidianCard, RoundedCornerShape(8.dp))
-                            .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
+                            .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
+                            .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
                             .padding(10.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = commitment.title,
-                            color = InkPrimary,
+                            color = LocalKinetixColors.current.inkPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
                             text = commitment.body,
-                            color = InkSecondary,
+                            color = LocalKinetixColors.current.inkSecondary,
                             fontSize = 11.sp,
                         )
                     }
                 }
             }
-            ObsidianPillBadge(text = "NO NETWORK PERMISSIONS", statusColor = KinetixCyan)
+            ObsidianPillBadge(text = "NO NETWORK PERMISSIONS", statusColor = LocalKinetixColors.current.accentPrimary)
             Button(
                 onClick = onShareDiagnostics,
                 modifier =
@@ -126,8 +121,8 @@ fun PrivacyComplianceSheet(
                         .defaultMinSize(minHeight = 44.dp),
                 colors =
                     ButtonDefaults.buttonColors(
-                        containerColor = KinetixCyan,
-                        contentColor = KinetixOnCyan,
+                        containerColor = LocalKinetixColors.current.accentPrimary,
+                        contentColor = LocalKinetixColors.current.onAccent,
                     ),
             ) {
                 Text(text = "Share PII-Redacted Diagnostics", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)

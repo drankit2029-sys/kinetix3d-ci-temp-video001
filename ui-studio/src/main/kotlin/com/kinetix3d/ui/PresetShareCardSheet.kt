@@ -71,19 +71,11 @@ import com.kinetix3d.model.PresetShareCardCodec
 import com.kinetix3d.model.PresetShareCardPayload
 import com.kinetix3d.model.QrMatrixEncoder
 import com.kinetix3d.model.Vec2
-import com.kinetix3d.ui.theme.InkMuted
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixDanger
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.ObsidianBottomSheet
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioIcons
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentMap
@@ -283,7 +275,7 @@ fun PresetShareCardSheet(
 
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     var pngError by remember(visible) { mutableStateOf<String?>(null) }
-    ObsidianBottomSheet(
+    StudioBottomSheet(
         show = visible,
         onDismiss = ::dismiss,
         title = "Preset share card",
@@ -300,7 +292,7 @@ fun PresetShareCardSheet(
                     )
                     Text(
                         text = "Preset share card",
-                        color = InkPrimary,
+                        color = LocalKinetixColors.current.inkPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -351,12 +343,12 @@ fun PresetShareCardSheet(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 ObsidianPillBadge(
                                     text = "${state.payloadBytes} / ${PresetShareCardCodec.MAX_PAYLOAD_BYTES} B",
-                                    statusColor = KinetixCyan,
+                                    statusColor = LocalKinetixColors.current.accentPrimary,
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "Scan to import this preset",
-                                    color = InkSecondary,
+                                    color = LocalKinetixColors.current.inkSecondary,
                                     fontSize = 11.sp,
                                     maxLines = 1,
                                     softWrap = false,
@@ -401,21 +393,31 @@ fun PresetShareCardSheet(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .background(ObsidianCard, RoundedCornerShape(8.dp))
-                                        .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
-                                        .padding(10.dp),
+                                        .background(
+                                            LocalKinetixColors.current.surfaceElevated,
+                                            RoundedCornerShape(8.dp),
+                                        ).border(
+                                            1.dp,
+                                            LocalKinetixColors.current.dividerHairline,
+                                            RoundedCornerShape(8.dp),
+                                        ).padding(10.dp),
                             ) {
                                 SelectionContainer {
                                     Text(
                                         text = state.shareUrl,
-                                        color = InkPrimary,
+                                        color = LocalKinetixColors.current.inkPrimary,
                                         fontSize = 11.sp,
                                         maxLines = 4,
                                     )
                                 }
                             }
                             pngError?.let { err ->
-                                Text(text = err, color = KinetixDanger, fontSize = 11.sp, maxLines = 2)
+                                Text(
+                                    text = err,
+                                    color = LocalKinetixColors.current.semanticDanger,
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                )
                             }
                             PresetSheetButton(
                                 label = "Share Card PNG",
@@ -457,14 +459,19 @@ fun PresetShareCardSheet(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .background(ObsidianCard, RoundedCornerShape(8.dp))
-                                        .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
-                                        .padding(10.dp),
+                                        .background(
+                                            LocalKinetixColors.current.surfaceElevated,
+                                            RoundedCornerShape(8.dp),
+                                        ).border(
+                                            1.dp,
+                                            LocalKinetixColors.current.dividerHairline,
+                                            RoundedCornerShape(8.dp),
+                                        ).padding(10.dp),
                             ) {
                                 SelectionContainer {
                                     Text(
                                         text = state.breakdownText,
-                                        color = InkSecondary,
+                                        color = LocalKinetixColors.current.inkSecondary,
                                         fontSize = 11.sp,
                                     )
                                 }
@@ -474,12 +481,12 @@ fun PresetShareCardSheet(
                         is PresetEncodeState.Error -> {
                             ObsidianPillBadge(
                                 text = "0 / ${PresetShareCardCodec.MAX_PAYLOAD_BYTES} B",
-                                statusColor = KinetixAmber,
+                                statusColor = LocalKinetixColors.current.semanticWarn,
                             )
                             PresetErrorBanner(message = state.message)
                             Text(
                                 text = "Add a title and a creator handle such as @ankit to build a share link.",
-                                color = InkMuted,
+                                color = LocalKinetixColors.current.inkMuted,
                                 fontSize = 11.sp,
                             )
                         }
@@ -497,7 +504,7 @@ fun PresetShareCardSheet(
                         PresetDecodeState.Idle -> {
                             Text(
                                 text = "Paste a Kinetix3D preset link to preview it before importing.",
-                                color = InkMuted,
+                                color = LocalKinetixColors.current.inkMuted,
                                 fontSize = 11.sp,
                             )
                         }
@@ -507,15 +514,20 @@ fun PresetShareCardSheet(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .background(ObsidianCard, RoundedCornerShape(8.dp))
-                                        .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
-                                        .padding(10.dp),
+                                        .background(
+                                            LocalKinetixColors.current.surfaceElevated,
+                                            RoundedCornerShape(8.dp),
+                                        ).border(
+                                            1.dp,
+                                            LocalKinetixColors.current.dividerHairline,
+                                            RoundedCornerShape(8.dp),
+                                        ).padding(10.dp),
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     state.summaryLines.forEach { line ->
                                         Text(
                                             text = line,
-                                            color = InkPrimary,
+                                            color = LocalKinetixColors.current.inkPrimary,
                                             fontSize = 12.sp,
                                             fontWeight =
                                                 if (line.startsWith(
@@ -558,26 +570,36 @@ private fun PresetSheetTextField(
     singleLine: Boolean = true,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(text = label, color = InkSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = label,
+            color = LocalKinetixColors.current.inkSecondary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
         Box(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 44.dp)
-                    .background(ObsidianCard, RoundedCornerShape(8.dp))
-                    .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
+                    .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
+                    .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
                     .padding(horizontal = 10.dp, vertical = 10.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             if (value.isEmpty()) {
-                Text(text = placeholder, color = InkMuted, fontSize = 13.sp, maxLines = if (singleLine) 1 else 3)
+                Text(
+                    text = placeholder,
+                    color = LocalKinetixColors.current.inkMuted,
+                    fontSize = 13.sp,
+                    maxLines = if (singleLine) 1 else 3,
+                )
             }
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = singleLine,
-                textStyle = TextStyle(color = InkPrimary, fontSize = 13.sp),
-                cursorBrush = SolidColor(KinetixCyan),
+                textStyle = TextStyle(color = LocalKinetixColors.current.inkPrimary, fontSize = 13.sp),
+                cursorBrush = SolidColor(LocalKinetixColors.current.accentPrimary),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -601,8 +623,18 @@ private fun PresetSheetButton(
         modifier = modifier.defaultMinSize(minHeight = 44.dp),
         colors =
             ButtonDefaults.buttonColors(
-                containerColor = if (accent) KinetixCyan else ObsidianCard,
-                contentColor = if (accent) KinetixOnCyan else KinetixCyan,
+                containerColor =
+                    if (accent) {
+                        LocalKinetixColors.current.accentPrimary
+                    } else {
+                        LocalKinetixColors.current.surfaceElevated
+                    },
+                contentColor =
+                    if (accent) {
+                        LocalKinetixColors.current.onAccent
+                    } else {
+                        LocalKinetixColors.current.accentPrimary
+                    },
             ),
     ) {
         Text(
@@ -622,10 +654,10 @@ private fun PresetErrorBanner(message: String) {
         modifier =
             Modifier
                 .fillMaxWidth()
-                .background(ObsidianCard, RoundedCornerShape(8.dp))
-                .border(1.dp, KinetixDanger, RoundedCornerShape(8.dp))
+                .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
+                .border(1.dp, LocalKinetixColors.current.semanticDanger, RoundedCornerShape(8.dp))
                 .padding(10.dp),
     ) {
-        Text(text = message, color = KinetixDanger, fontSize = 12.sp)
+        Text(text = message, color = LocalKinetixColors.current.semanticDanger, fontSize = 12.sp)
     }
 }

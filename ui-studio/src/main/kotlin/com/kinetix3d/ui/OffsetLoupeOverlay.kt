@@ -16,8 +16,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 
 /**
@@ -26,7 +25,7 @@ import com.kinetix3d.ui.theme.ObsidianPillBadge
  * - Circular **110.dp** diameter, **8.dp** inner margin.
  * - **72.dp above** touch by default, auto-flip **72.dp below** near top edge.
  * - Strictly clamped inside the `KinetixRenderView` pixel rect.
- * - Crisp **2.dp** [KinetixCyan] circular ring + **1.px** center crosshair +
+ * - Crisp **2.dp** [LocalKinetixColors.current.accentPrimary] circular ring + **1.px** center crosshair +
  *   **3x** badge aligned with the GPU loupe cutout.
  * - Emits normalized [LoupeUiState].
  *
@@ -107,21 +106,22 @@ fun OffsetLoupeOverlay(
                 .offset { IntOffset(p.leftPx.toInt(), p.topPx.toInt()) }
                 .size(diameterDp),
     ) {
+        val offsetLoupeColors = LocalKinetixColors.current
         Canvas(modifier = Modifier.matchParentSize()) {
             val r = size.minDimension / 2f
             // No opaque interior fill: keep only cyan/hairline rings + 1px crosshair
             // so the 3x GPU magnified cutout from LoupeOverlayPass shows through.
-            drawCircle(KinetixCyan, radius = r - 1.dp.toPx(), style = Stroke(width = 2.dp.toPx()))
-            drawCircle(ObsidianHairline, radius = r - 3.dp.toPx(), style = Stroke(width = 1f))
+            drawCircle(offsetLoupeColors.accentPrimary, radius = r - 1.dp.toPx(), style = Stroke(width = 2.dp.toPx()))
+            drawCircle(offsetLoupeColors.dividerHairline, radius = r - 3.dp.toPx(), style = Stroke(width = 1f))
             val cx = size.width / 2f
             val cy = size.height / 2f
             val arm = 6.dp.toPx()
-            drawLine(KinetixCyan, Offset(cx - arm, cy), Offset(cx + arm, cy), strokeWidth = 1f)
-            drawLine(KinetixCyan, Offset(cx, cy - arm), Offset(cx, cy + arm), strokeWidth = 1f)
+            drawLine(offsetLoupeColors.accentPrimary, Offset(cx - arm, cy), Offset(cx + arm, cy), strokeWidth = 1f)
+            drawLine(offsetLoupeColors.accentPrimary, Offset(cx, cy - arm), Offset(cx, cy + arm), strokeWidth = 1f)
         }
 
         Box(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
-            ObsidianPillBadge(text = "3x", statusColor = KinetixCyan)
+            ObsidianPillBadge(text = "3x", statusColor = LocalKinetixColors.current.accentPrimary)
         }
     }
 }

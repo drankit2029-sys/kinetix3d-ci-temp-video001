@@ -78,14 +78,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.kinetix3d.model.StarterTemplate
 import com.kinetix3d.model.StarterTemplateCatalog
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianHairline
-import com.kinetix3d.ui.theme.ObsidianPanel
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
+import com.kinetix3d.ui.theme.StudioCard
 
 @Composable
 fun StarterTemplateGallerySheet(
@@ -178,8 +173,10 @@ fun StarterTemplateGallerySheet(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .graphicsLayer { translationY = (1f - progressState.value) * 96.dp.toPx() }
-                    .background(ObsidianPanel, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                    .navigationBarsPadding()
+                    .background(
+                        LocalKinetixColors.current.surfaceChrome,
+                        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                    ).navigationBarsPadding()
                     // Constant pointer consumption (no visibility-conditional
                     // modifier node): children (scroll, Use Template buttons)
                     // handle events first in the Main pass, then this loop
@@ -207,11 +204,11 @@ fun StarterTemplateGallerySheet(
                         .padding(top = 10.dp, bottom = 6.dp)
                         .width(36.dp)
                         .height(4.dp)
-                        .background(ObsidianHairline, RoundedCornerShape(2.dp)),
+                        .background(LocalKinetixColors.current.dividerHairline, RoundedCornerShape(2.dp)),
             )
             Text(
                 text = "Starter Templates",
-                color = InkPrimary,
+                color = LocalKinetixColors.current.inkPrimary,
                 fontWeight = FontWeight.SemiBold,
             )
             Column(
@@ -266,11 +263,11 @@ private fun StarterTemplateCardsContent(
 ) {
     Text(
         text = "No permissions needed — pick a look and make it yours.",
-        color = InkSecondary,
+        color = LocalKinetixColors.current.inkSecondary,
         fontSize = 12.sp,
     )
     templates.forEach { template ->
-        ObsidianCard(modifier = Modifier.fillMaxWidth()) {
+        StudioCard(modifier = Modifier.fillMaxWidth()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -280,19 +277,19 @@ private fun StarterTemplateCardsContent(
                 Spacer(Modifier.weight(1f))
                 Text(
                     text = starterTemplateDurationLabel(template.durationUs),
-                    color = InkSecondary,
+                    color = LocalKinetixColors.current.inkSecondary,
                     fontSize = 11.sp,
                 )
             }
             Text(
                 text = template.name,
-                color = InkPrimary,
+                color = LocalKinetixColors.current.inkPrimary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
                 text = template.description,
-                color = InkSecondary,
+                color = LocalKinetixColors.current.inkSecondary,
                 fontSize = 12.sp,
             )
             Button(
@@ -303,8 +300,8 @@ private fun StarterTemplateCardsContent(
                         .defaultMinSize(minHeight = 44.dp),
                 colors =
                     ButtonDefaults.buttonColors(
-                        containerColor = KinetixCyan,
-                        contentColor = KinetixOnCyan,
+                        containerColor = LocalKinetixColors.current.accentPrimary,
+                        contentColor = LocalKinetixColors.current.onAccent,
                     ),
             ) {
                 Text(

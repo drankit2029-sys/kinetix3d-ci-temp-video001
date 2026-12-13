@@ -141,16 +141,9 @@ import com.kinetix3d.render.glsl.GlslSandboxValidator
 import com.kinetix3d.render.glsl.GlslValidationResult
 import com.kinetix3d.ui.state.NodeGraphCoordinator
 import com.kinetix3d.ui.state.StudioStateHolder
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianCard
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianDialog
-import com.kinetix3d.ui.theme.ObsidianHairline
 import com.kinetix3d.ui.theme.ObsidianIconButton
-import com.kinetix3d.ui.theme.ObsidianPanel
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioIcons
@@ -454,7 +447,7 @@ internal fun PermissionCompactStatusRow(snapshot: PermissionSnapshot) {
     ) {
         Text(
             "Permissions",
-            color = StudioMuted,
+            color = LocalKinetixColors.current.inkSecondary,
             fontSize = 11.sp,
             modifier = Modifier.weight(1f),
         )
@@ -467,9 +460,9 @@ internal fun PermissionCompactStatusRow(snapshot: PermissionSnapshot) {
                 },
             color =
                 if (snapshot.isGranted(PermissionKind.EXPORT_NOTIFICATIONS)) {
-                    PermissionEmerald
+                    LocalKinetixColors.current.semanticSuccess
                 } else {
-                    KinetixAmber
+                    LocalKinetixColors.current.semanticWarn
                 },
         )
         PermissionStatusPill(
@@ -481,9 +474,9 @@ internal fun PermissionCompactStatusRow(snapshot: PermissionSnapshot) {
                 },
             color =
                 if (snapshot.isGranted(PermissionKind.LEGACY_STORAGE)) {
-                    PermissionEmerald
+                    LocalKinetixColors.current.semanticSuccess
                 } else {
-                    KinetixAmber
+                    LocalKinetixColors.current.semanticWarn
                 },
         )
     }
@@ -522,9 +515,9 @@ internal fun PermissionHubStatusCard(
                     },
                 color =
                     when {
-                        !applicable -> StudioMuted
-                        granted -> PermissionEmerald
-                        else -> KinetixAmber
+                        !applicable -> LocalKinetixColors.current.inkSecondary
+                        granted -> LocalKinetixColors.current.semanticSuccess
+                        else -> LocalKinetixColors.current.semanticWarn
                     },
             )
         }
@@ -639,7 +632,7 @@ internal fun PermissionsHubDialog(
                         title = "Photo Picker & SAF",
                         body = "Active · Zero Broad Storage Access",
                         statusText = "Active",
-                        statusColor = PermissionEmerald,
+                        statusColor = LocalKinetixColors.current.semanticSuccess,
                     )
                     Text(
                         "Device & export restrictions",
@@ -655,7 +648,14 @@ internal fun PermissionsHubDialog(
                                 "Not applicable below Android 15."
                             },
                         statusText = if (sdkInt >= 35) "Required" else "N/A",
-                        statusColor = if (sdkInt >= 35) MaterialTheme.colorScheme.primary else StudioMuted,
+                        statusColor =
+                            if (sdkInt >=
+                                35
+                            ) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                LocalKinetixColors.current.inkSecondary
+                            },
                     )
                     PermissionHubInfoCard(
                         title = "Device capability profile",
@@ -667,7 +667,14 @@ internal fun PermissionsHubDialog(
                                 "Profile not yet probed on this device."
                             },
                         statusText = deviceProfile?.tier?.name ?: "Pending",
-                        statusColor = if (deviceProfile != null) PermissionEmerald else StudioMuted,
+                        statusColor =
+                            if (deviceProfile !=
+                                null
+                            ) {
+                                LocalKinetixColors.current.semanticSuccess
+                            } else {
+                                LocalKinetixColors.current.inkSecondary
+                            },
                     )
                     PermissionHubInfoCard(
                         title = "OEM background restrictions",
@@ -675,7 +682,7 @@ internal fun PermissionsHubDialog(
                             "Some vendors kill background exports. If an export stops while " +
                                 "Kinetix3D is backgrounded, allow unrestricted battery use.",
                         statusText = "Check",
-                        statusColor = StudioMuted,
+                        statusColor = LocalKinetixColors.current.inkSecondary,
                         actionLabel = "Open App Settings",
                         onAction = onOpenAppSettings,
                     )
@@ -758,8 +765,8 @@ internal fun ProxyCacheSettingsCard(holder: StudioStateHolder) {
                                 }.testTag("chip_cache_cap_${bytes / (1024L * 1024L)}"),
                         colors =
                             ButtonDefaults.buttonColors(
-                                containerColor = ObsidianCard,
-                                contentColor = KinetixCyan,
+                                containerColor = LocalKinetixColors.current.surfaceElevated,
+                                contentColor = LocalKinetixColors.current.accentPrimary,
                             ),
                     ) {
                         Text(
@@ -800,8 +807,8 @@ internal fun ProxyCacheSettingsCard(holder: StudioStateHolder) {
                             .testTag("btn_clear_unpinned_cache"),
                     colors =
                         ButtonDefaults.buttonColors(
-                            containerColor = ObsidianCard,
-                            contentColor = KinetixCyan,
+                            containerColor = LocalKinetixColors.current.surfaceElevated,
+                            contentColor = LocalKinetixColors.current.accentPrimary,
                         ),
                 ) {
                     Text("Clear Unpinned", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
@@ -822,8 +829,8 @@ internal fun ProxyCacheSettingsCard(holder: StudioStateHolder) {
                             .testTag("btn_clear_all_cache"),
                     colors =
                         ButtonDefaults.buttonColors(
-                            containerColor = ObsidianCard,
-                            contentColor = KinetixCyan,
+                            containerColor = LocalKinetixColors.current.surfaceElevated,
+                            contentColor = LocalKinetixColors.current.accentPrimary,
                         ),
                 ) {
                     Text("Clear All", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)

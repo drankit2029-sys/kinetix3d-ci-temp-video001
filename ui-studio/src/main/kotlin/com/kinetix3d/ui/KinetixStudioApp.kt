@@ -14,7 +14,9 @@
 
 package com.kinetix3d.ui
 
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
@@ -133,13 +135,9 @@ import com.kinetix3d.render.demoClipGraph
 import com.kinetix3d.ui.state.StatusBannerEvent
 import com.kinetix3d.ui.state.StudioPreferencesStore
 import com.kinetix3d.ui.state.StudioStateHolder
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
 import com.kinetix3d.ui.theme.KinetixTheme
 import com.kinetix3d.ui.theme.LocalKinetixColors
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianCard
+import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioThemeId
 import kotlinx.coroutines.Dispatchers
@@ -157,12 +155,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-internal val StudioBackground = ObsidianCanvas
-internal val StudioAccent = KinetixCyan
-internal val StudioMuted = InkSecondary
-internal val StudioText = InkPrimary
-internal val StudioWarning = com.kinetix3d.ui.theme.KinetixAmber
 
 private const val EXPORT_DEMO_US = 3_000_000L
 
@@ -331,8 +323,24 @@ fun KinetixStudioApp(
     var proxyWorker by media.proxyWorkerState
     var isPlaying by playback.isPlayingState
     var persistenceStatus by holder.persistenceStatusState
-    var thumbnailsByPath by media.thumbnailsByPathState
     var waveformsByPath by media.waveformsByPathState
+    // TASK-012C: forward system memory-pressure callbacks straight to the filmstrip LRU cache
+    // (level >= TRIM_MEMORY_RUNNING_LOW is enforced inside FilmstripByteLruStore.onTrimMemory).
+    DisposableEffect(context) {
+        val appContext = context.applicationContext
+        val callbacks =
+            object : ComponentCallbacks2 {
+                override fun onTrimMemory(level: Int) {
+                    media.onTrimMemory(level)
+                }
+
+                override fun onConfigurationChanged(newConfig: Configuration) {}
+
+                override fun onLowMemory() {}
+            }
+        appContext.registerComponentCallbacks(callbacks)
+        onDispose { appContext.unregisterComponentCallbacks(callbacks) }
+    }
     var mediaError by media.mediaErrorState
     var inPointUs by holder.inPointUsState
     var outPointUs by holder.outPointUsState
@@ -589,6 +597,10 @@ fun KinetixStudioApp(
             }
         }
     }
+    LaunchedEffect(lowRamDirectExportActive) {
+        // TASK-012C: filmstrip tiles are the first memory to go before a Low-RAM direct export.
+        if (lowRamDirectExportActive) media.evictFilmstripForLowRamExport()
+    }
     if (lowRamDirectExportActive) {
         KinetixTheme(themeId = themeId, reduceMotionOverride = reduceMotionOverride) {
             LowRamExportProgressScreen(
@@ -602,6 +614,8 @@ fun KinetixStudioApp(
                 onShare = { uri -> export.onShareExport(uri) },
                 onRetry = { lowRamDirectExportActive = false },
                 projectLabel = "Low-RAM direct export",
+                thermalStatusFlow = thermalStatusFlow,
+                thermalOverrideForDebug = holder.thermalOverrideForDebugState.value,
             )
         }
         return
@@ -1008,14 +1022,13 @@ fun KinetixStudioApp(
         val cacheDir = withContext(Dispatchers.IO) { context.cacheDir }
         media.generateThumbnailsAndWaveforms(distinctAssets, cacheDir)
     }
-    val thumbnails =
-        remember(timelineProject, thumbnailsByPath, assetPaths, activeMediaPath) {
+    val clipSourcePaths =
+        remember(timelineProject, assetPaths, activeMediaPath) {
             timelineProject.tracks
                 .flatMap { it.clips }
-                .filter { it.isVideo }
                 .mapNotNull { clip ->
                     val path = clip.assetId?.let { assetPaths[it] } ?: activeMediaPath ?: return@mapNotNull null
-                    thumbnailsByPath[path]?.let { clip.id to it }
+                    clip.id to path
                 }.toMap()
         }
     val waveforms =
@@ -1244,12 +1257,17 @@ fun KinetixStudioApp(
         platformApi = platformApi,
         onFlushBeforeExport = onFlushBeforeExport,
         timingCardExpandedState = timingCardExpandedState,
+        onDebugThemeSelect = { id ->
+            themeExplicitlySet = true
+            themeId = id
+            scope.launch(Dispatchers.IO) { prefsStore?.setTheme(id) }
+        },
     )
 
     KinetixTheme(themeId = themeId, reduceMotionOverride = reduceMotionOverride) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = ObsidianCanvas,
+            containerColor = LocalKinetixColors.current.canvas,
             contentWindowInsets = WindowInsets.safeDrawing,
         ) { innerPadding ->
             // TASK-012C PHONE_LANDSCAPE split state, hoisted so Layer B's ancestor-Box gesture
@@ -1289,7 +1307,7 @@ fun KinetixStudioApp(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .background(ObsidianCanvas)
+                        .background(LocalKinetixColors.current.canvas)
                         .onGloballyPositioned { rootCoordsHolder[0] = it }
                         // Layer B: unified PointerEventPass.Final 48.dp corridor drag + 12.dp gutter
                         // double-tap reset in ONE loop (zero competing Main-pass tap detector in
@@ -1600,7 +1618,6 @@ fun KinetixStudioApp(
                                         modifier = panelMod,
                                         holder = holder,
                                         project = timelineProject,
-                                        thumbnails = thumbnails,
                                         waveforms = waveforms,
                                         compactChrome = compactChrome,
                                         minTouchTarget = minTouchTarget,
@@ -1609,6 +1626,10 @@ fun KinetixStudioApp(
                                         playheadUsProvider = playheadUsProvider,
                                         audioPositionUsProvider = audioPositionUsProvider,
                                         layoutMode = studioLayoutMode,
+                                        formFactor = studioFormFactor,
+                                        filmstripCache = media.filmstripCache,
+                                        filmstripRevisionProvider = { media.filmstripRevisionState.intValue },
+                                        clipSourcePaths = clipSourcePaths,
                                     )
                                 }
                             } else {
@@ -1616,7 +1637,6 @@ fun KinetixStudioApp(
                                     modifier = mod,
                                     holder = holder,
                                     project = timelineProject,
-                                    thumbnails = thumbnails,
                                     waveforms = waveforms,
                                     compactChrome = compactChrome,
                                     minTouchTarget = minTouchTarget,
@@ -1625,6 +1645,10 @@ fun KinetixStudioApp(
                                     playheadUsProvider = playheadUsProvider,
                                     audioPositionUsProvider = audioPositionUsProvider,
                                     layoutMode = studioLayoutMode,
+                                    formFactor = studioFormFactor,
+                                    filmstripCache = media.filmstripCache,
+                                    filmstripRevisionProvider = { media.filmstripRevisionState.intValue },
+                                    clipSourcePaths = clipSourcePaths,
                                 )
                             }
                         },
@@ -1987,7 +2011,7 @@ fun KinetixStudioApp(
                                             effectiveNodeGraph.nodes[it]
                                         }
                                     if (inspectNode != null) {
-                                        com.kinetix3d.ui.theme.ObsidianBottomSheet(
+                                        StudioBottomSheet(
                                             show = true,
                                             onDismiss = { portraitInspectorNodeId = null },
                                             title = "Inspector",
@@ -2033,13 +2057,13 @@ fun KinetixStudioApp(
                                                             },
                                                         ).fillMaxHeight()
                                                         .background(
-                                                            com.kinetix3d.ui.theme.ObsidianPanel,
+                                                            LocalKinetixColors.current.surfaceChrome,
                                                         ).padding(8.dp),
                                             ) {
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                                     Text(
                                                         text = "Inspector",
-                                                        color = com.kinetix3d.ui.theme.InkPrimary,
+                                                        color = LocalKinetixColors.current.inkPrimary,
                                                         fontSize = 13.sp,
                                                         fontWeight = FontWeight.SemiBold,
                                                         maxLines = 1,
@@ -2239,14 +2263,14 @@ private fun StudioStatusBanner(
         modifier =
             modifier
                 .clip(RoundedCornerShape(999.dp))
-                .background(ObsidianCard, RoundedCornerShape(999.dp))
-                .border(1.dp, KinetixCyan, RoundedCornerShape(999.dp))
+                .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(999.dp))
+                .border(1.dp, LocalKinetixColors.current.accentPrimary, RoundedCornerShape(999.dp))
                 .clickable { visibleEvent = null }
                 .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Text(
             text = shown.message,
-            color = InkPrimary,
+            color = LocalKinetixColors.current.inkPrimary,
             fontSize = 12.sp,
             maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,

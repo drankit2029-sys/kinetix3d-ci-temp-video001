@@ -3,7 +3,7 @@
  * Obsidian NLE **ViewerSplitOverlay**: Layer-1 Modifier.matchParentSize()
  * interactive A/B wipe divider overlay.
  *
- * - 2.dp KinetixCyan vertical wipe line
+ * - 2.dp LocalKinetixColors.current.accentPrimary vertical wipe line
  * - >= 44.dp draggable center handle
  * - A / B ObsidianPillBadge labels
  * - splitFraction clamped strictly 0.05f..0.95f via pure-Kotlin
@@ -38,9 +38,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.ObsidianHairline
-import com.kinetix3d.ui.theme.ObsidianPanel
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -125,18 +123,19 @@ fun BoxScope.ViewerSplitOverlay(
         val widthPx = constraints.maxWidth.toFloat()
 
         // wipe line — reads fraction inside draw only
+        val wipeColors = LocalKinetixColors.current
         Canvas(modifier = Modifier.fillMaxSize()) {
             val fraction = fractionState.value
             val x = (size.width * fraction).coerceIn(0f, size.width)
             drawLine(
-                color = KinetixCyan,
+                color = wipeColors.accentPrimary,
                 start = Offset(x, 0f),
                 end = Offset(x, size.height),
                 strokeWidth = with(density) { SPLIT_LINE_WIDTH.toPx() },
             )
             // hairline shadow for contrast
             drawLine(
-                color = ObsidianHairline.copy(alpha = 0.6f),
+                color = wipeColors.dividerHairline.copy(alpha = 0.6f),
                 start = Offset(x + 1f, 0f),
                 end = Offset(x + 1f, size.height),
                 strokeWidth = 1f,
@@ -159,7 +158,7 @@ fun BoxScope.ViewerSplitOverlay(
                             y = 0,
                         )
                     }.size(SPLIT_HANDLE_SIZE)
-                    .background(ObsidianPanel.copy(alpha = 0.9f), CircleShape)
+                    .background(LocalKinetixColors.current.surfaceChrome.copy(alpha = 0.9f), CircleShape)
                     .pointerInput(widthPx) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
@@ -171,14 +170,23 @@ fun BoxScope.ViewerSplitOverlay(
                     },
             contentAlignment = Alignment.Center,
         ) {
+            val handleColors = LocalKinetixColors.current
             Canvas(modifier = Modifier.size(SPLIT_HANDLE_SIZE)) {
                 drawLine(
-                    color = KinetixCyan,
+                    color = handleColors.accentPrimary,
                     start = Offset(size.width / 2f - 6f, size.height / 2f),
                     end = Offset(size.width / 2f + 6f, size.height / 2f),
                     strokeWidth = 3f,
                 )
-                drawCircle(color = KinetixCyan, radius = 5f, center = Offset(size.width / 2f, size.height / 2f))
+                drawCircle(
+                    color = handleColors.accentPrimary,
+                    radius = 5f,
+                    center =
+                        Offset(
+                            size.width / 2f,
+                            size.height / 2f,
+                        ),
+                )
             }
         }
     }

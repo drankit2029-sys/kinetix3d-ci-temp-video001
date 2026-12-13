@@ -29,12 +29,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.platform.api.HapticsAndInputApiManager
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixTimecodeStyle
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.studioTimecodeStyle
 
 /** Drum scroll axis. */
 enum class VernierDrumOrientation { VERTICAL, HORIZONTAL }
@@ -50,11 +46,11 @@ const val VERNIER_DETENT_DP = 4f
  *
  * - Vertical/horizontal cylindrical drum, **>= 48.dp** width/touch target.
  * - Obsidian recessed gradient vignette, scrolling tick marks, center
- *   [KinetixCyan] indicator notch.
+ *   [LocalKinetixColors.current.accentPrimary] indicator notch.
  * - Tracks cumulative travel in dp: every **4.dp** detent fires
  *   `haptics.tickVernierDetent(intensity = (speedDpPerSec / 600f).coerceIn(0.25f, 1.0f))`
  *   via [HapticsAndInputApiManager].
- * - Live tabular monospace (`tnum`) numeric readout ([KinetixTimecodeStyle]).
+ * - Live tabular monospace (`tnum`) numeric readout ([studioTimecodeStyle()]).
  * - **2-finger 0.1x** fine gear.
  *
  * `value`, `onValueChange`, `modifier`, `label`, `step` remain
@@ -105,8 +101,8 @@ fun VernierDrumRoller(
         modifier =
             modifier
                 .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
-                .background(ObsidianCanvas, RoundedCornerShape(10.dp))
-                .border(1.dp, ObsidianHairline, RoundedCornerShape(10.dp))
+                .background(LocalKinetixColors.current.canvas, RoundedCornerShape(10.dp))
+                .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(10.dp))
                 .pointerInput(Unit) {
                     try {
                         awaitPointerEventScope {
@@ -209,6 +205,7 @@ fun VernierDrumRoller(
                 },
         contentAlignment = Alignment.Center,
     ) {
+        val canvasColors = LocalKinetixColors.current
         Canvas(modifier = Modifier.fillMaxSize().padding(4.dp)) {
             val w = size.width
             val h = size.height
@@ -217,13 +214,13 @@ fun VernierDrumRoller(
             val vignette =
                 if (vertical) {
                     Brush.horizontalGradient(
-                        listOf(ObsidianCanvas, ObsidianCard, ObsidianCanvas),
+                        listOf(canvasColors.canvas, canvasColors.surfaceElevated, canvasColors.canvas),
                         startX = 0f,
                         endX = w,
                     )
                 } else {
                     Brush.verticalGradient(
-                        listOf(ObsidianCanvas, ObsidianCard, ObsidianCanvas),
+                        listOf(canvasColors.canvas, canvasColors.surfaceElevated, canvasColors.canvas),
                         startY = 0f,
                         endY = h,
                     )
@@ -233,7 +230,7 @@ fun VernierDrumRoller(
             // scrolling tick marks
             val tickSpacingPx = VERNIER_DETENT_DP * density
             val tickLenPx = 6.dp.toPx()
-            val tickColor = ObsidianHairline
+            val tickColor = canvasColors.dividerHairline
             val scroll = (drag.travelDp * density) % tickSpacingPx
             if (vertical) {
                 var yy = scroll - tickSpacingPx
@@ -244,13 +241,13 @@ fun VernierDrumRoller(
                 }
                 // center cyan indicator notch
                 drawLine(
-                    KinetixCyan,
+                    canvasColors.accentPrimary,
                     Offset(0f, h / 2f),
                     Offset(tickLenPx + 4.dp.toPx(), h / 2f),
                     strokeWidth = 2.dp.toPx(),
                 )
                 drawLine(
-                    KinetixCyan,
+                    canvasColors.accentPrimary,
                     Offset(w - tickLenPx - 4.dp.toPx(), h / 2f),
                     Offset(w, h / 2f),
                     strokeWidth = 2.dp.toPx(),
@@ -263,13 +260,13 @@ fun VernierDrumRoller(
                     xx += tickSpacingPx
                 }
                 drawLine(
-                    KinetixCyan,
+                    canvasColors.accentPrimary,
                     Offset(w / 2f, 0f),
                     Offset(w / 2f, tickLenPx + 4.dp.toPx()),
                     strokeWidth = 2.dp.toPx(),
                 )
                 drawLine(
-                    KinetixCyan,
+                    canvasColors.accentPrimary,
                     Offset(w / 2f, h - tickLenPx - 4.dp.toPx()),
                     Offset(w / 2f, h),
                     strokeWidth = 2.dp.toPx(),
@@ -278,7 +275,7 @@ fun VernierDrumRoller(
 
             // outer recessed stroke
             drawRect(
-                ObsidianHairline,
+                canvasColors.dividerHairline,
                 topLeft = Offset(0f, 0f),
                 size = size,
                 style = Stroke(1.dp.toPx()),
@@ -288,8 +285,8 @@ fun VernierDrumRoller(
         // live tabular monospace readout (tnum)
         Text(
             text = formatReadout(label, current),
-            color = InkPrimary,
-            style = KinetixTimecodeStyle,
+            color = LocalKinetixColors.current.inkPrimary,
+            style = studioTimecodeStyle(),
             maxLines = 1,
             textAlign = TextAlign.Center,
         )
