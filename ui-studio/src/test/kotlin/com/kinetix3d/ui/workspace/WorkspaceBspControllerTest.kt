@@ -155,6 +155,28 @@ class WorkspaceBspControllerTest {
     }
 
     @Test
+    fun `setPortraitBottomPaneType is absolute and never toggles back`() {
+        val controller = controller()
+        var persistCount = 0
+        controller.onPersist = { _, _ -> persistCount++ }
+        assertTrue(controller.setPortraitBottomPaneType(WorkspacePaneType.INSPECTOR_FX))
+        val root = controller.rootState.value as WorkspaceBspNode.Split
+        assertEquals(WorkspacePaneType.INSPECTOR_FX, root.second.allLeaves().first().type)
+        assertTrue(root.ratio >= BSP_PORTRAIT_INSPECTOR_MIN_RATIO)
+        // Repeating the same request keeps FX (unlike the 1-tap toggle, which returns).
+        assertTrue(controller.setPortraitBottomPaneType(WorkspacePaneType.INSPECTOR_FX))
+        assertEquals(
+            WorkspacePaneType.INSPECTOR_FX,
+            (controller.rootState.value as WorkspaceBspNode.Split)
+                .second
+                .allLeaves()
+                .first()
+                .type,
+        )
+        assertEquals(1, persistCount)
+    }
+
+    @Test
     fun `split and join panes respect the six leaf ceiling`() {
         val controller = controller()
         assertEquals(2, controller.rootState.value.leafCount())

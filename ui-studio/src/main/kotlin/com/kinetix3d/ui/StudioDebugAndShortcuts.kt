@@ -144,6 +144,7 @@ import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioThemeId
 import com.kinetix3d.ui.workspace.WorkspacePaneType
+import com.kinetix3d.ui.workspace.classifyWorkspaceFormFactor
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.CoroutineScope
@@ -265,6 +266,15 @@ internal fun StudioDebugAutomationEffect(
         fun applyBspIntent(intent: android.content.Intent?) {
             if (!isDebuggable || intent == null) return
             val controller = holder.bspController
+            // The controller boots at STANDARD_PORTRAIT and only adopts the real
+            // form factor on the first layout pass; debug intents must mutate the
+            // same tree the renderer will classify, not the startup placeholder.
+            val configuration = dbgAutomationContext.resources.configuration
+            val classifiedFormFactor =
+                classifyWorkspaceFormFactor(configuration.screenWidthDp, configuration.screenHeightDp)
+            if (controller.formFactorState.value != classifiedFormFactor) {
+                controller.onFormFactorChanged(classifiedFormFactor)
+            }
             if (intent.getBooleanExtra("kinetix_bsp_reset", false)) {
                 controller.resetLayout()
             }
@@ -302,7 +312,7 @@ internal fun StudioDebugAutomationEffect(
                         "timeline" -> WorkspacePaneType.TIMELINE
                         else -> null
                     }
-                pane?.let { controller.togglePortraitBottomPane(it) }
+                pane?.let { controller.setPortraitBottomPaneType(it) }
             }
             if (intent.getBooleanExtra("kinetix_debug_open_settings", false)) {
                 holder.showSettingsState.value = true

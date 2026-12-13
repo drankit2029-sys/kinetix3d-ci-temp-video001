@@ -267,6 +267,32 @@ class WorkspaceBspController(
             priorPortraitBottomPaneType = lower.type
             rootState.value = root.swapPaneType(lower.paneId, targetType)
         }
+        return finishPortraitBottomPaneSwap(root, targetType)
+    }
+
+    /**
+     * Shows [targetType] in the Portrait bottom pane absolutely (debug/automation
+     * intents). Same inspector ratio clamp, reconciliation and persistence side
+     * effects as [togglePortraitBottomPane], but never toggles back to the prior
+     * type when the pane is already showing [targetType].
+     */
+    fun setPortraitBottomPaneType(targetType: WorkspacePaneType): Boolean {
+        val root = rootState.value as? WorkspaceBspNode.Split ?: return false
+        if (root.axis != BspSplitAxis.VERTICAL) return false
+        val lower =
+            root.second.allLeaves().firstOrNull { it.type != WorkspacePaneType.VIEWPORT }
+                ?: root.second.allLeaves().firstOrNull()
+                ?: return false
+        if (lower.type == targetType) return true
+        priorPortraitBottomPaneType = lower.type
+        rootState.value = root.swapPaneType(lower.paneId, targetType)
+        return finishPortraitBottomPaneSwap(root, targetType)
+    }
+
+    private fun finishPortraitBottomPaneSwap(
+        root: WorkspaceBspNode.Split,
+        targetType: WorkspacePaneType,
+    ): Boolean {
         if (targetType in InspectorLikePaneTypes) {
             val updated = rootState.value
             val minRatio =
