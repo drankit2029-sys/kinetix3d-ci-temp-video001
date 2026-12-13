@@ -765,6 +765,14 @@ ensure_live_preview() {
 }
 
 
+wait_advance_heal() {
+  local timeout_s="${1:-15}" min_delta="${2:-2}"
+  if wait_for_render_frame_advance "$timeout_s" "$min_delta"; then return 0; fi
+  ensure_live_preview
+  wait_for_render_frame_advance "$timeout_s" "$min_delta"
+}
+
+
 verify_png() {
   local png="$1" exp_w="$2" exp_h="$3" min_luma="${4:-8.0}"
   python3 - "$png" "$exp_w" "$exp_h" "$min_luma" <<'PY'
@@ -1271,7 +1279,7 @@ adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
   --es kinetix_apply_blend_mode "overlay" >/dev/null
 wait_for_latched_frames 25 >/dev/null
 wait_for_workflow_event "event=blend_mode" 25
-wait_for_render_frame_advance 15 2
+wait_advance_heal 15 2
 adb -s "$PHONE" exec-out screencap -p > "$SHOT_DIR/02_d0_blend_overlay.png"
 verify_png "$SHOT_DIR/02_d0_blend_overlay.png" 1080 2340 8.0
 
@@ -1290,7 +1298,7 @@ for attempt in 1 2 3 4 5; do
   sleep 2
 done
 test "$transition_ok" = "1" || { log_assert "CUT_TRANSITION_RETRIES_EXHAUSTED"; exit 1; }
-wait_for_render_frame_advance 15 2
+wait_advance_heal 15 2
 adb -s "$PHONE" exec-out screencap -p > "$SHOT_DIR/03_d0_cut_transition.png"
 verify_png "$SHOT_DIR/03_d0_cut_transition.png" 1080 2340 8.0
 
@@ -1308,7 +1316,7 @@ ensure_live_preview
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
   --ez kinetix_toggle_reverse true --el kinetix_seek_us 0 --ez kinetix_autoplay true >/dev/null
 wait_for_workflow_event "event=toggle_reverse" 25
-wait_for_render_frame_advance 15 2
+wait_advance_heal 15 2
 adb -s "$PHONE" exec-out screencap -p > "$SHOT_DIR/04_d0_reverse_clip.png"
 verify_png "$SHOT_DIR/04_d0_reverse_clip.png" 1080 2340 8.0
 
@@ -1317,7 +1325,7 @@ ensure_live_preview
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
   --ez kinetix_insert_freeze true --el kinetix_seek_us 0 --ez kinetix_autoplay true >/dev/null
 wait_for_workflow_event "event=insert_freeze" 25
-wait_for_render_frame_advance 15 2
+wait_advance_heal 15 2
 adb -s "$PHONE" exec-out screencap -p > "$SHOT_DIR/05_d0_freeze_frame.png"
 verify_png "$SHOT_DIR/05_d0_freeze_frame.png" 1080 2340 8.0
 
