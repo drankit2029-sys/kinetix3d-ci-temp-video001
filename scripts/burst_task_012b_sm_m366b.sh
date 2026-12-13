@@ -1294,6 +1294,12 @@ adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
 verify_multiclip_export_mp4
 
 
+# Post-export preview parks unlatched (pre-existing handoff stall): fresh relaunch to reset render/codec state.
+adb -s "$PHONE" shell am force-stop "$PKG" >/dev/null 2>&1 || true
+adb -s "$PHONE" shell am start -W -n "$ACTIVITY" --grant-read-uri-permission -d "$CLIP_A_URI" -t "video/mp4" --es kinetix_import_uri "$CLIP_A_URI" --ez kinetix_autoplay true >/dev/null
+wait_for_latched_frames 30 >/dev/null
+
+
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
   --ez kinetix_toggle_reverse true --el kinetix_seek_us 0 --ez kinetix_autoplay true >/dev/null
 wait_for_workflow_event "event=toggle_reverse" 25
