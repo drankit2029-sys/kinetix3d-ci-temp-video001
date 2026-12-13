@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -158,8 +159,10 @@ fun BoxScope.ViewerSplitOverlay(
                             y = 0,
                         )
                     }.size(SPLIT_HANDLE_SIZE)
-                    .background(LocalKinetixColors.current.surfaceChrome.copy(alpha = 0.9f), CircleShape)
-                    .pointerInput(widthPx) {
+                    .background(
+                        LocalKinetixColors.current.surfaceChrome.copy(alpha = 0.9f),
+                        RoundedCornerShape(StudioShapeTokens.radiusPill),
+                    ).pointerInput(widthPx) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
                             val current = fractionState.value

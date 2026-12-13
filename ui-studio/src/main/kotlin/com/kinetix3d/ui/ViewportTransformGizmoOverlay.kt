@@ -2,6 +2,7 @@ package com.kinetix3d.ui
 
 import android.util.Log
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateRotation
@@ -9,6 +10,8 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,21 +21,20 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.TransformBlock
 import com.kinetix3d.render.ClipTransformMath
 import com.kinetix3d.ui.theme.LocalKinetixColors
-import kotlin.math.abs
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlin.math.atan2
 
 @Composable
@@ -380,7 +382,7 @@ fun ViewportTransformGizmoOverlay(
                             .Size(half * 2, half * 2),
                 )
                 drawRect(
-                    Color.White,
+                    colors.inkPrimary,
                     topLeft = Offset(c.x - half, c.y - half),
                     size =
                         androidx.compose.ui.geometry
@@ -392,7 +394,7 @@ fun ViewportTransformGizmoOverlay(
             drawLine(cyan, geom.topCenter, geom.rotateKnob, strokeWidth = 1.5.dp.toPx())
             drawCircle(cyan, radius = 10.dp.toPx() / 2, center = geom.rotateKnob)
             drawCircle(
-                Color.White,
+                colors.inkPrimary,
                 radius = 10.dp.toPx() / 2,
                 center = geom.rotateKnob,
                 style = Stroke(width = 1.dp.toPx()),
@@ -406,12 +408,22 @@ fun ViewportTransformGizmoOverlay(
             drawCircle(anchorColor, radius = 3.dp.toPx(), center = a)
         }
         readout?.let { text ->
-            Text(
-                text = text,
-                color = Color.White,
-                fontSize = 11.sp,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp),
-            )
+            Box(
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 6.dp)
+                        .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
+                        .background(colors.surfaceElevated.copy(alpha = 0.92f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = text,
+                    color = colors.inkPrimary,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

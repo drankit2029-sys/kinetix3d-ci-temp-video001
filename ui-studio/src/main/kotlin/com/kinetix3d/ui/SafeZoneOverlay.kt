@@ -11,7 +11,6 @@
 package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.absoluteOffset
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -34,11 +34,10 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.StudioThemePalette
 
 /** Which safe-zone guide set to render. */
@@ -185,15 +184,13 @@ private fun PresetPillContent(preset: SafeZonePreset) {
     Box(
         modifier =
             Modifier
-                .background(colors.glassSurface, RoundedCornerShape(999.dp))
-                .border(1.dp, guideColor, RoundedCornerShape(999.dp))
+                .background(colors.glassSurface, RoundedCornerShape(StudioShapeTokens.radiusPill))
                 .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
             text = preset.label,
             color = guideColor,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
             softWrap = false,
         )
@@ -209,15 +206,13 @@ private fun BoxScope.PresetPill(preset: SafeZonePreset) {
             Modifier
                 .align(Alignment.TopStart)
                 .padding(8.dp)
-                .background(colors.glassSurface, RoundedCornerShape(999.dp))
-                .border(1.dp, guideColor, RoundedCornerShape(999.dp))
+                .background(colors.glassSurface, RoundedCornerShape(StudioShapeTokens.radiusPill))
                 .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
             text = preset.label,
             color = guideColor,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
         )
     }

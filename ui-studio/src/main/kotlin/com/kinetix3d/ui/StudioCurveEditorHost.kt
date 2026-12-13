@@ -11,7 +11,6 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -77,12 +76,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.kinetix3d.evaluator.KeyframeEvaluator
 import com.kinetix3d.media.AudioTrackExtractor
@@ -133,11 +130,11 @@ import com.kinetix3d.ui.state.FilmstripLruCache
 import com.kinetix3d.ui.state.NodeGraphCoordinator
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
-import com.kinetix3d.ui.theme.ObsidianDialog
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.CoroutineScope
@@ -610,6 +607,10 @@ internal fun StudioCurveEditorHost(
                     "Select a clip to edit its speed curve."
                 }
 
+                displayCurve.keyframes.isEmpty() -> {
+                    "No keyframes on this curve yet. Tap + Key to add one."
+                }
+
                 else -> {
                     null
                 }
@@ -762,11 +763,11 @@ internal fun LowerDeckContextualHeader(
                 .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val pillShape = RoundedCornerShape(StudioShapeTokens.radiusPill)
         Text(
             text = title,
             color = LocalKinetixColors.current.inkPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -776,9 +777,8 @@ internal fun LowerDeckContextualHeader(
                 modifier =
                     Modifier
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(LocalKinetixColors.current.surfaceControl, RoundedCornerShape(999.dp))
-                        .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(999.dp))
+                        .clip(pillShape)
+                        .background(LocalKinetixColors.current.surfaceControl, pillShape)
                         .semantics { contentDescription = "Reset clip transform" }
                         .clickable(role = Role.Button) { onReset() }
                         .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -787,8 +787,7 @@ internal fun LowerDeckContextualHeader(
                 Text(
                     text = "Reset",
                     color = LocalKinetixColors.current.inkPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                 )
             }
@@ -798,8 +797,8 @@ internal fun LowerDeckContextualHeader(
             modifier =
                 Modifier
                     .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(LocalKinetixColors.current.accentPrimary, RoundedCornerShape(999.dp))
+                    .clip(pillShape)
+                    .background(LocalKinetixColors.current.accentPrimary, pillShape)
                     .clickable(role = Role.Button) { onDone() }
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
@@ -807,8 +806,7 @@ internal fun LowerDeckContextualHeader(
             Text(
                 text = "Done",
                 color = LocalKinetixColors.current.canvas,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
             )
         }
@@ -1099,6 +1097,6 @@ internal fun StudioTimelinePanel(
                 holder.postStatusBanner(if (track?.isSolo == true) "Track soloed" else "Track unsoloed")
             }
         },
-        modifier = modifier.clip(RoundedCornerShape(12.dp)),
+        modifier = modifier.clip(RoundedCornerShape(StudioShapeTokens.radiusMd)),
     )
 }

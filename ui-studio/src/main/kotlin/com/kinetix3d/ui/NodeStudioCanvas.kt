@@ -23,7 +23,6 @@ package com.kinetix3d.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
@@ -92,6 +91,7 @@ import com.kinetix3d.model.Vec2
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.StudioThemePalette
 import kotlin.math.hypot
 import kotlin.math.max
@@ -933,13 +933,8 @@ fun NodeStudioCanvas(
                             modifier =
                                 Modifier
                                     .fillMaxSize()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(LocalKinetixColors.current.surfaceChrome)
-                                    .border(
-                                        1.dp,
-                                        LocalKinetixColors.current.dividerHairline,
-                                        RoundedCornerShape(10.dp),
-                                    ),
+                                    .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
+                                    .background(LocalKinetixColors.current.surfaceChrome),
                         ) {
                             if (pipPreview != null) {
                                 pipPreview()
@@ -1038,7 +1033,10 @@ fun NodeStudioCanvas(
                         .align(Alignment.BottomEnd)
                         .padding(16.dp)
                         .size(NODE_STUDIO_ADD_FAB_SIZE)
-                        .background(LocalKinetixColors.current.accentPrimary, RoundedCornerShape(14.dp)),
+                        .background(
+                            LocalKinetixColors.current.accentPrimary,
+                            RoundedCornerShape(StudioShapeTokens.radiusLg),
+                        ),
             )
         }
     }
@@ -1055,9 +1053,8 @@ private fun NodeStudioActionChip(
             Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 44.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(LocalKinetixColors.current.surfaceControl, RoundedCornerShape(10.dp))
-                .border(1.dp, LocalKinetixColors.current.accentPrimary, RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
+                .background(LocalKinetixColors.current.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
