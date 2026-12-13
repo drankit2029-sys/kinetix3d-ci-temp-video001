@@ -35,16 +35,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixTimecodeStyle
-import com.kinetix3d.ui.theme.ObsidianCard
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianDialog
-import com.kinetix3d.ui.theme.ObsidianHairline
 import com.kinetix3d.ui.theme.ObsidianIconButton
-import com.kinetix3d.ui.theme.ObsidianPanel
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.studioTimecodeStyle
 
 /** Minimum touch target (>= 44.dp primary; >= 24.dp absolute floor). */
 val PRECISION_PILL_MIN_TOUCH_TARGET: Dp = 44.dp
@@ -66,8 +61,8 @@ internal fun resolvePrecisionPillLayout(
     }
 
 /**
- * Tappable Obsidian numeric pill ([KinetixTimecodeStyle] `tnum`,
- * [ObsidianCard]/[ObsidianHairline] border).
+ * Tappable Obsidian numeric pill ([studioTimecodeStyle()] `tnum`,
+ * [LocalKinetixColors.current.surfaceElevated]/[LocalKinetixColors.current.dividerHairline] border).
  *
  * Tapping opens a dark numeric-entry [ObsidianDialog] with keypad + field.
  * Exposes [onTextInputOrModalActiveChange]: emits `true` when open/focused,
@@ -102,8 +97,8 @@ fun PrecisionValuePill(
     val pillModifier =
         modifier
             .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
-            .background(ObsidianCard, RoundedCornerShape(8.dp))
-            .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
+            .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
+            .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
             .clickable(role = Role.Button) {
                 draft = sanitizeNumeric(valueText)
                 open = true
@@ -118,8 +113,8 @@ fun PrecisionValuePill(
             Box(modifier = pillModifier, contentAlignment = Alignment.Center) {
                 Text(
                     text = valueText,
-                    color = InkPrimary,
-                    style = KinetixTimecodeStyle,
+                    color = LocalKinetixColors.current.inkPrimary,
+                    style = studioTimecodeStyle(),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
@@ -135,16 +130,20 @@ fun PrecisionValuePill(
             ) {
                 Text(
                     text = label,
-                    color = InkSecondary,
-                    style = KinetixTimecodeStyle.copy(color = InkSecondary, fontSize = 10.sp),
+                    color = LocalKinetixColors.current.inkSecondary,
+                    style =
+                        studioTimecodeStyle().copy(
+                            color = LocalKinetixColors.current.inkSecondary,
+                            fontSize = 10.sp,
+                        ),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
                 )
                 Text(
                     text = valueText,
-                    color = InkPrimary,
-                    style = KinetixTimecodeStyle.copy(fontSize = 11.sp),
+                    color = LocalKinetixColors.current.inkPrimary,
+                    style = studioTimecodeStyle().copy(fontSize = 11.sp),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
@@ -160,16 +159,16 @@ fun PrecisionValuePill(
             ) {
                 Text(
                     text = label,
-                    color = InkSecondary,
-                    style = KinetixTimecodeStyle.copy(color = InkSecondary),
+                    color = LocalKinetixColors.current.inkSecondary,
+                    style = studioTimecodeStyle().copy(color = LocalKinetixColors.current.inkSecondary),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
                 )
                 Text(
                     text = valueText,
-                    color = InkPrimary,
-                    style = KinetixTimecodeStyle,
+                    color = LocalKinetixColors.current.inkPrimary,
+                    style = studioTimecodeStyle(),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
@@ -184,7 +183,7 @@ fun PrecisionValuePill(
                 open = false
                 emitActive(false)
             },
-            title = { Text(label, color = InkPrimary) },
+            title = { Text(label, color = LocalKinetixColors.current.inkPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     // dark numeric field
@@ -193,8 +192,8 @@ fun PrecisionValuePill(
                             Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .background(ObsidianPanel, RoundedCornerShape(8.dp))
-                                .border(1.dp, KinetixCyan, RoundedCornerShape(8.dp))
+                                .background(LocalKinetixColors.current.surfaceChrome, RoundedCornerShape(8.dp))
+                                .border(1.dp, LocalKinetixColors.current.accentPrimary, RoundedCornerShape(8.dp))
                                 .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
@@ -202,8 +201,8 @@ fun PrecisionValuePill(
                             value = draft,
                             onValueChange = { draft = filterNumeric(it) },
                             singleLine = true,
-                            textStyle = KinetixTimecodeStyle.copy(textAlign = TextAlign.End),
-                            cursorBrush = SolidColor(KinetixCyan),
+                            textStyle = studioTimecodeStyle().copy(textAlign = TextAlign.End),
+                            cursorBrush = SolidColor(LocalKinetixColors.current.accentPrimary),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -234,10 +233,10 @@ fun PrecisionValuePill(
                         Icon(
                             StudioIcons.Check,
                             contentDescription = "Commit",
-                            tint = KinetixCyan,
+                            tint = LocalKinetixColors.current.accentPrimary,
                             modifier = Modifier.size(18.dp),
                         )
-                        Text("OK", color = KinetixCyan)
+                        Text("OK", color = LocalKinetixColors.current.accentPrimary)
                     }
                 }
             },
@@ -256,10 +255,10 @@ fun PrecisionValuePill(
                         Icon(
                             StudioIcons.Close,
                             contentDescription = "Dismiss",
-                            tint = InkSecondary,
+                            tint = LocalKinetixColors.current.inkSecondary,
                             modifier = Modifier.size(18.dp),
                         )
-                        Text("Cancel", color = InkSecondary)
+                        Text("Cancel", color = LocalKinetixColors.current.inkSecondary)
                     }
                 }
             },
@@ -324,13 +323,18 @@ private fun KeypadButton(
         modifier =
             modifier
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                .background(ObsidianCard, RoundedCornerShape(8.dp))
-                .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
+                .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
+                .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = InkPrimary, style = KinetixTimecodeStyle, textAlign = TextAlign.Center)
+        Text(
+            label,
+            color = LocalKinetixColors.current.inkPrimary,
+            style = studioTimecodeStyle(),
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

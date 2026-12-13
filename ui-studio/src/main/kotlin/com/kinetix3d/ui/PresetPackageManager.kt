@@ -49,16 +49,10 @@ import com.kinetix3d.model.BuiltInTransitions
 import com.kinetix3d.model.PresetBundle
 import com.kinetix3d.model.PresetBundleCodec
 import com.kinetix3d.model.PresetKind
-import com.kinetix3d.ui.theme.InkMuted
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixDanger
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
+import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioIcons
 
 // ----------------------------------------------------------------------
@@ -200,7 +194,7 @@ fun PresetPackageManager(
         modifier =
             modifier
                 .fillMaxWidth()
-                .background(ObsidianCanvas)
+                .background(LocalKinetixColors.current.canvas)
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -210,7 +204,12 @@ fun PresetPackageManager(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(title, color = InkPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            Text(
+                title,
+                color = LocalKinetixColors.current.inkPrimary,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+            )
             ObsidianIconButton(
                 icon = PresetImportIcon,
                 contentDescription = "Import preset",
@@ -219,7 +218,7 @@ fun PresetPackageManager(
                     onRequestImportBytes()
                 },
                 minTouchTarget = 44.dp,
-                tint = KinetixCyan,
+                tint = LocalKinetixColors.current.accentPrimary,
             )
         }
 
@@ -244,7 +243,7 @@ fun PresetPackageManager(
 private fun PresetSectionHeader(label: String) {
     Text(
         text = label,
-        color = InkSecondary,
+        color = LocalKinetixColors.current.inkSecondary,
         fontSize = 11.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(top = 4.dp),
@@ -257,7 +256,7 @@ private fun PresetRow(
     onApplyPreset: (PresetBundle) -> Unit,
     onExportPresetBytes: (PresetBundle, ByteArray) -> Unit,
 ) {
-    ObsidianCard(modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp)) {
+    StudioCard(modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -266,7 +265,7 @@ private fun PresetRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = preset.name,
-                    color = InkPrimary,
+                    color = LocalKinetixColors.current.inkPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -274,7 +273,7 @@ private fun PresetRow(
                 )
                 Text(
                     text = "${preset.graph.nodes.size} node(s)",
-                    color = InkMuted,
+                    color = LocalKinetixColors.current.inkMuted,
                     fontSize = 10.sp,
                     maxLines = 1,
                 )
@@ -285,14 +284,14 @@ private fun PresetRow(
                 contentDescription = "Apply preset ${preset.name}",
                 onClick = { onApplyPreset(preset) },
                 minTouchTarget = 44.dp,
-                tint = KinetixCyan,
+                tint = LocalKinetixColors.current.accentPrimary,
             )
             ObsidianIconButton(
                 icon = StudioIcons.ExportShare,
                 contentDescription = "Export preset ${preset.name}",
                 onClick = { onExportPresetBytes(preset, encodePresetBundle(preset)) },
                 minTouchTarget = 44.dp,
-                tint = InkPrimary,
+                tint = LocalKinetixColors.current.inkPrimary,
             )
         }
     }
@@ -309,8 +308,8 @@ fun ObsidianErrorBanner(
         modifier =
             modifier
                 .fillMaxWidth()
-                .background(KinetixDanger.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
-                .border(1.dp, KinetixDanger.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                .background(LocalKinetixColors.current.semanticDanger.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                .border(1.dp, LocalKinetixColors.current.semanticDanger.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
                 .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -318,17 +317,22 @@ fun ObsidianErrorBanner(
         Icon(
             imageVector = StudioIcons.Warning,
             contentDescription = null,
-            tint = KinetixDanger,
+            tint = LocalKinetixColors.current.semanticDanger,
             modifier = Modifier.size(18.dp),
         )
-        Text(text = message, color = InkPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text(
+            text = message,
+            color = LocalKinetixColors.current.inkPrimary,
+            fontSize = 12.sp,
+            modifier = Modifier.weight(1f),
+        )
         if (onDismiss != null) {
             ObsidianIconButton(
                 icon = StudioIcons.Close,
                 contentDescription = "Dismiss error",
                 onClick = onDismiss,
                 minTouchTarget = 44.dp,
-                tint = InkSecondary,
+                tint = LocalKinetixColors.current.inkSecondary,
             )
         }
     }

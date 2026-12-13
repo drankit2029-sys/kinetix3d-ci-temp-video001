@@ -42,11 +42,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianHairline
-import com.kinetix3d.ui.theme.ObsidianPanel
+import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.ObsidianProPalette
 import com.kinetix3d.ui.theme.StudioIcons
 import kotlin.math.hypot
 
@@ -68,7 +65,7 @@ data class PenVertex(
  * Layer 1's `(w, h)` preview `Box`.
  *
  * - Renders live closed/open contour path.
- * - [KinetixCyan] Bezier tangent handles.
+ * - [LocalKinetixColors.current.accentPrimary] Bezier tangent handles.
  * - Draggable vertex / handle dots with **>= 28.dp** hit radius.
  * - Tactile **>= 48.dp** Obsidian action pads: **Drop Corner**, press-and-drag
  *   **Bezier Handles**, **Close Path**, **Undo Vertex**.
@@ -111,6 +108,7 @@ fun PolygonPenOverlay(
     fun emit() = currentOnContourChanged(vertices.toList(), closed)
 
     Box(modifier = modifier) {
+        val penColors = LocalKinetixColors.current
         Canvas(
             modifier =
                 Modifier
@@ -205,7 +203,7 @@ fun PolygonPenOverlay(
                     path.cubicTo(c1.x, c1.y, c2.x, c2.y, cur.position.x, cur.position.y)
                     path.close()
                 }
-                drawPath(path, KinetixCyan, style = Stroke(width = 2.dp.toPx()))
+                drawPath(path, penColors.accentPrimary, style = Stroke(width = 2.dp.toPx()))
             }
 
             // Bezier tangent handles + dots
@@ -215,18 +213,18 @@ fun PolygonPenOverlay(
                 // incoming handle
                 if (v.inHandle != Offset.Zero) {
                     val hp = v.position + v.inHandle
-                    drawLine(KinetixCyan.copy(alpha = 0.6f), v.position, hp, strokeWidth = 1.5.dp.toPx())
-                    drawCircle(KinetixCyan, handleR, hp)
+                    drawLine(penColors.accentPrimary.copy(alpha = 0.6f), v.position, hp, strokeWidth = 1.5.dp.toPx())
+                    drawCircle(penColors.accentPrimary, handleR, hp)
                 }
                 // outgoing handle
                 if (v.outHandle != Offset.Zero) {
                     val hp = v.position + v.outHandle
-                    drawLine(KinetixCyan.copy(alpha = 0.6f), v.position, hp, strokeWidth = 1.5.dp.toPx())
-                    drawCircle(KinetixCyan, handleR, hp)
+                    drawLine(penColors.accentPrimary.copy(alpha = 0.6f), v.position, hp, strokeWidth = 1.5.dp.toPx())
+                    drawCircle(penColors.accentPrimary, handleR, hp)
                 }
                 // vertex dot
-                drawCircle(ObsidianCard, dotR + 1.5.dp.toPx(), v.position)
-                drawCircle(KinetixCyan, dotR, v.position)
+                drawCircle(penColors.surfaceElevated, dotR + 1.5.dp.toPx(), v.position)
+                drawCircle(penColors.accentPrimary, dotR, v.position)
             }
 
             // transparent full-bleed background sink
@@ -319,8 +317,8 @@ private fun BoxScope.PenActionPads(
         modifier =
             modifier
                 .horizontalScroll(rememberScrollState())
-                .background(ObsidianPanel.copy(alpha = 0.92f), RoundedCornerShape(10.dp))
-                .border(1.dp, ObsidianHairline, RoundedCornerShape(10.dp))
+                .background(LocalKinetixColors.current.surfaceChrome.copy(alpha = 0.92f), RoundedCornerShape(10.dp))
+                .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(10.dp))
                 .padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -340,8 +338,8 @@ private fun BoxScope.PenActionPads(
                 Modifier
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .semantics { contentDescription = "Pen Done" }
-                    .background(ObsidianCard, RoundedCornerShape(8.dp))
-                    .border(1.dp, KinetixCyan, RoundedCornerShape(8.dp))
+                    .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
+                    .border(1.dp, LocalKinetixColors.current.accentPrimary, RoundedCornerShape(8.dp))
                     .clickable(role = Role.Button, onClick = onDone)
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -349,7 +347,7 @@ private fun BoxScope.PenActionPads(
         ) {
             Text(
                 "Done",
-                color = KinetixCyan,
+                color = LocalKinetixColors.current.accentPrimary,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
@@ -370,9 +368,18 @@ private fun PenActionPad(
         modifier =
             Modifier
                 .defaultMinSize(minWidth = PEN_ACTION_PAD_MIN_TOUCH_TARGET, minHeight = PEN_ACTION_PAD_MIN_TOUCH_TARGET)
-                .background(if (active) ObsidianCard else Color.Transparent, RoundedCornerShape(8.dp))
-                .border(1.dp, if (active) KinetixCyan else ObsidianHairline, RoundedCornerShape(8.dp))
-                .clickable(role = Role.Button, onClick = onClick)
+                .background(
+                    if (active) LocalKinetixColors.current.surfaceElevated else Color.Transparent,
+                    RoundedCornerShape(8.dp),
+                ).border(
+                    1.dp,
+                    if (active) {
+                        LocalKinetixColors.current.accentPrimary
+                    } else {
+                        LocalKinetixColors.current.dividerHairline
+                    },
+                    RoundedCornerShape(8.dp),
+                ).clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -380,12 +387,12 @@ private fun PenActionPad(
         androidx.compose.material3.Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (active) KinetixCyan else InkPrimary,
+            tint = if (active) LocalKinetixColors.current.accentPrimary else LocalKinetixColors.current.inkPrimary,
             modifier = Modifier.size(16.dp),
         )
         Text(
             label,
-            color = if (active) KinetixCyan else InkPrimary,
+            color = if (active) LocalKinetixColors.current.accentPrimary else LocalKinetixColors.current.inkPrimary,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
@@ -405,14 +412,14 @@ private object PenIcons {
                 viewportWidth = 24f,
                 viewportHeight = 24f,
             ).apply {
-                path(stroke = SolidColor(KinetixCyan), strokeLineWidth = 1.6f) {
+                path(stroke = SolidColor(ObsidianProPalette.accentPrimary), strokeLineWidth = 1.6f) {
                     moveTo(12f, 3f)
                     lineTo(21f, 12f)
                     lineTo(12f, 21f)
                     lineTo(3f, 12f)
                     close()
                 }
-                path(stroke = SolidColor(KinetixCyan), strokeLineWidth = 1.2f) {
+                path(stroke = SolidColor(ObsidianProPalette.accentPrimary), strokeLineWidth = 1.2f) {
                     moveTo(12f, 8f)
                     lineTo(12f, 16f)
                     moveTo(8f, 12f)
@@ -430,14 +437,14 @@ private object PenIcons {
                 viewportWidth = 24f,
                 viewportHeight = 24f,
             ).apply {
-                path(stroke = SolidColor(KinetixCyan), strokeLineWidth = 1.6f) {
+                path(stroke = SolidColor(ObsidianProPalette.accentPrimary), strokeLineWidth = 1.6f) {
                     moveTo(4f, 18f)
                     lineTo(8f, 10f)
                     lineTo(12f, 12f)
                     lineTo(16f, 12f)
                     lineTo(20f, 6f)
                 }
-                path(fill = SolidColor(KinetixCyan)) {
+                path(fill = SolidColor(ObsidianProPalette.accentPrimary)) {
                     moveTo(2f, 16f)
                     lineTo(6f, 16f)
                     lineTo(4f, 20f)
@@ -459,7 +466,7 @@ private object PenIcons {
                 viewportWidth = 24f,
                 viewportHeight = 24f,
             ).apply {
-                path(stroke = SolidColor(KinetixCyan), strokeLineWidth = 1.6f) {
+                path(stroke = SolidColor(ObsidianProPalette.accentPrimary), strokeLineWidth = 1.6f) {
                     moveTo(12f, 3f)
                     lineTo(20f, 8f)
                     lineTo(17f, 18f)
@@ -482,7 +489,7 @@ private object PenIcons {
                 viewportWidth = 24f,
                 viewportHeight = 24f,
             ).apply {
-                path(stroke = SolidColor(KinetixCyan), strokeLineWidth = 1.6f) {
+                path(stroke = SolidColor(ObsidianProPalette.accentPrimary), strokeLineWidth = 1.6f) {
                     moveTo(4f, 4f)
                     lineTo(20f, 4f)
                     lineTo(20f, 20f)

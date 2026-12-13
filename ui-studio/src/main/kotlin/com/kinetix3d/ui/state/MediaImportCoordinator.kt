@@ -18,8 +18,6 @@ import android.util.Log
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import com.kinetix3d.media.AllIntraProxyWorker
 import com.kinetix3d.media.DecoderPool
 import com.kinetix3d.media.DetailedCacheStats
@@ -94,12 +92,6 @@ class MediaImportCoordinator(
     /** TASK-012C: bumped on Main after each async filmstrip batch so draws invalidate only. */
     val filmstripRevisionState = mutableIntStateOf(0)
 
-    /**
-     * TASK-012C Wave 2 compile bridge (deleted by WS-D in Wave 3): retained so WS-B keeps
-     * compiling against the pre-filmstrip thumbnail contract while WS-C lands in parallel.
-     */
-    @Deprecated("Migrated to filmstripCache")
-    val thumbnailsByPathState = mutableStateOf<Map<String, ImageBitmap>>(emptyMap())
     val waveformsByPathState = mutableStateOf<Map<String, FloatArray>>(emptyMap())
     val importStatusState = mutableStateOf<String?>(null)
     val mediaErrorState = mutableStateOf<String?>(null)
@@ -680,7 +672,6 @@ class MediaImportCoordinator(
         cacheDir: File,
     ) {
         val peaksDir = File(cacheDir, "peaks")
-        val thumbUpdates = mutableMapOf<String, ImageBitmap>()
         val waveUpdates = mutableMapOf<String, FloatArray>()
         val cacheMgr = proxyCacheManager()
         syncActivePinnedKeys(cacheMgr)
@@ -688,9 +679,6 @@ class MediaImportCoordinator(
         withContext(Dispatchers.IO) {
             peaksDir.mkdirs()
             for ((assetKey, uri, fastFingerprint) in distinctAssets) {
-                if (!thumbnailsByPathState.value.containsKey(uri)) {
-                    extractThumbnail(uri, 0L)?.let { thumbUpdates[uri] = it.asImageBitmap() }
-                }
                 if (!waveformsByPathState.value.containsKey(uri)) {
                     val fp = fastFingerprint ?: assetKey
                     waveUpdates[uri] =
@@ -706,7 +694,6 @@ class MediaImportCoordinator(
                 if (extractFilmstripFramesLocked(uri) > 0) filmstripDecoded = true
             }
         }
-        if (thumbUpdates.isNotEmpty()) thumbnailsByPathState.value = thumbnailsByPathState.value + thumbUpdates
         if (waveUpdates.isNotEmpty()) waveformsByPathState.value = waveformsByPathState.value + waveUpdates
         if (filmstripDecoded) {
             // Compose state is only touched back on Main (MediaImportCoordinator Main-thread rule).
@@ -796,29 +783,6 @@ class MediaImportCoordinator(
             }
             decoded
         }
-
-    private fun extractThumbnail(
-        path: String,
-        timeUs: Long,
-    ): android.graphics.Bitmap? =
-        try {
-            val retriever = MediaMetadataRetriever()
-            retriever.setDataSource(path)
-            val frame = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            retriever.release()
-            frame?.let { scaleThumbnail(it) }
-        } catch (_: Throwable) {
-            null
-        }
-
-    private fun scaleThumbnail(bitmap: android.graphics.Bitmap): android.graphics.Bitmap? {
-        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
-        val height = 64
-        val width = (bitmap.width * height / bitmap.height).coerceAtLeast(1)
-        val scaled = android.graphics.Bitmap.createScaledBitmap(bitmap, width, height, true)
-        if (scaled !== bitmap) bitmap.recycle()
-        return scaled
-    }
 
     /**
      * TASK-012A: hardened .glb import from a SAF [uri]. All size checks, reads,

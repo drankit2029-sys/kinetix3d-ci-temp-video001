@@ -977,8 +977,9 @@ capture_vd_form_factor() {
   local extra2_flag="${13:-}" extra2_key="${14:-}" extra2_val="${15:-}"
   if [ -z "$crop_x0" ]; then
     case "$name" in
-      08_vd_foldable) crop_x0="0.10"; crop_y0="0.22"; crop_x1="0.48"; crop_y1="0.42" ;;
-      *)              crop_x0="0.30"; crop_y0="0.20"; crop_x1="0.70"; crop_y1="0.40" ;;
+      *landscape*) crop_x0="0.10"; crop_y0="0.22"; crop_x1="0.46"; crop_y1="0.60" ;;
+      *foldable*)  crop_x0="0.10"; crop_y0="0.22"; crop_x1="0.48"; crop_y1="0.42" ;;
+      *)           crop_x0="0.30"; crop_y0="0.20"; crop_x1="0.70"; crop_y1="0.40" ;;
     esac
   fi
   adb -s "$PHONE" shell am force-stop "$PKG" >/dev/null 2>&1 || true

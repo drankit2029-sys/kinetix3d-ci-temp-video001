@@ -280,57 +280,6 @@ fun studioTimecodeStyle(color: Color = LocalKinetixColors.current.inkPrimary): T
         color = color,
     )
 
-// -------------------------------------------------------------------------
-// TEMPORARY WAVE 1-2 COMPILE BRIDGES (DELETED BY WS-D IN WAVE 3)
-// -------------------------------------------------------------------------
-@Deprecated("Use LocalKinetixColors.current.canvas")
-val ObsidianCanvas: Color = ObsidianProPalette.canvas
-
-@Deprecated("Use LocalKinetixColors.current.surfaceChrome")
-val ObsidianPanel: Color = ObsidianProPalette.surfaceChrome
-
-@Deprecated("Use LocalKinetixColors.current.surfaceElevated")
-val ObsidianCard: Color = ObsidianProPalette.surfaceElevated
-
-@Deprecated("Use LocalKinetixColors.current.surfaceControl")
-val ObsidianElevated: Color = ObsidianProPalette.surfaceControl
-
-@Deprecated("Use LocalKinetixColors.current.dividerHairline")
-val ObsidianHairline: Color = ObsidianProPalette.dividerHairline
-
-@Deprecated("Use LocalKinetixColors.current.accentPrimary")
-val KinetixCyan: Color = ObsidianProPalette.accentPrimary
-
-@Deprecated("Use LocalKinetixColors.current.onAccent")
-val KinetixOnCyan: Color = ObsidianProPalette.onAccent
-
-@Deprecated("Use LocalKinetixColors.current.semanticWarn")
-val KinetixAmber: Color = ObsidianProPalette.semanticWarn
-
-@Deprecated("Use LocalKinetixColors.current.semanticDanger")
-val KinetixDanger: Color = ObsidianProPalette.semanticDanger
-
-@Deprecated("Use LocalKinetixColors.current.inkPrimary")
-val InkPrimary: Color = ObsidianProPalette.inkPrimary
-
-@Deprecated("Use LocalKinetixColors.current.inkSecondary")
-val InkSecondary: Color = ObsidianProPalette.inkSecondary
-
-@Deprecated("Use LocalKinetixColors.current.inkMuted")
-val InkMuted: Color = ObsidianProPalette.inkMuted
-
-@Deprecated("Use studioTimecodeStyle()")
-val KinetixTimecodeStyle =
-    TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        fontFeatureSettings = "tnum",
-        color = ObsidianProPalette.inkPrimary,
-    )
-// -------------------------------------------------------------------------
-
 object StudioMotion {
     val StandardEasing = CubicBezierEasing(0.22f, 1.00f, 0.36f, 1.00f)
     val EnterEasing = CubicBezierEasing(0.05f, 0.70f, 0.10f, 1.00f)

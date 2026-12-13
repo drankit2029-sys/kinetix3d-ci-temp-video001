@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,15 +51,11 @@ import com.kinetix3d.model.TransientOverrideMap
 import com.kinetix3d.platform.api.HapticsAndInputApiManager
 import com.kinetix3d.render.ClipTransformMath
 import com.kinetix3d.render.TransformCurveKeys
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixTimecodeStyle
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.studioTimecodeStyle
 
 /** Full 6-mode OmniTrackpad deck. */
 enum class OmniTrackpadMode { MOVE, PIVOT, ROTATE, SCALE, CAMERA, PEN }
@@ -112,7 +110,7 @@ object OmniTrackpadTouchTargets {
  *
  * - Full 6-mode [OmniTrackpadMode] [ObsidianSegmentedBar] strip, active cyan
  *   indicator, right 3rd-axis mapping per mode.
- * - Subtle [KinetixAmber] `"0.1x VERNIER"` [ObsidianPillBadge] while 2-finger
+ * - Subtle [LocalKinetixColors.current.semanticWarn] `"0.1x VERNIER"` [ObsidianPillBadge] while 2-finger
  *   fine precision gear is active.
  * - Exposes imperative [onTransientOverridesChanged] (so `4C` pushes
  *   `TransientMutationManager.snapshot()` to `renderView?.setTransientOverrides`
@@ -298,8 +296,8 @@ fun OmniTrackpadDeck(
         modifier =
             modifier
                 .fillMaxWidth()
-                .background(Color(0xFF1A202C), RoundedCornerShape(12.dp))
-                .border(1.dp, Color(0xFF2E3A4E), RoundedCornerShape(12.dp))
+                .background(LocalKinetixColors.current.surfaceControl, RoundedCornerShape(12.dp))
+                .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(12.dp))
                 .verticalScroll(scrollState)
                 .padding(horizontal = 8.dp, vertical = 6.dp)
                 .testTag(scrollTestTag),
@@ -319,9 +317,9 @@ fun OmniTrackpadDeck(
         ) {
             Text(
                 text = "OMNI",
-                color = InkPrimary,
+                color = LocalKinetixColors.current.inkPrimary,
                 fontWeight = FontWeight.SemiBold,
-                style = KinetixTimecodeStyle.copy(fontFeatureSettings = "tnum"),
+                style = studioTimecodeStyle().copy(fontFeatureSettings = "tnum"),
                 maxLines = 1,
                 softWrap = false,
             )
@@ -336,7 +334,7 @@ fun OmniTrackpadDeck(
                 ) {
                     Text(
                         text = if (uniformScaleLock) "Lock" else "Free",
-                        color = InkPrimary,
+                        color = LocalKinetixColors.current.inkPrimary,
                         maxLines = 1,
                         softWrap = false,
                         fontSize = 11.sp,
@@ -344,7 +342,7 @@ fun OmniTrackpadDeck(
                 }
             }
             if (twoFinger) {
-                ObsidianPillBadge(text = "0.1x VERNIER", statusColor = KinetixAmber)
+                ObsidianPillBadge(text = "0.1x VERNIER", statusColor = LocalKinetixColors.current.semanticWarn)
             }
         }
 
@@ -370,7 +368,7 @@ fun OmniTrackpadDeck(
         if (mode == OmniTrackpadMode.CAMERA && stage3DNodeId == null) {
             Text(
                 text = "Add a 3D Stage node to control camera",
-                color = InkSecondary,
+                color = LocalKinetixColors.current.inkSecondary,
                 maxLines = 1,
                 softWrap = false,
                 fontSize = 11.sp,
@@ -380,7 +378,7 @@ fun OmniTrackpadDeck(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "Open Mask to nudge pen vertices",
-                    color = InkSecondary,
+                    color = LocalKinetixColors.current.inkSecondary,
                     maxLines = 1,
                     softWrap = false,
                     fontSize = 11.sp,
@@ -393,7 +391,15 @@ fun OmniTrackpadDeck(
                             onOpenMask()
                         }.padding(horizontal = 8.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
-                ) { Text(text = "Open Mask", color = KinetixCyan, maxLines = 1, softWrap = false, fontSize = 11.sp) }
+                ) {
+                    Text(
+                        text = "Open Mask",
+                        color = LocalKinetixColors.current.accentPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                        fontSize = 11.sp,
+                    )
+                }
             }
         }
 
@@ -498,7 +504,13 @@ fun OmniTrackpadDeck(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(text = "Opacity", color = InkPrimary, maxLines = 1, softWrap = false, fontSize = 12.sp)
+            Text(
+                text = "Opacity",
+                color = LocalKinetixColors.current.inkPrimary,
+                maxLines = 1,
+                softWrap = false,
+                fontSize = 12.sp,
+            )
             Box(Modifier.weight(1f)) {
                 var sliderPos by remember(targetId) { mutableFloatStateOf(opacityValue) }
                 Slider(
@@ -643,7 +655,13 @@ private fun QuickActionPill(
             }.padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = text, color = InkPrimary, maxLines = 1, softWrap = false, fontSize = 11.sp)
+        Text(
+            text = text,
+            color = LocalKinetixColors.current.inkPrimary,
+            maxLines = 1,
+            softWrap = false,
+            fontSize = 11.sp,
+        )
     }
 }
 
@@ -681,7 +699,12 @@ private fun KeyframeToggleButton(
             }.padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = "◆", color = KinetixCyan, maxLines = 1, softWrap = false, fontSize = 12.sp)
+        Icon(
+            imageVector = StudioIcons.KeyframeDiamond,
+            contentDescription = null,
+            tint = LocalKinetixColors.current.accentPrimary,
+            modifier = Modifier.size(12.dp),
+        )
     }
 }
 
@@ -720,7 +743,7 @@ private fun TrackpadKeyframeStripLeaf(
                 ) { prevUs?.let(onSeek) }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
-        ) { Text(text = "<", color = InkPrimary, maxLines = 1, softWrap = false) }
+        ) { Text(text = "<", color = LocalKinetixColors.current.inkPrimary, maxLines = 1, softWrap = false) }
         Box(
             Modifier
                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
@@ -737,18 +760,17 @@ private fun TrackpadKeyframeStripLeaf(
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text =
+            Icon(
+                imageVector = StudioIcons.KeyframeDiamond,
+                contentDescription = null,
+                tint =
                     if (nearIdx >=
                         0
                     ) {
-                        "◆"
+                        LocalKinetixColors.current.accentPrimary
                     } else {
-                        "◇"
+                        LocalKinetixColors.current.inkSecondary
                     },
-                color = if (nearIdx >= 0) KinetixCyan else InkSecondary,
-                maxLines = 1,
-                softWrap = false,
             )
         }
         Box(
@@ -761,7 +783,7 @@ private fun TrackpadKeyframeStripLeaf(
                 ) { nextUs?.let(onSeek) }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
-        ) { Text(text = ">", color = InkPrimary, maxLines = 1, softWrap = false) }
+        ) { Text(text = ">", color = LocalKinetixColors.current.inkPrimary, maxLines = 1, softWrap = false) }
     }
 }
 
@@ -773,15 +795,23 @@ private fun ThirdAxisChip(label: String) {
                 .defaultMinSize(
                     minWidth = 44.dp,
                     minHeight = 44.dp,
-                ).background(ObsidianCard, RoundedCornerShape(6.dp))
-                .border(1.dp, ObsidianHairline, RoundedCornerShape(6.dp))
+                ).background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(6.dp))
+                .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(6.dp))
                 .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (axisIsCyan(label)) KinetixCyan else InkSecondary,
-            style = KinetixTimecodeStyle.copy(fontFeatureSettings = "tnum"),
+            color =
+                if (axisIsCyan(
+                        label,
+                    )
+                ) {
+                    LocalKinetixColors.current.accentPrimary
+                } else {
+                    LocalKinetixColors.current.inkSecondary
+                },
+            style = studioTimecodeStyle().copy(fontFeatureSettings = "tnum"),
             maxLines = 1,
         )
     }

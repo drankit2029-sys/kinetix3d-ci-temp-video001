@@ -33,11 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.ParametricPolygons
 import com.kinetix3d.model.PolygonShape
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 
 @Composable
@@ -73,7 +69,13 @@ fun MaskInspectorDeck(
                 ).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(text = "Mask", color = InkPrimary, fontSize = 13.sp, maxLines = 1, softWrap = false)
+        Text(
+            text = "Mask",
+            color = LocalKinetixColors.current.inkPrimary,
+            fontSize = 13.sp,
+            maxLines = 1,
+            softWrap = false,
+        )
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -114,7 +116,13 @@ fun MaskInspectorDeck(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(text = "Feather", color = InkSecondary, maxLines = 1, softWrap = false, fontSize = 11.sp)
+            Text(
+                text = "Feather",
+                color = LocalKinetixColors.current.inkSecondary,
+                maxLines = 1,
+                softWrap = false,
+                fontSize = 11.sp,
+            )
             Box(Modifier.weight(1f)) {
                 var sliderFeather by remember { mutableFloatStateOf(feather) }
                 Slider(
@@ -132,14 +140,26 @@ fun MaskInspectorDeck(
                         },
                 )
             }
-            Text(text = "%.2f".format(feather), color = InkPrimary, maxLines = 1, softWrap = false, fontSize = 11.sp)
+            Text(
+                text = "%.2f".format(feather),
+                color = LocalKinetixColors.current.inkPrimary,
+                maxLines = 1,
+                softWrap = false,
+                fontSize = 11.sp,
+            )
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(text = "Opacity", color = InkSecondary, maxLines = 1, softWrap = false, fontSize = 11.sp)
+            Text(
+                text = "Opacity",
+                color = LocalKinetixColors.current.inkSecondary,
+                maxLines = 1,
+                softWrap = false,
+                fontSize = 11.sp,
+            )
             Box(Modifier.weight(1f)) {
                 var sliderOpacity by remember { mutableFloatStateOf(opacity) }
                 Slider(
@@ -159,7 +179,7 @@ fun MaskInspectorDeck(
             }
             Text(
                 text = "%.0f%%".format(opacity * 100f),
-                color = InkPrimary,
+                color = LocalKinetixColors.current.inkPrimary,
                 maxLines = 1,
                 softWrap = false,
                 fontSize = 11.sp,
@@ -181,7 +201,12 @@ fun MaskInspectorDeck(
             ) {
                 Text(
                     text = if (invert) "Invert On" else "Invert",
-                    color = if (invert) KinetixCyan else InkPrimary,
+                    color =
+                        if (invert) {
+                            LocalKinetixColors.current.accentPrimary
+                        } else {
+                            LocalKinetixColors.current.inkPrimary
+                        },
                     maxLines = 1,
                     softWrap = false,
                     fontSize = 11.sp,
@@ -211,7 +236,13 @@ fun MaskInspectorDeck(
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text = "Clear Mask", color = InkPrimary, maxLines = 1, softWrap = false, fontSize = 12.sp)
+            Text(
+                text = "Clear Mask",
+                color = LocalKinetixColors.current.inkPrimary,
+                maxLines = 1,
+                softWrap = false,
+                fontSize = 12.sp,
+            )
         }
     }
 }
@@ -224,15 +255,15 @@ private fun MaskPresetPill(
     Box(
         Modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .background(ObsidianCard, RoundedCornerShape(8.dp))
-            .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
+            .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
+            .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = InkPrimary,
+            color = LocalKinetixColors.current.inkPrimary,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,

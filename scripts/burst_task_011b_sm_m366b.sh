@@ -966,8 +966,9 @@ capture_vd_form_factor() {
   local crop_x0="${6:-}" crop_y0="${7:-}" crop_x1="${8:-}" crop_y1="${9:-}"
   if [ -z "$crop_x0" ]; then
     case "$name" in
-      04_vd_foldable) crop_x0="0.10"; crop_y0="0.22"; crop_x1="0.48"; crop_y1="0.42" ;;
-      *)              crop_x0="0.30"; crop_y0="0.20"; crop_x1="0.70"; crop_y1="0.40" ;;
+      *landscape*) crop_x0="0.10"; crop_y0="0.22"; crop_x1="0.46"; crop_y1="0.60" ;;
+      *foldable*)  crop_x0="0.10"; crop_y0="0.22"; crop_x1="0.48"; crop_y1="0.42" ;;
+      *)           crop_x0="0.30"; crop_y0="0.20"; crop_x1="0.70"; crop_y1="0.40" ;;
     esac
   fi
   reset_isolated_gate_state

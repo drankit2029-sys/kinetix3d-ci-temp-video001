@@ -29,11 +29,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.render.RenderStats
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.ObsidianBottomSheet
-import com.kinetix3d.ui.theme.ObsidianCard
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioBottomSheet
+import com.kinetix3d.ui.theme.StudioCard
 import java.util.Locale
 
 @Composable
@@ -47,7 +46,7 @@ fun RenderStatsBadge(
             "preview ${stats.fps.toInt()} fps · " +
                 "${String.format(Locale.US, "%.1f", stats.frameMillis)} ms · " +
                 "${stats.tiles} tiles ${stats.format}",
-        color = InkSecondary,
+        color = LocalKinetixColors.current.inkSecondary,
         fontSize = 11.sp,
         modifier = modifier,
     )
@@ -60,7 +59,7 @@ fun StudioSectionTitle(
 ) {
     Text(
         text = text.uppercase(Locale.US),
-        color = InkSecondary,
+        color = LocalKinetixColors.current.inkSecondary,
         fontSize = 10.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.8.sp,
@@ -74,7 +73,7 @@ fun MediaPoolPanel(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
-    ObsidianCard(modifier = modifier) {
+    StudioCard(modifier = modifier) {
         StudioSectionTitle("Media Pool (${assets.size})")
         content()
     }
@@ -86,7 +85,7 @@ fun ExportSettingsPanel(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
-    ObsidianCard(modifier = modifier) {
+    StudioCard(modifier = modifier) {
         StudioSectionTitle("Export / Settings")
         content()
         Spacer(Modifier.height(2.dp))
@@ -98,7 +97,7 @@ fun DeviceRecoveryPanel(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
-    ObsidianCard(modifier = modifier) {
+    StudioCard(modifier = modifier) {
         StudioSectionTitle("Device / Safe Recovery / Modules")
         content()
     }
@@ -111,5 +110,5 @@ fun PortraitBottomSheetHost(
     title: String,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    ObsidianBottomSheet(show = show, onDismiss = onDismiss, title = title, content = content)
+    StudioBottomSheet(show = show, onDismiss = onDismiss, title = title, content = content)
 }

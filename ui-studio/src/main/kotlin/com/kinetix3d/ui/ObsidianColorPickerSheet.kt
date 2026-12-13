@@ -57,16 +57,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.Color4f
 import com.kinetix3d.model.OklabColor
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.ObsidianBottomSheet
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianElevated
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioIcons
 import kotlin.math.max
 import kotlin.math.min
@@ -221,7 +215,7 @@ fun ObsidianColorPickerSheet(
         onDismiss()
     }
 
-    ObsidianBottomSheet(
+    StudioBottomSheet(
         show = visible,
         onDismiss = ::dismiss,
         title = "Color",
@@ -240,11 +234,11 @@ fun ObsidianColorPickerSheet(
                         Modifier
                             .size(28.dp)
                             .background(composeColorToCompose(current), RoundedCornerShape(6.dp))
-                            .border(1.dp, ObsidianHairline, RoundedCornerShape(6.dp)),
+                            .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(6.dp)),
                 )
                 Text(
                     text = hexText,
-                    color = InkSecondary,
+                    color = LocalKinetixColors.current.inkSecondary,
                     fontSize = 12.sp,
                     maxLines = 1,
                     modifier = Modifier.padding(start = 8.dp),
@@ -379,7 +373,7 @@ fun ObsidianColorPickerSheet(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Alpha", color = InkSecondary, fontSize = 12.sp, maxLines = 1)
+                    Text("Alpha", color = LocalKinetixColors.current.inkSecondary, fontSize = 12.sp, maxLines = 1)
                     Slider(
                         value = alpha,
                         onValueChange = { alpha = it },
@@ -388,7 +382,7 @@ fun ObsidianColorPickerSheet(
                     )
                     Text(
                         text = "${(alpha * 100).roundToInt()}%",
-                        color = InkPrimary,
+                        color = LocalKinetixColors.current.inkPrimary,
                         fontSize = 12.sp,
                         maxLines = 1,
                     )
@@ -398,8 +392,8 @@ fun ObsidianColorPickerSheet(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 44.dp)
-                            .background(ObsidianCard, RoundedCornerShape(8.dp))
-                            .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
+                            .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
+                            .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
                             .padding(horizontal = 10.dp, vertical = 10.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -407,8 +401,8 @@ fun ObsidianColorPickerSheet(
                         value = hexText,
                         onValueChange = { hexText = it },
                         singleLine = true,
-                        textStyle = TextStyle(color = InkPrimary, fontSize = 13.sp),
-                        cursorBrush = SolidColor(KinetixCyan),
+                        textStyle = TextStyle(color = LocalKinetixColors.current.inkPrimary, fontSize = 13.sp),
+                        cursorBrush = SolidColor(LocalKinetixColors.current.accentPrimary),
                         modifier =
                             Modifier
                                 .fillMaxWidth()
@@ -432,8 +426,11 @@ fun ObsidianColorPickerSheet(
                                             .background(
                                                 composeColorToCompose(preset),
                                                 RoundedCornerShape(8.dp),
-                                            ).border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
-                                            .clickable(role = Role.Button) { syncFromColor(preset) },
+                                            ).border(
+                                                1.dp,
+                                                LocalKinetixColors.current.dividerHairline,
+                                                RoundedCornerShape(8.dp),
+                                            ).clickable(role = Role.Button) { syncFromColor(preset) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -490,7 +487,7 @@ private fun PickerSlider(
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = label,
-            color = InkSecondary,
+            color = LocalKinetixColors.current.inkSecondary,
             fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -516,15 +513,24 @@ private fun PickerFooterButton(
         modifier =
             modifier
                 .defaultMinSize(minHeight = 44.dp)
-                .background(if (accent) KinetixCyan else ObsidianElevated, RoundedCornerShape(8.dp))
-                .border(1.dp, if (accent) KinetixCyan else ObsidianHairline, RoundedCornerShape(8.dp))
-                .clickable(role = Role.Button, onClick = onClick)
+                .background(
+                    if (accent) LocalKinetixColors.current.accentPrimary else LocalKinetixColors.current.surfaceControl,
+                    RoundedCornerShape(8.dp),
+                ).border(
+                    1.dp,
+                    if (accent) {
+                        LocalKinetixColors.current.accentPrimary
+                    } else {
+                        LocalKinetixColors.current.dividerHairline
+                    },
+                    RoundedCornerShape(8.dp),
+                ).clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (accent) KinetixOnCyan else InkPrimary,
+            color = if (accent) LocalKinetixColors.current.onAccent else LocalKinetixColors.current.inkPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,

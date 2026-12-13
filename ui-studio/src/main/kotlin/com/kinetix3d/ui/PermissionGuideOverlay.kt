@@ -46,7 +46,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -56,10 +55,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.StudioIcons
-
-/** Emerald status accent shared by the permission guide + hub (multi-theme token). */
-internal val PermissionEmerald = Color(0xFF10B981)
 
 /**
  * Root-leaf permission guide. Draw-phase animated (350 ms tween), parked at
@@ -126,7 +123,7 @@ fun PermissionGuideOverlay(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .background(LocalKinetixColors.current.scrimModal)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -293,7 +290,10 @@ private fun PermissionGuideCard(
                 Modifier
                     .fillMaxWidth()
                     .height(2.dp)
-                    .background(PermissionEmerald.copy(alpha = 0.7f), RoundedCornerShape(1.dp)),
+                    .background(
+                        LocalKinetixColors.current.semanticSuccess.copy(alpha = 0.7f),
+                        RoundedCornerShape(1.dp),
+                    ),
         )
     }
 }

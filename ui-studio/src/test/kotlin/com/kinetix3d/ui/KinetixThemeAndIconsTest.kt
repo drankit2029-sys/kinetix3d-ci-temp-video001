@@ -2,18 +2,9 @@ package com.kinetix3d.ui
 
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import com.kinetix3d.ui.theme.InkMuted
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixDanger
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianElevated
-import com.kinetix3d.ui.theme.ObsidianHairline
-import com.kinetix3d.ui.theme.ObsidianPanel
+import com.kinetix3d.ui.theme.CinemaTungstenPalette
+import com.kinetix3d.ui.theme.GraphiteMonoPalette
+import com.kinetix3d.ui.theme.ObsidianProPalette
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.sanitizeTelemetryDisplayName
 import org.junit.Assert.assertEquals
@@ -22,7 +13,7 @@ import org.junit.Test
 
 class KinetixThemeAndIconsTest {
     @Test
-    fun `all 22 custom studio icons instantiate with 24dp viewport`() {
+    fun `all 23 custom studio icons instantiate with 24dp viewport`() {
         val icons: List<ImageVector> =
             listOf(
                 StudioIcons.Pause,
@@ -47,8 +38,9 @@ class KinetixThemeAndIconsTest {
                 StudioIcons.CpuChip,
                 StudioIcons.SkipPrevious,
                 StudioIcons.SkipNext,
+                StudioIcons.ChevronDown,
             )
-        assertEquals(22, icons.size)
+        assertEquals(23, icons.size)
         icons.forEach { icon ->
             assertEquals(24f, icon.viewportWidth, 0.01f)
             assertEquals(24f, icon.viewportHeight, 0.01f)
@@ -59,28 +51,31 @@ class KinetixThemeAndIconsTest {
     }
 
     @Test
-    fun `obsidian color tokens are non transparent`() {
-        val colors =
-            listOf(
-                ObsidianCanvas,
-                ObsidianPanel,
-                ObsidianCard,
-                ObsidianElevated,
-                ObsidianHairline,
-                KinetixCyan,
-                KinetixOnCyan,
-                KinetixAmber,
-                KinetixDanger,
-                InkPrimary,
-                InkSecondary,
-                InkMuted,
-            )
-        colors.forEach { c ->
-            assertTrue("alpha must be non-zero", c.alpha > 0f)
+    fun `all 3 curated theme palettes expose non transparent tokens`() {
+        val palettes = listOf(ObsidianProPalette, GraphiteMonoPalette, CinemaTungstenPalette)
+        palettes.forEach { palette ->
+            val colors =
+                listOf(
+                    palette.canvas,
+                    palette.surfaceChrome,
+                    palette.surfaceElevated,
+                    palette.surfaceControl,
+                    palette.dividerHairline,
+                    palette.accentPrimary,
+                    palette.onAccent,
+                    palette.semanticWarn,
+                    palette.semanticDanger,
+                    palette.inkPrimary,
+                    palette.inkSecondary,
+                    palette.inkMuted,
+                )
+            colors.forEach { c ->
+                assertTrue("${palette.id} alpha must be non-zero", c.alpha > 0f)
+            }
+            // basic contrast sanity: canvas is dark, ink is light
+            assertTrue("${palette.id} ink must be lighter than canvas", palette.inkPrimary.red > palette.canvas.red)
+            assertTrue("${palette.id} accent must be opaque", palette.accentPrimary.alpha == 1f)
         }
-        // basic contrast sanity: canvas is dark, ink is light
-        assertTrue(InkPrimary.red > ObsidianCanvas.red)
-        assertTrue(KinetixCyan.alpha == 1f)
     }
 
     @Test

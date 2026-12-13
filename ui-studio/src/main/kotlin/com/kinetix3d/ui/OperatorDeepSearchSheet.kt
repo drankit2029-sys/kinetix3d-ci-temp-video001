@@ -10,7 +10,7 @@
  * - Horizontally scrollable category filter bar (ObsidianSegmentedBar).
  * - Mode-aware result rows: operator name + matched-mode ObsidianPillBadge
  *   (e.g. "Blur" + "Bokeh DoF"); 1-tap onInsertOperator(schemaId, modeId?).
- * - ObsidianBottomSheet or side-panel hostable; zero Android Activity coupling.
+ * - StudioBottomSheet or side-panel hostable; zero Android Activity coupling.
  */
 
 package com.kinetix3d.ui
@@ -59,16 +59,11 @@ import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.OperatorCategory
 import com.kinetix3d.model.OperatorSearchHit
 import com.kinetix3d.model.OperatorSearchIndex
-import com.kinetix3d.ui.theme.InkMuted
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.ObsidianBottomSheet
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianHairline
-import com.kinetix3d.ui.theme.ObsidianPanel
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioBottomSheet
+import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioIcons
 
 /** Category filter; null = All. */
@@ -118,8 +113,8 @@ fun matchedModeLabel(hit: OperatorSearchHit): String? {
  * @param onInsertOperator (schemaId, modeId?) 1-tap
  * @param onDismiss dismiss; always emits onTextInputOrModalActiveChange(false)
  * @param onTextInputOrModalActiveChange true while sheet/field active, false on dismiss/dispose
- * @param visible ObsidianBottomSheet show flag; side-panel hosts can pass true
- * @param sheetHosted wrap in ObsidianBottomSheet; false = raw panel content
+ * @param visible StudioBottomSheet show flag; side-panel hosts can pass true
+ * @param sheetHosted wrap in StudioBottomSheet; false = raw panel content
  */
 @Composable
 fun OperatorDeepSearchSheet(
@@ -167,8 +162,8 @@ fun OperatorDeepSearchSheet(
                     Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 44.dp)
-                        .background(ObsidianCard, RoundedCornerShape(8.dp))
-                        .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
+                        .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
+                        .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -176,20 +171,25 @@ fun OperatorDeepSearchSheet(
                     Icon(
                         imageVector = StudioIcons.Search,
                         contentDescription = null,
-                        tint = InkSecondary,
+                        tint = LocalKinetixColors.current.inkSecondary,
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(8.dp))
                     Box(modifier = Modifier.fillMaxWidth()) {
                         if (query.isEmpty()) {
-                            Text("Search operators…", color = InkMuted, fontSize = 13.sp, maxLines = 1)
+                            Text(
+                                "Search operators…",
+                                color = LocalKinetixColors.current.inkMuted,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                            )
                         }
                         BasicTextField(
                             value = query,
                             onValueChange = { query = it },
                             singleLine = true,
-                            textStyle = TextStyle(color = InkPrimary, fontSize = 13.sp),
-                            cursorBrush = SolidColor(KinetixCyan),
+                            textStyle = TextStyle(color = LocalKinetixColors.current.inkPrimary, fontSize = 13.sp),
+                            cursorBrush = SolidColor(LocalKinetixColors.current.accentPrimary),
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
@@ -227,7 +227,7 @@ fun OperatorDeepSearchSheet(
                     item {
                         Text(
                             text = "No operators match \"$query\"",
-                            color = InkMuted,
+                            color = LocalKinetixColors.current.inkMuted,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
                         )
@@ -238,7 +238,7 @@ fun OperatorDeepSearchSheet(
     }
 
     if (sheetHosted) {
-        ObsidianBottomSheet(
+        StudioBottomSheet(
             show = visible,
             onDismiss = ::dismiss,
             title = title,
@@ -251,11 +251,11 @@ fun OperatorDeepSearchSheet(
             modifier =
                 modifier
                     .fillMaxWidth()
-                    .background(ObsidianPanel)
+                    .background(LocalKinetixColors.current.surfaceChrome)
                     .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(title, color = InkPrimary, fontWeight = FontWeight.SemiBold)
+            Text(title, color = LocalKinetixColors.current.inkPrimary, fontWeight = FontWeight.SemiBold)
             content()
             Spacer(Modifier.height(8.dp))
         }
@@ -268,7 +268,7 @@ private fun OperatorResultRow(
     onInsert: () -> Unit,
 ) {
     val modeLabel = matchedModeLabel(hit)
-    ObsidianCard(
+    StudioCard(
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -283,7 +283,7 @@ private fun OperatorResultRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = hit.schema.displayName,
-                    color = InkPrimary,
+                    color = LocalKinetixColors.current.inkPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -291,14 +291,14 @@ private fun OperatorResultRow(
                 )
                 Text(
                     text = hit.schema.category.name,
-                    color = InkSecondary,
+                    color = LocalKinetixColors.current.inkSecondary,
                     fontSize = 10.sp,
                     maxLines = 1,
                 )
             }
             if (modeLabel != null) {
                 // matched mode badge (e.g. Blur -> Bokeh DoF)
-                ObsidianPillBadge(text = modeLabel, statusColor = KinetixCyan)
+                ObsidianPillBadge(text = modeLabel, statusColor = LocalKinetixColors.current.accentPrimary)
             }
         }
     }

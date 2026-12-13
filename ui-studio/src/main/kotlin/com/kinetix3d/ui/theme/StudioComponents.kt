@@ -997,36 +997,3 @@ fun ObsidianDialog(
         dismissButton = dismissButton,
     )
 }
-
-// -------------------------------------------------------------------------
-// TEMPORARY WAVE 1-2 COMPILE BRIDGES (DELETED BY WS-D IN WAVE 3)
-// -------------------------------------------------------------------------
-@Deprecated("Use StudioCard")
-@Composable
-fun ObsidianCard(
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) = StudioCard(
-    modifier = modifier.fillMaxWidth(),
-    contentPadding = PaddingValues(10.dp),
-    content = content,
-)
-
-@Deprecated("Use StudioBottomSheet")
-@Composable
-fun ObsidianBottomSheet(
-    show: Boolean,
-    onDismiss: () -> Unit,
-    title: String,
-    sheetGesturesEnabled: Boolean = true,
-    shouldDismissOnBackPress: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit,
-) = StudioBottomSheet(
-    show = show,
-    onDismiss = onDismiss,
-    title = title,
-    sheetGesturesEnabled = sheetGesturesEnabled,
-    shouldDismissOnBackPress = shouldDismissOnBackPress,
-    content = content,
-)
-// -------------------------------------------------------------------------
