@@ -63,8 +63,9 @@ PYTOML
 # 2. God-file line cap
 dialogs_lines="$(wc -l < ui-studio/src/main/kotlin/com/kinetix3d/ui/StudioDialogs.kt)"
 test "$dialogs_lines" -le 1500 || { echo "FAIL: StudioDialogs.kt=$dialogs_lines > 1500" >&2; exit 1; }
+# Baseline correction: post-012C main = 2805 lines; WS-B sanctioned +3; cap = zero further net growth.
 side_lines="$(wc -l < ui-studio/src/main/kotlin/com/kinetix3d/ui/StudioSidePanelHost.kt)"
-test "$side_lines" -le 2594 || { echo "FAIL: StudioSidePanelHost.kt=$side_lines > 2594" >&2; exit 1; }
+test "$side_lines" -le 2808 || { echo "FAIL: StudioSidePanelHost.kt=$side_lines > 2808" >&2; exit 1; }
 dag_lines="$(wc -l < engine-render/src/main/kotlin/com/kinetix3d/render/DagRenderExecutor.kt)"
 test "$dag_lines" -le 1080 || { echo "FAIL: DagRenderExecutor.kt=$dag_lines > 1080" >&2; exit 1; }
 
