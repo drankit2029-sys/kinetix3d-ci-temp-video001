@@ -31,6 +31,10 @@ cleanup_phone() {
   adb -s "$PHONE" shell am force-stop "$PKG" >/dev/null 2>&1
   adb -s "$PHONE" shell "run-as $PKG sh -c 'find cache files/projects files/layouts -mindepth 1 -delete 2>/dev/null || true'" >/dev/null 2>&1
   adb -s "$PHONE" shell rm -f "/sdcard/Android/data/$PKG/files/kinetix-test."* >/dev/null 2>&1
+  if [ -n "${FIXTURE_URI:-}" ]; then
+    adb -s "$PHONE" shell "content delete --uri '$FIXTURE_URI'" >/dev/null 2>&1
+  fi
+  adb -s "$PHONE" shell rm -rf "${FIXTURE_MEDIA_DIR:-/sdcard/Movies/KinetixTask012D}" >/dev/null 2>&1
   rm -f /tmp/kinetix-test-012d.* >/dev/null 2>&1
   if [ -n "${LEASE_ID:-}" ] && [ -x "$HOME/bin/resmgr" ]; then
     "$HOME/bin/resmgr" release --lease "$LEASE_ID" >/dev/null 2>&1 || true
@@ -72,55 +76,59 @@ for theme in obsidian_pro graphite_mono cinema_tungsten; do
 done
 
 
-# 2. Cold-start launch with deterministic latched fixture + autoplay + BSP telemetry
+# 2. Cold-start launch with deterministic MediaStore import + autoplay + BSP telemetry
 adb -s "$PHONE" shell am force-stop "$PKG"
 adb -s "$PHONE" shell "run-as $PKG sh -c 'find files/layouts -mindepth 1 -delete 2>/dev/null || true'"
 adb -s "$PHONE" logcat -c
-FIXTURE_ARGS=(--ez kinetix_autoload_test_fixture true)
-if [ -n "${VIDEO_FIXTURE_PATH:-}" ]; then
-  FIXTURE_ARGS=(--es kinetix_import_path "$VIDEO_FIXTURE_PATH" --ez kinetix_autoload_test_fixture true)
+FIXTURE_MEDIA_DIR="/sdcard/Movies/KinetixTask012D"
+FIXTURE_REMOTE="$FIXTURE_MEDIA_DIR/kinetix-test-012d.mp4"
+FIXTURE_URI=""
+adb -s "$PHONE" shell mkdir -p "$FIXTURE_MEDIA_DIR"
+adb -s "$PHONE" shell rm -f "$FIXTURE_REMOTE" >/dev/null 2>&1 || true
+# Drop stale MediaStore rows for this fixture name so URI resolution is deterministic.
+for stale_id in $(adb -s "$PHONE" shell "content query --uri 'content://media/external/video/media' --projection _id:_display_name" 2>/dev/null | tr -d '\r' | grep 'kinetix-test-012d.mp4' | sed -n 's/.*_id=\([0-9][0-9]*\).*/\1/p' || true); do
+  adb -s "$PHONE" shell "content delete --uri 'content://media/external/video/media/$stale_id'" >/dev/null 2>&1 || true
+done
+if command -v ffmpeg >/dev/null 2>&1 && ffmpeg -y -f lavfi -i testsrc=duration=30:size=320x180:rate=30 -c:v libx264 -pix_fmt yuv420p -movflags +faststart /tmp/kinetix-test-012d.mp4 >/dev/null 2>&1; then
+  adb -s "$PHONE" push /tmp/kinetix-test-012d.mp4 "$FIXTURE_REMOTE" >/dev/null
 else
-  adb -s "$PHONE" shell mkdir -p "/sdcard/Android/data/$PKG/files"
-  adb -s "$PHONE" shell rm -f "/sdcard/Android/data/$PKG/files/kinetix-test."* >/dev/null 2>&1 || true
-  if command -v ffmpeg >/dev/null 2>&1 && ffmpeg -y -f lavfi -i testsrc=duration=30:size=320x180:rate=30 -c:v libx264 -pix_fmt yuv420p -movflags +faststart /tmp/kinetix-test-012d.mp4 >/dev/null 2>&1; then
-    adb -s "$PHONE" push /tmp/kinetix-test-012d.mp4 "/sdcard/Android/data/$PKG/files/kinetix-test.mp4" >/dev/null
-  else
-    python3 - /tmp/kinetix-test-012d.png << 'EOF'
-import struct, sys, zlib
-
-
-w, h = 320, 180
-raw = bytearray()
-for y in range(h):
-    raw.append(0)
-    g = int((y * 255) / max(1, h - 1))
-    for x in range(w):
-        r = int((x * 255) / max(1, w - 1))
-        raw.extend((r, g, 128))
-
-
-def chunk(tag, data):
-    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-
-
-png = (
-    b"\x89PNG\r\n\x1a\n"
-    + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
-    + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
-    + chunk(b"IEND", b"")
-)
-with open(sys.argv[1], "wb") as fh:
-    fh.write(png)
-EOF
-    adb -s "$PHONE" push /tmp/kinetix-test-012d.png "/sdcard/Android/data/$PKG/files/kinetix-test.png" >/dev/null
-  fi
+  echo "FAIL: 30s testsrc mp4 generation failed (MediaStore import needs a video fixture)" >&2
+  exit 1
 fi
+if ! adb -s "$PHONE" shell content call --uri content://media/external/file --method scan_file --arg "$FIXTURE_REMOTE" >/dev/null 2>&1; then
+  adb -s "$PHONE" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$FIXTURE_REMOTE" >/dev/null 2>&1 || true
+fi
+resolve_phone_uri() {
+  local name="$1"
+  for _ in $(seq 1 15); do
+    local query found
+    query="$(adb -s "$PHONE" shell "content query --uri 'content://media/external/video/media' --projection _id:_display_name" 2>/dev/null | tr -d '\r' || true)"
+    found="$(python3 - "$name" "$query" <<'PY'
+import re, sys
+name, text = sys.argv[1], sys.argv[2]
+for line in text.splitlines():
+    if name in line:
+        m = re.search(r"_id=(\d+)", line)
+        if m:
+            print("content://media/external/video/media/" + m.group(1))
+            sys.exit(0)
+sys.exit(1)
+PY
+    )" && { printf '%s\n' "$found"; return 0; }
+    sleep 1
+  done
+  return 1
+}
+FIXTURE_URI="$(resolve_phone_uri kinetix-test-012d.mp4)" || { echo "FAIL: MediaStore URI for kinetix-test-012d.mp4 not resolved" >&2; exit 1; }
+echo "FIXTURE_READY uri=$FIXTURE_URI"
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
+  --grant-read-uri-permission -d "$FIXTURE_URI" -t "video/mp4" \
+  --es kinetix_import_uri "$FIXTURE_URI" \
+  --ez kinetix_autoplay true \
   --ez kinetix_bsp_reset true \
   --es kinetix_debug_theme obsidian_pro \
   --es kinetix_debug_lower_deck fx \
-  --ez kinetix_debug_autoplay true \
-  "${FIXTURE_ARGS[@]}"
+  --ez kinetix_debug_autoplay true
 sleep 2
 
 
@@ -277,8 +285,18 @@ test -n "$total_pss_kb" && test "$total_pss_kb" -lt "$MAX_PSS_KB" || { echo "FAI
 adb -s "$PHONE" shell am force-stop "$PKG"
 adb -s "$PHONE" shell "run-as $PKG sh -c 'find cache files/projects files/layouts -mindepth 1 -delete 2>/dev/null || true'"
 adb -s "$PHONE" shell rm -f "/sdcard/Android/data/$PKG/files/kinetix-test."* >/dev/null 2>&1 || true
+adb -s "$PHONE" shell rm -rf "/sdcard/Android/data/$PKG/files/proxies" "/sdcard/Android/data/$PKG/files/kinetix-import-*.mp4" >/dev/null 2>&1 || true
+if [ -n "${FIXTURE_URI:-}" ]; then
+  adb -s "$PHONE" shell "content delete --uri '$FIXTURE_URI'" >/dev/null 2>&1 || true
+fi
+adb -s "$PHONE" shell rm -rf "$FIXTURE_MEDIA_DIR" >/dev/null 2>&1 || true
+adb -s "$PHONE" shell content call --uri content://media/external/file --method scan_volume --arg external_primary >/dev/null 2>&1 || true
 residual="$(adb -s "$PHONE" shell "run-as $PKG sh -c 'find cache files/projects files/layouts -mindepth 1 2>/dev/null | wc -l'" | tr -dc '0-9')"
 test "${residual:-1}" = "0" || { echo "FAIL: Gate E residual files=$residual" >&2; exit 1; }
+media_residual="$(adb -s "$PHONE" shell "content query --uri 'content://media/external/video/media' --projection _display_name" 2>/dev/null | tr -d '\r' | grep -c 'kinetix-test-012d.mp4' || true)"
+test "${media_residual:-1}" = "0" || { echo "FAIL: Gate E MediaStore residual rows=$media_residual" >&2; exit 1; }
+fixture_residual="$(adb -s "$PHONE" shell "test -e '$FIXTURE_REMOTE' && echo 1 || echo 0" 2>/dev/null | tr -dc '0-9')"
+test "${fixture_residual:-1}" = "0" || { echo "FAIL: Gate E fixture file residual=$fixture_residual" >&2; exit 1; }
 
 
 echo "PASS: SM-M366B smoke complete — TOTAL PSS=${total_pss_kb} KB (< 380 MB), Gate E residual=0, shots=$OUT_DIR"
