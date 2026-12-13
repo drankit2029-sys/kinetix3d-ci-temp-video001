@@ -39,6 +39,10 @@ import com.kinetix3d.ui.StudioFocusMode
 import com.kinetix3d.ui.StudioWorkspaceMode
 import com.kinetix3d.ui.ViewportOverlayMode
 import com.kinetix3d.ui.emptyProjectState
+import com.kinetix3d.ui.workspace.WorkspaceBspController
+import com.kinetix3d.ui.workspace.WorkspaceFormFactor
+import com.kinetix3d.ui.workspace.WorkspacePaneType
+import com.kinetix3d.ui.workspace.allLeaves
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -69,10 +73,15 @@ data class AudioReactiveEnvelopes(
 class StudioStateHolder(
     initialProject: ProjectState = emptyProjectState(),
     initialMediaPath: String? = null,
+    initialFormFactor: WorkspaceFormFactor = WorkspaceFormFactor.STANDARD_PORTRAIT,
 ) {
     // ---- Non-delegated hot state (NEVER read in the root composition body) ----
     val playheadUsState: MutableLongState = mutableLongStateOf(0L)
     val splitFractionState: MutableFloatState = mutableFloatStateOf(0.5f)
+
+    // ---- TASK-012D BSP workspace controller (single SurfaceView arbiter) ----
+    val bspController = WorkspaceBspController(initialFormFactor)
+    val showSaveWorkspacePresetDialogState = mutableStateOf(false)
 
     // ---- Coordinators ----
     val playback = PlaybackCoordinator(playheadUsState)
@@ -193,6 +202,23 @@ class StudioStateHolder(
     val viewerSplitEnabled: Boolean get() = viewportOverlayModeState.value == ViewportOverlayMode.VIEWER_SPLIT
     val polygonPenEnabled: Boolean get() = viewportOverlayModeState.value == ViewportOverlayMode.POLYGON_PEN
     val stage3DCameraMode: Boolean get() = viewportOverlayModeState.value == ViewportOverlayMode.STAGE_3D_CAMERA
+
+    init {
+        // TASK-012D: BSP -> legacy workspace state bridges. Preview visibility parks
+        // the permanently mounted SurfaceView at 0x0 (surfaceDestroyed == 0) when the
+        // active tree has no VIEWPORT leaf; workspace mode stays Node Studio aware.
+        bspController.onPreviewVisibilityChanged = { visible ->
+            previewVisibleState.value = visible
+        }
+        bspController.onWorkspaceModeSync = {
+            val nodeStudioActive =
+                bspController.rootState.value
+                    .allLeaves()
+                    .any { it.type == WorkspacePaneType.NODE_STUDIO }
+            workspaceModeState.value =
+                if (nodeStudioActive) StudioWorkspaceMode.NODE_STUDIO else StudioWorkspaceMode.TIMELINE
+        }
+    }
 
     fun cancelBeatDetection() {
         beatDetectJob?.cancel()

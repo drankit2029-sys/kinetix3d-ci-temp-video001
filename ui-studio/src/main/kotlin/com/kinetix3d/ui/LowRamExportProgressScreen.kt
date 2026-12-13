@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.kinetix3d.media.ThermalThrottlePolicy
 import com.kinetix3d.platform.api.ThermalStatus
 import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioSurfaceClickable
 import com.kinetix3d.ui.theme.studioTimecodeStyle
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,8 +97,7 @@ fun LowRamExportProgressScreen(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceChrome, RoundedCornerShape(12.dp))
-                    .border(1.dp, colors.dividerHairline, RoundedCornerShape(12.dp))
+                    .background(colors.surfaceChrome, RoundedCornerShape(StudioShapeTokens.radiusMd))
                     .padding(20.dp)
                     .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -257,8 +258,8 @@ private fun LowRamActionButton(
                 .studioSurfaceClickable(
                     shape = RoundedCornerShape(10.dp),
                     containerColor = if (accent) colors.accentPrimary else colors.surfaceControl,
-                    borderWidth = 1.dp,
-                    borderColor = colors.dividerHairline,
+                    borderWidth = 0.dp,
+                    borderColor = Color.Transparent,
                     role = Role.Button,
                     onClick = onClick,
                 ).padding(vertical = 12.dp),
@@ -328,13 +329,13 @@ private fun LowRamProgressReadout(
             Modifier
                 .fillMaxWidth()
                 .height(6.dp)
-                .background(colors.dividerHairline, RoundedCornerShape(3.dp)),
+                .background(colors.dividerHairline, RoundedCornerShape(StudioShapeTokens.radiusSm)),
         ) {
             Box(
                 Modifier
                     .fillMaxWidth(progress)
                     .height(6.dp)
-                    .background(colors.accentPrimary, RoundedCornerShape(3.dp)),
+                    .background(colors.accentPrimary, RoundedCornerShape(StudioShapeTokens.radiusSm)),
             )
         }
         Row(
@@ -404,8 +405,8 @@ private fun CancelExportButton(
                 .studioSurfaceClickable(
                     shape = RoundedCornerShape(10.dp),
                     containerColor = colors.surfaceControl,
-                    borderWidth = 1.dp,
-                    borderColor = colors.dividerHairline,
+                    borderWidth = 0.dp,
+                    borderColor = Color.Transparent,
                     enabled = enabled,
                     role = Role.Button,
                     onClick = onCancel,

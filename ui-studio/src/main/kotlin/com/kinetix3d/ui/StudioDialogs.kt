@@ -135,10 +135,10 @@ import com.kinetix3d.render.glsl.GlslValidationResult
 import com.kinetix3d.ui.state.NodeGraphCoordinator
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
-import com.kinetix3d.ui.theme.ObsidianDialog
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioDialog
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioThemeId
 import kotlinx.collections.immutable.persistentListOf
@@ -220,11 +220,13 @@ internal const val CURVE_TAB = 5
 internal const val MASK_TAB = 6
 internal const val AUDIO_TAB = 7
 
-// COMPACT_PORTRAIT lower deck (Timeline | Trackpad | Curve)
+// COMPACT_PORTRAIT lower deck (Timeline | Trackpad | Curve | Mask | FX | Audio)
 internal const val LOWER_DECK_TIMELINE = 0
 internal const val LOWER_DECK_TRACKPAD = 1
 internal const val LOWER_DECK_CURVE = 2
 internal const val LOWER_DECK_MASK = 3
+internal const val LOWER_DECK_FX = 4
+internal const val LOWER_DECK_AUDIO = 5
 
 internal data class SidePanelTabSpec(
     val tabIds: List<Int>,
@@ -254,6 +256,18 @@ internal fun resolveEffectiveSidePanelTab(
 }
 
 internal fun usesOuterSidePanelScroll(effectiveTab: Int): Boolean = effectiveTab <= 3 || effectiveTab == AUDIO_TAB
+
+/**
+ * TASK-012D: single compact 3-tab bar for the INSPECTOR_FX BSP pane
+ * (FX & Color | Trackpad | Mask). [resolveSidePanelTabs] and
+ * [resolveEffectiveSidePanelTab] above stay byte-identical for the Wave P0
+ * integration invariants.
+ */
+internal fun resolveCompactFxSidePanelTabs(): SidePanelTabSpec =
+    SidePanelTabSpec(
+        tabIds = listOf(0, TRACKPAD_TAB, MASK_TAB),
+        tabTitles = listOf("FX & Color", "Trackpad", "Mask"),
+    )
 
 internal const val KEY_SEEK_STEP_US = 500_000L
 
@@ -532,7 +546,7 @@ internal fun StudioDialogHost(
 
     holder.showShortcutsState.value.let { show ->
         if (show) {
-            ObsidianDialog(
+            StudioDialog(
                 onDismissRequest = { holder.showShortcutsState.value = false },
                 title = { Text("Keyboard shortcuts") },
                 text = {
@@ -575,7 +589,7 @@ internal fun StudioDialogHost(
         }
     }
     if (holder.showMarkersState.value) {
-        ObsidianDialog(
+        StudioDialog(
             onDismissRequest = { holder.showMarkersState.value = false },
             title = { Text("Markers") },
             text = {
@@ -610,7 +624,7 @@ internal fun StudioDialogHost(
         )
     }
     if (holder.showMediaState.value) {
-        ObsidianDialog(
+        StudioDialog(
             onDismissRequest = { holder.showMediaState.value = false },
             title = { Text("Media pool") },
             text = {
@@ -744,7 +758,7 @@ internal fun StudioDialogHost(
     }
     val tagAsset = holder.tagAssetIdState.value?.let { timeline.demoState.mediaPool[it] }
     if (tagAsset != null) {
-        ObsidianDialog(
+        StudioDialog(
             onDismissRequest = { holder.tagAssetIdState.value = null },
             title = { Text("Tags · ${tagAsset.kind}") },
             text = {
@@ -809,7 +823,7 @@ internal fun StudioDialogHost(
         )
     }
     if (holder.showProjectsState.value) {
-        ObsidianDialog(
+        StudioDialog(
             onDismissRequest = { holder.showProjectsState.value = false },
             title = { Text("Projects") },
             text = {
@@ -981,7 +995,7 @@ internal fun StudioDialogHost(
         )
     }
     if (holder.showSettingsState.value) {
-        ObsidianDialog(
+        StudioDialog(
             onDismissRequest = { holder.showSettingsState.value = false },
             title = { Text("Project settings") },
             text = {
@@ -1214,7 +1228,7 @@ internal fun StudioDialogHost(
                 }.getOrElse { "Unable to load open source license notices." }
         }
         val maxBodyHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.50f).coerceIn(160.dp, 320.dp)
-        ObsidianDialog(
+        StudioDialog(
             onDismissRequest = { holder.showOssLicensesState.value = false },
             title = { Text("Open Source Licenses") },
             text = {
@@ -1277,65 +1291,14 @@ internal fun StudioDialogHost(
         }
     }
     // Phase 5D preset manager: KPRS .kpreset SAF import/export + all 8 BuiltInTransitions.all.
-    if (nodeGraph.showPresetManagerState.value) {
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .background(LocalKinetixColors.current.surfaceChrome),
-        ) {
-            Column(modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(12.dp)) {
-                PresetPackageManager(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    builtInPresets = com.kinetix3d.model.BuiltInTransitions.all,
-                    pendingImportBytes = nodeGraph.pendingKpresetImportBytesState.value,
-                    onApplyPreset = { bundle ->
-                        nodeGraph.applyPreset(bundle.graph)
-                        resolveFxTargetClipId(
-                            holder.timeline.demoState,
-                            holder.selectedClipIdState.value,
-                            activeClipProvider(),
-                        )?.let { clipId ->
-                            holder.timeline.updateClipNodeGraph(clipId, bundle.graph, "Preset applied")
-                        }
-                    },
-                    onExportPresetBytes = { bundle, bytes ->
-                        nodeGraph.kpresetExportBytesState.value = bytes
-                        nodeGraph.kpresetExportNameState.value = "${bundle.name}.kpreset"
-                        media.launchKpresetExport(nodeGraph.kpresetExportNameState.value)
-                    },
-                    onRequestImportBytes = { media.launchKpresetImport() },
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = { holder.showPresetShareSheetState.value = true },
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 44.dp),
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = LocalKinetixColors.current.surfaceElevated,
-                                contentColor = LocalKinetixColors.current.accentPrimary,
-                            ),
-                    ) {
-                        Text("Share / Import Card")
-                    }
-                    ObsidianIconButton(
-                        icon = StudioIcons.Close,
-                        contentDescription = "Close presets",
-                        onClick = { nodeGraph.showPresetManagerState.value = false },
-                        minTouchTarget = 48.dp,
-                        tint = LocalKinetixColors.current.inkSecondary,
-                    )
-                }
-            }
-        }
-    }
+    PresetManagerOverlayHost(
+        layoutMode = layoutMode,
+        show = nodeGraph.showPresetManagerState.value,
+        onDismiss = { nodeGraph.showPresetManagerState.value = false },
+        holder = holder,
+        nodeGraph = nodeGraph,
+        activeClipProvider = activeClipProvider,
+    )
     PresetShareCardSheet(
         visible = holder.showPresetShareSheetState.value,
         graph = effectiveNodeGraph,

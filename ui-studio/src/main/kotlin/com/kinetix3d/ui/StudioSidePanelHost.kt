@@ -42,12 +42,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -163,16 +164,17 @@ import com.kinetix3d.render.glsl.GlslValidationResult
 import com.kinetix3d.ui.state.NodeGraphCoordinator
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
-import com.kinetix3d.ui.theme.ObsidianDialog
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.StudioSliderTouchBox
 import com.kinetix3d.ui.theme.studioSurfaceClickable
 import com.kinetix3d.ui.theme.studioTactilePressScale
+import com.kinetix3d.ui.workspace.WorkspacePaneType
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.CancellationException
@@ -1175,12 +1177,10 @@ private fun TimingChip(
         modifier =
             Modifier
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (active) colors.accentPrimary else colors.surfaceElevated, RoundedCornerShape(8.dp))
-                .border(
-                    width = if (active) 2.dp else 1.dp,
-                    color = if (active) colors.accentPrimary else colors.dividerHairline,
-                    shape = RoundedCornerShape(8.dp),
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
+                .background(
+                    if (active) colors.accentPrimary else colors.surfaceElevated,
+                    RoundedCornerShape(StudioShapeTokens.radiusSm),
                 ).clickable(role = Role.Button, onClick = onClick)
                 .semantics {
                     this.contentDescription = contentDescription
@@ -1218,6 +1218,7 @@ private fun TimingChip(
 internal fun StudioSidePanel(
     modifier: Modifier,
     showDeckTabs: Boolean,
+    compactFxTabs: Boolean = false,
     holder: StudioStateHolder,
     layoutMode: StudioLayoutMode,
     deviceProfile: DeviceCapabilityProfile?,
@@ -1296,6 +1297,20 @@ internal fun StudioSidePanel(
                     itemContentDescriptions = listOf(null, "Trackpad", null),
                 )
             }
+        } else if (compactFxTabs) {
+            // TASK-012D: INSPECTOR_FX BSP pane renders one compact 3-tab bar
+            // (FX & Color | Trackpad | Mask), reclaiming ~68.dp above the fold.
+            val compactSpec = resolveCompactFxSidePanelTabs()
+            val currentTab = holder.sidePanelTabState.intValue
+            ObsidianSegmentedBar(
+                items = compactSpec.tabTitles,
+                selectedIndex = compactSpec.tabIds.indexOf(currentTab),
+                onSelect = { idx -> holder.sidePanelTabState.intValue = compactSpec.tabIds[idx] },
+                minTouchTarget = minTouchTarget.coerceAtLeast(36.dp),
+                modifier = Modifier.fillMaxWidth(),
+                equalWeight = true,
+                itemContentDescriptions = listOf("FX & Color", "Trackpad", "Mask"),
+            )
         } else {
             // 8 deck tabs in a ~280.dp rail overflow a single scrollable row (last tab
             // clipped at the edge); two equal-weight rows of 4 keep every label visible.
@@ -1948,7 +1963,11 @@ internal fun StudioSidePanel(
                         onClick = { holder.showShortcutsState.value = true },
                     ) { Text("Keys", fontSize = 11.sp) }
                     TextButton(
-                        onClick = { holder.showEqState.value = true },
+                        onClick = {
+                            if (!holder.bspController.togglePortraitBottomPane(WorkspacePaneType.AUDIO_MIXER)) {
+                                holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.AUDIO_MIXER)
+                            }
+                        },
                     ) { Text("EQ", fontSize = 11.sp) }
                     TextButton(
                         onClick = {
@@ -2077,37 +2096,33 @@ internal fun StudioBottomDock(
         }
 
         var showAddChooser by remember { mutableStateOf(false) }
-        DockAction("Add", StudioIcons.Filmstrip) {
-            showAddChooser = true
-        }
-        if (showAddChooser) {
-            com.kinetix3d.ui.theme.ObsidianDialog(
+        Box {
+            DockAction("Add", StudioIcons.Filmstrip) {
+                showAddChooser = true
+            }
+            DropdownMenu(
+                expanded = showAddChooser,
                 onDismissRequest = { showAddChooser = false },
-                title = { Text("Add", color = colors.inkPrimary) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = {
-                                showAddChooser = false
-                                holder.sidePanelTabState.intValue = 1
-                                holder.showPortraitSheetState.value = true
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Add Media", color = colors.inkPrimary) }
-                        TextButton(
-                            onClick = {
-                                showAddChooser = false
-                                TextClipFactory.appendTextClip(holder, holder.playheadUsState.longValue)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("+ Add Text", color = colors.accentPrimary) }
-                    }
-                },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = { showAddChooser = false }) { Text("Cancel", color = colors.inkSecondary) }
-                },
-            )
+                modifier =
+                    Modifier
+                        .widthIn(min = 180.dp, max = 240.dp)
+                        .background(colors.surfaceElevated),
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Add Media", color = colors.inkPrimary) },
+                    onClick = {
+                        showAddChooser = false
+                        holder.bspController.togglePortraitBottomPane(WorkspacePaneType.MEDIA_POOL)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("+ Add Text", color = colors.accentPrimary) },
+                    onClick = {
+                        showAddChooser = false
+                        TextClipFactory.appendTextClip(holder, holder.playheadUsState.longValue)
+                    },
+                )
+            }
         }
         DockAction("Split", StudioIcons.Scissors) {
             holder.selectedClipIdState.value?.let { timeline.splitClip(it, holder.playheadUsState.longValue) }
@@ -2119,10 +2134,10 @@ internal fun StudioBottomDock(
         }
         DockAction("FX", StudioIcons.Sliders) {
             holder.sidePanelTabState.intValue = 0
-            holder.showPortraitSheetState.value = true
+            holder.bspController.togglePortraitBottomPane(WorkspacePaneType.INSPECTOR_FX)
         }
         DockAction("Audio", StudioIcons.DetachAudio) {
-            holder.showEqState.value = true
+            holder.bspController.togglePortraitBottomPane(WorkspacePaneType.AUDIO_MIXER)
         }
     }
 }
@@ -2271,23 +2286,15 @@ internal fun BeatDetectionCard(
                 )
             }
         }
-        StudioSliderTouchBox(
-            minHeight = 48.dp,
-            modifier = Modifier.fillMaxWidth(),
-            scrubPointerModifier = Modifier,
-        ) {
-            Slider(
-                value = holder.beatSensitivityState.floatValue,
-                onValueChange = { holder.beatSensitivityState.floatValue = it },
-                valueRange = 0f..1f,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .semantics(mergeDescendants = true) { contentDescription = "Beat detection sensitivity" }
-                        .testTag("slider_beat_sensitivity"),
-            )
-        }
+        StudioCapsuleSlider(
+            label = "Beat sensitivity",
+            value = holder.beatSensitivityState.floatValue,
+            valueRange = 0f..1f,
+            formattedValue = "${(holder.beatSensitivityState.floatValue * 100).toInt()}%",
+            onValueChange = { holder.beatSensitivityState.floatValue = it },
+            onValueChangeFinished = {},
+            modifier = Modifier.fillMaxWidth().testTag("slider_beat_sensitivity"),
+        )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -2758,11 +2765,7 @@ private fun ColorLookRow(
                             .widthIn(min = 64.dp)
                             .clip(cardShape)
                             .background(if (selected) colors.accentSoft else colors.surfaceControl)
-                            .border(
-                                width = if (selected) 1.8.dp else 1.dp,
-                                color = if (selected) colors.accentPrimary else colors.dividerHairline,
-                                shape = cardShape,
-                            ).semantics {
+                            .semantics {
                                 contentDescription = "Color look: ${spec.label}"
                                 this.selected = selected
                                 stateDescription = if (selected) "Selected" else "Not selected"
@@ -2786,7 +2789,7 @@ private fun ColorLookRow(
                         Modifier
                             .widthIn(min = 64.dp)
                             .clip(cardShape)
-                            .border(1.dp, colors.dividerHairline, cardShape)
+                            .background(colors.surfaceControl)
                             .clickable(role = Role.Button) { onUndo() }
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,

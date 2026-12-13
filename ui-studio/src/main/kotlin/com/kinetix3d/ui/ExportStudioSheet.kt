@@ -12,11 +12,8 @@ package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,7 +21,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -47,7 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -57,7 +55,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.media.ThermalLevel
@@ -67,8 +64,11 @@ import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioBottomSheet
+import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioCard
+import com.kinetix3d.ui.theme.StudioDialog
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioSurfaceClickable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -356,11 +356,13 @@ fun ExportStudioSheet(
                         Spacer(Modifier.weight(1f))
                         ObsidianPillBadge(text = "${bitRateMbps.roundToInt()} Mbps")
                     }
-                    ObsidianValueSlider(
+                    StudioCapsuleSlider(
+                        label = "Bitrate",
                         value = bitRateMbps,
                         valueRange = 2f..60f,
+                        formattedValue = "${bitRateMbps.roundToInt()} Mbps",
                         onValueChange = { bitRateMbps = it },
-                        minTouchTarget = touchTarget,
+                        onValueChangeFinished = {},
                     )
                 }
             } else if (isAudio) {
@@ -452,7 +454,7 @@ fun ExportStudioSheet(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 560.dp)
+                        .heightIn(max = minOf(400.dp, (LocalConfiguration.current.screenHeightDp * 0.46f).dp))
                         .verticalScroll(rememberScrollState()),
             ) {
                 content()
@@ -473,14 +475,30 @@ fun ExportStudioSheet(
     }
 
     if (sheetHosted) {
-        StudioBottomSheet(
-            show = visible,
-            onDismiss = { if (!isExportRunning) onDismiss() },
-            title = "Export Studio",
-            sheetGesturesEnabled = !isExportRunning,
-            shouldDismissOnBackPress = !isExportRunning,
-        ) {
-            Box(modifier = modifier) { sheetContent() }
+        val phoneLayout =
+            layoutMode == StudioLayoutMode.COMPACT_PORTRAIT || layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE
+        if (phoneLayout) {
+            StudioBottomSheet(
+                show = visible,
+                onDismiss = { if (!isExportRunning) onDismiss() },
+                title = "Export Studio",
+                sheetGesturesEnabled = !isExportRunning,
+                shouldDismissOnBackPress = !isExportRunning,
+                maxHeightFraction = 0.55f,
+            ) {
+                Box(modifier = modifier) { sheetContent() }
+            }
+        } else if (visible) {
+            StudioDialog(
+                onDismissRequest = { if (!isExportRunning) onDismiss() },
+                title = { Text("Export Studio") },
+                text = {
+                    Box(modifier = modifier.fillMaxWidth()) { sheetContent() }
+                },
+                confirmButton = {
+                    TextButton(onClick = onDismiss, enabled = !isExportRunning) { Text("Close") }
+                },
+            )
         }
     } else {
         if (!visible) return
@@ -534,7 +552,7 @@ private fun ObsidianToggleRow(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = minTouchTarget)
                 .studioSurfaceClickable(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                     role = Role.Switch,
                     onClick = { onCheckedChange(!checked) },
                 ).padding(horizontal = 4.dp, vertical = 6.dp),
@@ -584,14 +602,14 @@ private fun ObsidianActionButton(
             modifier
                 .defaultMinSize(minHeight = minTouchTarget)
                 .studioSurfaceClickable(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                     containerColor = background,
-                    borderWidth = 1.dp,
+                    borderWidth = 0.dp,
                     borderColor =
                         when {
                             danger && enabled -> colors.semanticDanger
                             accent && enabled -> colors.accentPrimary
-                            else -> colors.dividerHairline
+                            else -> Color.Transparent
                         },
                     enabled = enabled,
                     role = Role.Button,
@@ -606,74 +624,6 @@ private fun ObsidianActionButton(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/**
- * Draggable Obsidian slider. Uses one awaitEachGesture so a simple press jumps
- * to the value and a drag tracks it; every change is consumed so the parent
- * bottom sheet never steals the gesture.
- */
-@Composable
-private fun ObsidianValueSlider(
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    minTouchTarget: Dp = 44.dp,
-) {
-    val colors = LocalKinetixColors.current
-    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
-    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-    BoxWithConstraints(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = minTouchTarget)
-                .pointerInput(valueRange) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-
-                        fun emit(x: Float) {
-                            val widthPx = size.width.coerceAtLeast(1).toFloat()
-                            val raw = valueRange.start + (x / widthPx).coerceIn(0f, 1f) * span
-                            onValueChange(raw.coerceIn(valueRange.start, valueRange.endInclusive))
-                        }
-                        emit(down.position.x)
-                        down.consume()
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull() ?: break
-                            if (!change.pressed) break
-                            emit(change.position.x)
-                            change.consume()
-                        }
-                    }
-                },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .background(colors.dividerHairline, RoundedCornerShape(2.dp)),
-        )
-        Box(
-            Modifier
-                .fillMaxWidth(fraction)
-                .height(4.dp)
-                .background(colors.accentPrimary, RoundedCornerShape(2.dp)),
-        )
-        Box(
-            Modifier
-                .offset {
-                    IntOffset(
-                        x = (maxWidth.toPx() * fraction - 7.dp.toPx()).roundToInt(),
-                        y = 0,
-                    )
-                }.size(14.dp)
-                .background(colors.accentPrimary, CircleShape),
         )
     }
 }
@@ -704,8 +654,8 @@ private fun ThermalWarningBanner(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .background(colors.semanticWarn.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
-                .border(1.dp, colors.semanticWarn, RoundedCornerShape(8.dp))
+                .background(colors.semanticWarn.copy(alpha = 0.14f), RoundedCornerShape(StudioShapeTokens.radiusMd))
+                .border(1.dp, colors.semanticWarn, RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .padding(horizontal = 8.dp, vertical = 6.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag("export_thermal_warning_banner"),
@@ -770,13 +720,13 @@ private fun ExportStatusLeaf(exportStateFlow: StateFlow<ExportState>) {
                     Modifier
                         .fillMaxWidth()
                         .height(3.dp)
-                        .background(colors.dividerHairline, RoundedCornerShape(2.dp)),
+                        .background(colors.dividerHairline, RoundedCornerShape(StudioShapeTokens.radiusSm)),
                 ) {
                     Box(
                         Modifier
                             .fillMaxWidth(current.progress.coerceIn(0f, 1f))
                             .height(3.dp)
-                            .background(colors.accentPrimary, RoundedCornerShape(2.dp)),
+                            .background(colors.accentPrimary, RoundedCornerShape(StudioShapeTokens.radiusSm)),
                     )
                 }
             }
@@ -923,8 +873,10 @@ private fun ExportCompletionCardLeaf(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .background(colors.semanticDanger.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .background(
+                                colors.semanticDanger.copy(alpha = 0.16f),
+                                RoundedCornerShape(StudioShapeTokens.radiusMd),
+                            ).padding(horizontal = 8.dp, vertical = 6.dp),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ObsidianActionButton(

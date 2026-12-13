@@ -29,8 +29,26 @@ object AdaptiveViewportLayoutMath {
      * to 1f. Medium foldable and expanded desktop intentionally ignore
      * [focusMode] (their vertical split is fixed; the side panel / media pool
      * rails stay pinned in the shells).
+     *
+     * [inlineInspectorActive] (TASK-012D) guarantees the Portrait live preview
+     * keeps >= 42% of the height when the lower BSP pane hosts the FX/Audio/3D
+     * inspector, while preserving the exact legacy weights otherwise.
      */
     fun weightsFor(
+        layoutMode: StudioLayoutMode,
+        focusMode: StudioFocusMode,
+        inlineInspectorActive: Boolean = false,
+    ): AdaptiveShellWeights {
+        val weights = balancedWeightsFor(layoutMode, focusMode)
+        if (!inlineInspectorActive || layoutMode != StudioLayoutMode.COMPACT_PORTRAIT) return weights
+        val clampedPreview = weights.previewHeightWeight.coerceAtLeast(0.42f)
+        return weights.copy(
+            previewHeightWeight = clampedPreview,
+            timelineHeightWeight = (1f - clampedPreview).coerceAtLeast(0f),
+        )
+    }
+
+    private fun balancedWeightsFor(
         layoutMode: StudioLayoutMode,
         focusMode: StudioFocusMode,
     ): AdaptiveShellWeights =

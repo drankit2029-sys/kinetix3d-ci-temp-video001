@@ -9,6 +9,7 @@
 package com.kinetix3d.ui
 
 import android.util.Log
+import android.view.SurfaceHolder
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -36,18 +37,22 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -63,15 +68,16 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -110,6 +116,7 @@ import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioDialog
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioMotion
 import com.kinetix3d.ui.theme.StudioShapeTokens
@@ -117,6 +124,8 @@ import com.kinetix3d.ui.theme.sanitizeTelemetryDisplayName
 import com.kinetix3d.ui.theme.studioMotionSpec
 import com.kinetix3d.ui.theme.studioSurfaceClickable
 import com.kinetix3d.ui.theme.studioTactilePressScale
+import com.kinetix3d.ui.workspace.WorkspacePaneType
+import com.kinetix3d.ui.workspace.sanitizeBspPresetName
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -206,8 +215,6 @@ internal fun StudioViewportContainer(
     val transientMutationManager = holder.nodeGraph.transientMutationManager
     val density = androidx.compose.ui.platform.LocalDensity.current.density
     val viewportWidth = (previewBounds.width / density).dp
-    val activeColorLook = detectActiveColorLookPreset(effectiveNodeGraph)
-    val showColorLookBadge = activeColorLook != null && viewportWidth >= 260.dp
     val activeCompForRect = holder.timeline.demoState.activeComposition()
     val letterboxRect =
         if (loupeContainerSize.width > 0f && loupeContainerSize.height > 0f) {
@@ -229,6 +236,9 @@ internal fun StudioViewportContainer(
     val currentPolygonPenEnabled by rememberUpdatedState(polygonPenEnabled)
     val currentViewportOverlayMode by rememberUpdatedState(viewportOverlayMode)
     val currentActiveClipIdProvider by rememberUpdatedState(activeClipIdProvider)
+    // Synchronous SurfaceHolder telemetry: surfaceCreated >= 1 / surfaceDestroyed == 0
+    // across BSP splits, swaps, joins, sash drags and resets (surface stays mounted).
+    val surfaceCallbackRef = remember { arrayOfNulls<SurfaceHolder.Callback>(1) }
     LaunchedEffect(polygonPenEnabled) {
         if (!polygonPenEnabled) holder.loupeActiveState.value = false
     }
@@ -278,9 +288,32 @@ internal fun StudioViewportContainer(
                     view.onSourceError = { err -> holder.mediaImport.mediaErrorState.value = err }
                     holder.renderViewState.value = view
                     view.setSourcePath(activeSourcePath)
+                    val callback =
+                        object : SurfaceHolder.Callback {
+                            override fun surfaceCreated(holder: SurfaceHolder) {
+                                runCatching { Log.i("KinetixRenderView", "event=surfaceCreated") }
+                            }
+
+                            override fun surfaceChanged(
+                                holder: SurfaceHolder,
+                                format: Int,
+                                width: Int,
+                                height: Int,
+                            ) {}
+
+                            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                runCatching { Log.i("KinetixRenderView", "event=surfaceDestroyed") }
+                            }
+                        }
+                    surfaceCallbackRef[0] = callback
+                    view.holder.addCallback(callback)
                 }
             },
             update = {},
+            onRelease = { view ->
+                surfaceCallbackRef[0]?.let { view.holder.removeCallback(it) }
+                surfaceCallbackRef[0] = null
+            },
             // CRITICAL: never clip this SurfaceView below API 33.
             modifier = Modifier.fillMaxSize(),
         )
@@ -299,7 +332,6 @@ internal fun StudioViewportContainer(
                         .align(Alignment.Center)
                         .padding(12.dp)
                         .background(colors.surfaceElevated, RoundedCornerShape(10.dp))
-                        .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -341,7 +373,6 @@ internal fun StudioViewportContainer(
                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(colors.surfaceControl, RoundedCornerShape(999.dp))
-                                .border(1.dp, colors.dividerHairline, RoundedCornerShape(999.dp))
                                 .clickable(role = Role.Button) { onClearBrokenSource() }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
@@ -373,7 +404,6 @@ internal fun StudioViewportContainer(
                             .align(Alignment.Center)
                             .padding(16.dp)
                             .background(colors.surfaceElevated.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
-                            .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -761,8 +791,7 @@ internal fun StudioViewportContainer(
             Box(
                 modifier =
                     Modifier
-                        .matchParentSize()
-                        .border(1.dp, colors.dividerHairline),
+                        .matchParentSize(),
             )
         }
         // TASK-012C Floating Frosted Viewport HUD + floating top-right Viewport options.
@@ -794,16 +823,14 @@ internal fun StudioViewportContainer(
                     modifier =
                         Modifier
                             .align(Alignment.TopStart)
-                            .padding(top = 9.dp, start = 9.dp, end = if (showColorLookBadge) 144.dp else 52.dp),
+                            .padding(top = 9.dp, start = 9.dp, end = 60.dp),
+                    onClick = { holder.showSettingsState.value = true },
                 )
                 Row(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 9.dp, end = 9.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 9.dp, end = 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (showColorLookBadge) {
-                        ActiveColorLookPill(label = activeColorLook!!)
-                    }
                     ViewportOptionsMenuButton(holder = holder)
                 }
             }
@@ -1030,25 +1057,18 @@ internal fun StudioTopBar(
             } else {
                 108.dp
             }
-        val fullTier = availableWidth >= 840.dp
+        val fullTier = availableWidth >= 900.dp
         val showSegmentedBar = availableWidth >= 660.dp && !isCompactLandscape
         val showSettings = fullTier
         val showInspector = isCompactPortrait && availableWidth >= 480.dp
         val showSearch = fullTier
         val showPresets = fullTier
-        // Audio Mixer stays omitted on COMPACT_LANDSCAPE (right-pane Audio segment there).
-        val showAudioMixer = fullTier && !isCompactLandscape
+        val showAudioMixer = fullTier
         val showLandscapeFx = isCompactLandscape && onToggleLandscapeFx != null
         // Redo folds into the Overflow menu when the bar cannot afford it.
         val showRedo = !ultraCompact && !(availableWidth < 412.dp && showThermalBadge)
-        val showOverflow =
-            !showSegmentedBar ||
-                !showSettings ||
-                !showSearch ||
-                !showPresets ||
-                (isCompactPortrait && !showInspector) ||
-                (!isCompactLandscape && !showAudioMixer) ||
-                !showRedo
+        // Always present: workspace presets / reset stay reachable on every form factor.
+        val showOverflow = true
         // Never below the 36.dp compact floor; 320.dp rows stay tappable.
         val iconTouchTarget = if (ultraCompact) 36.dp else minTouchTarget.coerceAtLeast(36.dp)
         val rowSpacing =
@@ -1220,7 +1240,11 @@ internal fun StudioTopBar(
                 ObsidianIconButton(
                     icon = StudioIcons.Sliders,
                     contentDescription = "Inspector",
-                    onClick = { holder.showPortraitSheetState.value = true },
+                    onClick = {
+                        if (!holder.bspController.togglePortraitBottomPane(WorkspacePaneType.INSPECTOR_FX)) {
+                            holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.INSPECTOR_FX)
+                        }
+                    },
                     minTouchTarget = iconTouchTarget,
                     tint = colors.inkSecondary,
                 )
@@ -1273,7 +1297,11 @@ internal fun StudioTopBar(
                 ObsidianIconButton(
                     icon = StudioIcons.DetachAudio,
                     contentDescription = "Audio Mixer",
-                    onClick = { holder.showEqState.value = true },
+                    onClick = {
+                        if (!holder.bspController.togglePortraitBottomPane(WorkspacePaneType.AUDIO_MIXER)) {
+                            holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.AUDIO_MIXER)
+                        }
+                    },
                     minTouchTarget = iconTouchTarget.coerceAtLeast(44.dp),
                     tint = colors.inkSecondary,
                 )
@@ -1318,7 +1346,11 @@ internal fun StudioTopBar(
                         minTouchTarget = iconTouchTarget,
                         tint = colors.inkSecondary,
                     )
-                    DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
+                    DropdownMenu(
+                        expanded = overflowOpen,
+                        onDismissRequest = { overflowOpen = false },
+                        modifier = Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.65f).dp),
+                    ) {
                         if (!showSettings) {
                             DropdownMenuItem(
                                 text = { Text("Settings", maxLines = 1) },
@@ -1333,7 +1365,12 @@ internal fun StudioTopBar(
                                 text = { Text("Inspector", maxLines = 1) },
                                 onClick = {
                                     overflowOpen = false
-                                    holder.showPortraitSheetState.value = true
+                                    if (!holder.bspController.togglePortraitBottomPane(
+                                            WorkspacePaneType.INSPECTOR_FX,
+                                        )
+                                    ) {
+                                        holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.INSPECTOR_FX)
+                                    }
                                 },
                             )
                         }
@@ -1381,15 +1418,64 @@ internal fun StudioTopBar(
                                 },
                             )
                         }
-                        if (!isCompactLandscape && !showAudioMixer) {
+                        if (!showAudioMixer) {
                             DropdownMenuItem(
                                 text = { Text("Audio Mixer", maxLines = 1) },
                                 onClick = {
                                     overflowOpen = false
-                                    holder.showEqState.value = true
+                                    if (!holder.bspController.togglePortraitBottomPane(WorkspacePaneType.AUDIO_MIXER)) {
+                                        holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.AUDIO_MIXER)
+                                    }
                                 },
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text("Save Workspace Preset…", maxLines = 1) },
+                            onClick = {
+                                overflowOpen = false
+                                holder.showSaveWorkspacePresetDialogState.value = true
+                            },
+                        )
+                        // Custom presets are read strictly inside this expanded menu content so
+                        // StudioTopBar and KinetixStudioApp stay KinetixRecomp == 0.
+                        val customPresets = holder.bspController.customPresetsState.value
+                        if (customPresets.isNotEmpty()) {
+                            Text(
+                                text = "WORKSPACE PRESETS",
+                                color = colors.inkMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                            customPresets.forEach { preset ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(preset.name, maxLines = 1) },
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            overflowOpen = false
+                                            holder.bspController.applyCustomPreset(preset.id)
+                                        },
+                                    )
+                                    ObsidianIconButton(
+                                        icon = StudioIcons.Delete,
+                                        contentDescription = "Delete workspace preset ${preset.name}",
+                                        onClick = { holder.bspController.deleteCustomPreset(preset.id) },
+                                        minTouchTarget = 36.dp,
+                                        tint = colors.inkSecondary,
+                                    )
+                                }
+                            }
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Reset Workspace Layout", maxLines = 1) },
+                            onClick = {
+                                overflowOpen = false
+                                holder.bspController.resetLayout()
+                            },
+                        )
                         if (!showRedo) {
                             DropdownMenuItem(
                                 text = { Text("Redo", maxLines = 1) },
@@ -1431,6 +1517,81 @@ internal fun StudioTopBar(
             }
         }
     }
+    if (holder.showSaveWorkspacePresetDialogState.value) {
+        SaveWorkspacePresetDialog(holder)
+    }
+}
+
+/**
+ * TASK-012D: isolated compact borderless OLED dialog for naming a custom
+ * workspace preset. Toggles textInputFocusedRawState so hardware shortcuts never
+ * fire while typing, disables Save for blank names and shows Overwrite on a
+ * case-insensitive name match.
+ */
+@Composable
+private fun SaveWorkspacePresetDialog(holder: StudioStateHolder) {
+    val colors = LocalKinetixColors.current
+    var name by remember { mutableStateOf("") }
+    val sanitized = sanitizeBspPresetName(name)
+    val overwrites =
+        holder.bspController.customPresetsState.value.any {
+            it.name.equals(sanitized, ignoreCase = true)
+        }
+    DisposableEffect(Unit) {
+        holder.textInputFocusedRawState.value = true
+        onDispose { holder.textInputFocusedRawState.value = false }
+    }
+    StudioDialog(
+        onDismissRequest = { holder.showSaveWorkspacePresetDialogState.value = false },
+        title = { Text("Save Workspace Preset") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BasicTextField(
+                    value = name,
+                    onValueChange = { name = it.take(64) },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.inkPrimary),
+                    cursorBrush = SolidColor(colors.accentPrimary),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .background(
+                                colors.surfaceControl,
+                                RoundedCornerShape(StudioShapeTokens.radiusSm),
+                            ).padding(horizontal = 10.dp, vertical = 12.dp)
+                            .semantics { contentDescription = "Workspace preset name" },
+                    decorationBox = { innerTextField ->
+                        Box {
+                            if (name.isEmpty()) {
+                                Text(
+                                    text = "Preset name",
+                                    color = colors.inkMuted,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
+                Text(
+                    text = "Saved for ${holder.bspController.formFactorState.value.name.lowercase(Locale.US)}",
+                    color = colors.inkSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = sanitized.isNotEmpty(),
+                onClick = {
+                    holder.bspController.saveCustomPreset(sanitized)
+                    holder.showSaveWorkspacePresetDialogState.value = false
+                },
+            ) { Text(if (overwrites) "Overwrite" else "Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = { holder.showSaveWorkspacePresetDialogState.value = false }) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable
@@ -1493,6 +1654,7 @@ internal fun TelemetryStatusPillLeaf(
     fpsProvider: () -> Int,
     isProxy: Boolean = false,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
     val colors = LocalKinetixColors.current
     val fps = fpsProvider()
@@ -1515,7 +1677,13 @@ internal fun TelemetryStatusPillLeaf(
                         cornerRadius = CornerRadius(r, r),
                         style = Stroke(width = 0.5.dp.toPx()),
                     )
-                }.semantics(mergeDescendants = true) { contentDescription = accessibilityLabel },
+                }.then(
+                    if (onClick != null) {
+                        Modifier.clickable(role = Role.Button, onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                ).semantics(mergeDescendants = true) { contentDescription = accessibilityLabel },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1651,12 +1819,8 @@ private fun FloatingViewportHud(
 ) {
     val colors = LocalKinetixColors.current
     val fontScale = LocalDensity.current.fontScale
-    val compactHudThreshold = (260f * fontScale.coerceAtLeast(1f)).dp
+    val compactHudThreshold = (288f * fontScale.coerceAtLeast(1f)).dp
     val compact = viewportWidth < compactHudThreshold
-    val hudSheenBrush =
-        remember(colors.glassBorder) {
-            Brush.verticalGradient(listOf(colors.glassBorder.copy(alpha = 0.08f), Color.Transparent))
-        }
     val isPlaying = holder.playback.isPlayingState.value
     val abActive = holder.viewportOverlayModeState.value == ViewportOverlayMode.VIEWER_SPLIT
     val maskActive = holder.viewportOverlayModeState.value == ViewportOverlayMode.POLYGON_PEN
@@ -1669,7 +1833,6 @@ private fun FloatingViewportHud(
                 .drawBehind {
                     val r = CornerRadius(size.height / 2f, size.height / 2f)
                     drawRoundRect(color = colors.glassSurface, cornerRadius = r)
-                    drawRoundRect(brush = hudSheenBrush, cornerRadius = r)
                     drawRoundRect(
                         color = colors.glassBorder,
                         cornerRadius = r,
@@ -1783,36 +1946,6 @@ private fun FloatingViewportHud(
                 }
             }
         }
-    }
-}
-
-/** Passive Active Color Look badge (glassSurface + 0.5.dp glassBorder, zero clickable). */
-@Composable
-private fun ActiveColorLookPill(
-    label: String,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalKinetixColors.current
-    val shape = RoundedCornerShape(StudioShapeTokens.radiusPill)
-    Box(
-        modifier =
-            modifier
-                .widthIn(max = 88.dp)
-                .clip(shape)
-                .background(colors.glassSurface)
-                .border(0.5.dp, colors.glassBorder, shape)
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-                .semantics(mergeDescendants = true) { contentDescription = "Active look: $label" },
-    ) {
-        Text(
-            text = label,
-            color = colors.inkPrimary,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
