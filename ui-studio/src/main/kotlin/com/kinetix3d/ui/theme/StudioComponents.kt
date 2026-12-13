@@ -1,67 +1,800 @@
 package com.kinetix3d.ui.theme
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.kinetix3d.render.RenderStats
-import java.util.Locale
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 @Composable
-fun ObsidianCard(
+fun StudioCard(
     modifier: Modifier = Modifier,
+    containerColor: Color = LocalKinetixColors.current.surfaceElevated,
+    shape: Shape = RoundedCornerShape(StudioShapeTokens.radiusLg),
+    contentPadding: PaddingValues = PaddingValues(12.dp),
+    onClick: (() -> Unit)? = null,
+    role: Role? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
-        modifier =
+    val baseModifier =
+        if (onClick != null) {
+            modifier.studioSurfaceClickable(
+                shape = shape,
+                containerColor = containerColor,
+                role = role,
+                onClick = onClick,
+            )
+        } else {
             modifier
-                .fillMaxWidth()
-                .background(ObsidianCard, RoundedCornerShape(10.dp))
-                .border(1.dp, ObsidianHairline, RoundedCornerShape(10.dp))
-                .padding(10.dp),
+                .clip(shape)
+                .background(containerColor, shape)
+        }
+    Column(
+        modifier = baseModifier.padding(contentPadding),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
     )
+}
+
+fun Modifier.studioSurfaceClickable(
+    shape: Shape,
+    containerColor: Color = Color.Unspecified,
+    borderWidth: Dp = 0.dp,
+    borderColor: Color = Color.Transparent,
+    minTouchW: Dp = 0.dp,
+    minTouchH: Dp = 0.dp,
+    enabled: Boolean = true,
+    role: Role? = null,
+    interactionSource: MutableInteractionSource? = null,
+    rippleColor: Color = Color.Unspecified,
+    innerH: Dp = 0.dp,
+    innerV: Dp = 0.dp,
+    onClick: () -> Unit,
+): Modifier {
+    val base =
+        this
+            .then(
+                if (minTouchW > 0.dp || minTouchH > 0.dp) {
+                    Modifier.defaultMinSize(minWidth = minTouchW, minHeight = minTouchH)
+                } else {
+                    Modifier
+                },
+            ).clip(shape) // 2. CLIP strictly BEFORE background/clickable
+            .then(
+                if (containerColor != Color.Unspecified) {
+                    Modifier.background(containerColor, shape)
+                } else {
+                    Modifier
+                },
+            ).then(
+                if (borderWidth > 0.dp) {
+                    Modifier.border(borderWidth, borderColor, shape)
+                } else {
+                    Modifier
+                },
+            ).clickable(
+                enabled = enabled,
+                role = role,
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = rippleColor),
+                onClick = onClick,
+            )
+    return if (innerH > 0.dp || innerV > 0.dp) {
+        base.padding(horizontal = innerH, vertical = innerV)
+    } else {
+        base
+    }
+}
+
+@Composable
+fun Modifier.studioTactilePressScale(interactionSource: InteractionSource): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scaleState =
+        animateFloatAsState(
+            targetValue = if (pressed) 0.965f else 1f,
+            animationSpec = studioMotionSpec(StudioMotion.tactilePressSpring()),
+            label = "studio_tactile_press_scale",
+        )
+    return this.graphicsLayer {
+        val s = scaleState.value
+        scaleX = s
+        scaleY = s
+    }
+}
+
+@Composable
+fun StudioSliderTouchBox(
+    minHeight: Dp = 48.dp,
+    modifier: Modifier = Modifier,
+    scrubPointerModifier: Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    // Explicitly non-clickable: expands vertical hit slop (4..6.dp top/bottom)
+    // without interfering with horizontal scrub or double-tap reset gestures.
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = minHeight)
+                .then(scrubPointerModifier),
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
+}
+
+@Composable
+fun StudioCapsuleSlider(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    formattedValue: String,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+    defaultValue: Float? = null,
+    enabled: Boolean = true,
+    onValueChangeCancelled: (() -> Unit)? = null,
+) {
+    val colors = LocalKinetixColors.current
+    val view = LocalView.current
+    val currentValue by rememberUpdatedState(value)
+    val currentOnChange by rememberUpdatedState(onValueChange)
+    val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
+    val currentOnCancelled by rememberUpdatedState(onValueChangeCancelled)
+    val detentValue = defaultValue ?: if (0f in valueRange) 0f else null
+    val fraction =
+        ((value - valueRange.start) / (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f))
+            .coerceIn(0f, 1f)
+    val capsuleShape = RoundedCornerShape(StudioShapeTokens.radiusSlider)
+    StudioSliderTouchBox(
+        minHeight = 48.dp,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "$label: $formattedValue"
+                    // NOTE: this Compose version has no Role.Slider (checked against the
+                    // ui-android 1.13.1 API surface); progressBarRangeInfo + setProgress
+                    // give TalkBack the adjustable-slider contract, matching Material3 Slider.
+                    progressBarRangeInfo = ProgressBarRangeInfo(value, valueRange)
+                    if (!enabled) {
+                        disabled()
+                    } else {
+                        setProgress { target ->
+                            val clamped = target.coerceIn(valueRange.start, valueRange.endInclusive)
+                            currentOnChange(clamped)
+                            currentOnFinished()
+                            true
+                        }
+                        if (defaultValue != null) {
+                            customActions =
+                                listOf(
+                                    CustomAccessibilityAction("Reset to default") {
+                                        val clamped = defaultValue.coerceIn(valueRange.start, valueRange.endInclusive)
+                                        currentOnChange(clamped)
+                                        currentOnFinished()
+                                        true
+                                    },
+                                )
+                        }
+                    }
+                },
+        // Single unified .pointerInput loop (never chained on the same LayoutNode, because
+        // PointerEventPass.Main dispatches bottom-up and an inner detectTapGestures would
+        // consume down before an outer drag detector).
+        scrubPointerModifier =
+            Modifier.pointerInput(enabled, defaultValue, detentValue, valueRange) {
+                if (!enabled) return@pointerInput
+                var lastTapUpMillis = 0L
+                var lastTapUpPos = Offset.Zero
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val downPos = down.position
+                    val preDragValue = currentValue
+                    var dragged = false
+                    var cancelled = false
+                    var lastCrossedSide: Int? =
+                        detentValue?.let { d ->
+                            when {
+                                currentValue < d -> -1
+                                currentValue > d -> 1
+                                else -> 0
+                            }
+                        }
+                    var upTimeMillis = 0L
+                    var upPos = downPos
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (change.isConsumed) {
+                                cancelled = true
+                            }
+                            upTimeMillis = change.uptimeMillis
+                            upPos = change.position
+                            break
+                        }
+                        val dx = kotlin.math.abs(change.position.x - downPos.x)
+                        val dy = kotlin.math.abs(change.position.y - downPos.y)
+                        if (!dragged) {
+                            if (dy > viewConfiguration.touchSlop && dx <= dy * 1.5f) {
+                                // Yield vertical scroll gesture cleanly to parent scrollable
+                                // (1.5f horizontal axis-lock ratio).
+                                lastTapUpMillis = 0L
+                                return@awaitEachGesture
+                            }
+                            if (dx > viewConfiguration.touchSlop && dx > dy * 1.5f) {
+                                dragged = true
+                            }
+                        }
+                        if (dragged) {
+                            change.consume()
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val nextFraction = (change.position.x / w).coerceIn(0f, 1f)
+                            val next =
+                                valueRange.start + nextFraction * (valueRange.endInclusive - valueRange.start)
+                            if (detentValue != null) {
+                                val nextSide =
+                                    when {
+                                        next < detentValue -> -1
+                                        next > detentValue -> 1
+                                        else -> 0
+                                    }
+                                val prevSide = lastCrossedSide
+                                val crossed =
+                                    prevSide != null &&
+                                        nextSide != prevSide &&
+                                        (nextSide == 0 || (prevSide != 0 && prevSide != nextSide))
+                                if (crossed) {
+                                    view.performHapticFeedback(
+                                        android.view.HapticFeedbackConstants.CLOCK_TICK,
+                                    )
+                                }
+                                lastCrossedSide = nextSide
+                            }
+                            currentOnChange(next)
+                        }
+                    }
+                    if (cancelled) {
+                        if (dragged) {
+                            currentOnChange(preDragValue)
+                            currentOnCancelled?.invoke()
+                        }
+                        lastTapUpMillis = 0L
+                    } else if (dragged) {
+                        lastTapUpMillis = 0L
+                        currentOnFinished()
+                    } else if (defaultValue != null) {
+                        val elapsed = upTimeMillis - lastTapUpMillis
+                        val tapDist = (upPos - lastTapUpPos).getDistance()
+                        if (lastTapUpMillis > 0L &&
+                            elapsed in 0L..viewConfiguration.doubleTapTimeoutMillis &&
+                            tapDist <= viewConfiguration.touchSlop * 2f
+                        ) {
+                            val clamped = defaultValue.coerceIn(valueRange.start, valueRange.endInclusive)
+                            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            currentOnChange(clamped)
+                            currentOnFinished()
+                            lastTapUpMillis = 0L
+                        } else {
+                            lastTapUpMillis = upTimeMillis
+                            lastTapUpPos = upPos
+                        }
+                    }
+                }
+            },
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(36.dp)
+                    .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+                    .clip(capsuleShape)
+                    .drawBehind {
+                        // Resting capsule uses surfaceElevated (UI-MOTION-BLUEPRINT-LOCKED.md:151) so
+                        // inkSecondary over accentSoft achieves 4.91:1 / 4.72:1 / 5.02:1 WCAG 2.1 AA
+                        // across all 3 themes.
+                        drawRect(color = colors.surfaceElevated, size = size)
+                        val fillW = size.width * fraction
+                        if (fillW > 0f) {
+                            drawRect(color = colors.accentSoft, topLeft = Offset.Zero, size = Size(fillW, size.height))
+                            val edgeW = 2.dp.toPx()
+                            drawRect(
+                                color = colors.accentPrimary,
+                                topLeft = Offset((fillW - edgeW).coerceAtLeast(0f), 0f),
+                                size = Size(edgeW, size.height),
+                            )
+                        }
+                    }.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = label,
+                modifier = Modifier.weight(1f),
+                color = colors.inkPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = formattedValue,
+                color = colors.inkSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+fun StudioBottomSheet(
+    show: Boolean,
+    onDismiss: () -> Unit,
+    title: String,
+    sheetGesturesEnabled: Boolean = true,
+    shouldDismissOnBackPress: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    // Full-screen Compose Dialog modal host replacing Material 3 ModalBottomSheet:
+    // 1) Guarantees full-screen modal containment even at non-root call sites (e.g. KinetixStudioApp.kt:1615).
+    // 2) Provides native OS window-level TalkBack focus trapping (underlying L0-L2 workspace is
+    //    traversal-hidden automatically).
+    // 3) Strictly honors LocalReduceMotion via studioMotionSpec(...) + snap() while staying mounted
+    //    through exit animation.
+    // 4) Caps sheet height at 88% of viewport so >= 12% tappable scrim band stays visible even for
+    //    fillMaxSize() content, and bridges child overscroll via NestedScrollConnection + a single
+    //    unified .pointerInput drag/tap-absorber.
+    val visibleState = remember { MutableTransitionState(false) }
+    val dragOffsetYState = remember { mutableFloatStateOf(0f) }
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val reduceMotion = LocalReduceMotion.current
+    val coroutineScope = rememberCoroutineScope()
+    val snapBackJobRef = remember { arrayOfNulls<Job>(1) }
+    val dismissThresholdPx = with(density) { 96.dp.toPx() }
+    val maxSheetHeight = (configuration.screenHeightDp * 0.88f).dp
+    val sheetNestedScrollConnection =
+        remember(dismissThresholdPx, reduceMotion) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    if (source == NestedScrollSource.UserInput &&
+                        dragOffsetYState.floatValue > 0f &&
+                        available.y < 0f
+                    ) {
+                        snapBackJobRef[0]?.cancel()
+                        val prev = dragOffsetYState.floatValue
+                        val next = (prev + available.y).coerceAtLeast(0f)
+                        dragOffsetYState.floatValue = next
+                        return Offset(0f, next - prev)
+                    }
+                    return Offset.Zero
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                        snapBackJobRef[0]?.cancel()
+                        dragOffsetYState.floatValue =
+                            (dragOffsetYState.floatValue + available.y).coerceAtLeast(0f)
+                        return Offset(0f, available.y)
+                    }
+                    return Offset.Zero
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (dragOffsetYState.floatValue > 0f) {
+                        snapBackJobRef[0]?.cancel()
+                        if (dragOffsetYState.floatValue > dismissThresholdPx || available.y > 1200f) {
+                            currentOnDismiss()
+                        } else {
+                            val job =
+                                coroutineScope.launch {
+                                    animate(
+                                        initialValue = dragOffsetYState.floatValue,
+                                        targetValue = 0f,
+                                        animationSpec =
+                                            if (reduceMotion) snap() else StudioMotion.spatialReflowSpring(),
+                                    ) { value, _ ->
+                                        dragOffsetYState.floatValue = value
+                                    }
+                                }
+                            snapBackJobRef[0] = job
+                            job.join()
+                        }
+                        return available
+                    }
+                    return Velocity.Zero
+                }
+            }
+        }
+    LaunchedEffect(show) {
+        if (show) {
+            snapBackJobRef[0]?.cancel()
+            dragOffsetYState.floatValue = 0f
+        }
+        visibleState.targetState = show
+    }
+    if (!show && !visibleState.currentState && visibleState.isIdle) return
+
+    Dialog(
+        onDismissRequest = {
+            if (shouldDismissOnBackPress) {
+                snapBackJobRef[0]?.cancel()
+                currentOnDismiss()
+            }
+        },
+        properties =
+            DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                dismissOnBackPress = shouldDismissOnBackPress,
+                dismissOnClickOutside = false,
+            ),
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .semantics { isTraversalGroup = true },
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            val colors = LocalKinetixColors.current
+            AnimatedVisibility(
+                visibleState = visibleState,
+                enter =
+                    fadeIn(
+                        studioMotionSpec(tween(StudioMotion.SHEET_IN_MS, easing = StudioMotion.EnterEasing)),
+                    ),
+                exit =
+                    fadeOut(
+                        studioMotionSpec(tween(StudioMotion.SHEET_OUT_MS, easing = StudioMotion.ExitEasing)),
+                    ),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .background(colors.scrimModal)
+                            .semantics {
+                                if (shouldDismissOnBackPress) {
+                                    contentDescription = "Dismiss $title"
+                                }
+                            }.clickable(
+                                enabled = shouldDismissOnBackPress,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    snapBackJobRef[0]?.cancel()
+                                    currentOnDismiss()
+                                },
+                            ),
+                )
+            }
+            AnimatedVisibility(
+                visibleState = visibleState,
+                enter =
+                    slideInVertically(
+                        animationSpec =
+                            studioMotionSpec(tween(StudioMotion.SHEET_IN_MS, easing = StudioMotion.EnterEasing)),
+                        initialOffsetY = { it },
+                    ),
+                exit =
+                    slideOutVertically(
+                        animationSpec =
+                            studioMotionSpec(tween(StudioMotion.SHEET_OUT_MS, easing = StudioMotion.ExitEasing)),
+                        targetOffsetY = { it },
+                    ),
+            ) {
+                val sheetShape =
+                    RoundedCornerShape(
+                        topStart = StudioShapeTokens.radiusXl,
+                        topEnd = StudioShapeTokens.radiusXl,
+                    )
+                Column(
+                    modifier =
+                        Modifier
+                            .widthIn(max = 640.dp)
+                            .fillMaxWidth()
+                            .heightIn(max = maxSheetHeight)
+                            .windowInsetsPadding(
+                                WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top),
+                            ).graphicsLayer { translationY = dragOffsetYState.floatValue }
+                            .clip(sheetShape)
+                            .background(colors.surfaceElevated, sheetShape)
+                            .imePadding()
+                            .navigationBarsPadding()
+                            .windowInsetsPadding(
+                                WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
+                            ).then(
+                                if (sheetGesturesEnabled) {
+                                    Modifier.nestedScroll(sheetNestedScrollConnection)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            // Single unified .pointerInput loop (zero chained .pointerInput on this LayoutNode):
+                            // On Main pass, children run first (bottom-up); unconsumed down/up on sheet background
+                            // is absorbed so taps never fall through to the scrim behind it, while downward drag
+                            // translates the sheet and dismisses past 96.dp (or springs back to 0f).
+                            .pointerInput(sheetGesturesEnabled, dismissThresholdPx, reduceMotion) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    snapBackJobRef[0]?.cancel()
+                                    if (down.isConsumed) return@awaitEachGesture
+                                    down.consume()
+                                    val downPos = down.position
+                                    var dragged = false
+                                    var cancelled = false
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) {
+                                            if (!dragged) {
+                                                change.consume()
+                                            }
+                                            break
+                                        }
+                                        if (!dragged && change.isConsumed) {
+                                            // Child scrollable claimed the drag; nestedScroll handles overscroll.
+                                            return@awaitEachGesture
+                                        }
+                                        if (sheetGesturesEnabled) {
+                                            val dx = kotlin.math.abs(change.position.x - downPos.x)
+                                            val dyTotal = change.position.y - downPos.y
+                                            if (!dragged && dyTotal > viewConfiguration.touchSlop && dyTotal > dx) {
+                                                dragged = true
+                                            }
+                                            if (dragged) {
+                                                val dy = change.position.y - change.previousPosition.y
+                                                change.consume()
+                                                dragOffsetYState.floatValue =
+                                                    (dragOffsetYState.floatValue + dy).coerceAtLeast(0f)
+                                            }
+                                        }
+                                    }
+                                    if (dragged) {
+                                        snapBackJobRef[0]?.cancel()
+                                        if (!cancelled && dragOffsetYState.floatValue > dismissThresholdPx) {
+                                            currentOnDismiss()
+                                        } else {
+                                            snapBackJobRef[0] =
+                                                coroutineScope.launch {
+                                                    animate(
+                                                        initialValue = dragOffsetYState.floatValue,
+                                                        targetValue = 0f,
+                                                        animationSpec =
+                                                            if (reduceMotion) {
+                                                                snap()
+                                                            } else {
+                                                                StudioMotion.spatialReflowSpring()
+                                                            },
+                                                    ) { value, _ ->
+                                                        dragOffsetYState.floatValue = value
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .padding(top = 6.dp, bottom = 4.dp)
+                                .width(36.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(colors.inkMuted),
+                    )
+                    Text(
+                        text = title,
+                        color = colors.inkPrimary,
+                        fontSize = 16.sp,
+                        lineHeight = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Box(
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            content()
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StudioSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val colors = LocalKinetixColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val trackColorState =
+        animateColorAsState(
+            targetValue = if (checked) colors.accentPrimary else colors.surfaceControl,
+            animationSpec = studioMotionSpec(tween(180, easing = StudioMotion.StandardEasing)),
+            label = "switchTrack",
+        )
+    val thumbColorState =
+        animateColorAsState(
+            targetValue = if (checked) colors.onAccent else colors.inkPrimary,
+            animationSpec = studioMotionSpec(tween(180, easing = StudioMotion.StandardEasing)),
+            label = "switchThumbColor",
+        )
+    val thumbOffsetState =
+        animateDpAsState(
+            targetValue = if (checked) 16.dp else 0.dp,
+            animationSpec = studioMotionSpec(tween(180, easing = StudioMotion.StandardEasing)),
+            label = "switchThumb",
+        )
+    Box(
+        modifier =
+            modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onValueChange = onCheckedChange,
+                ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(width = 36.dp, height = 20.dp)
+                    .clip(RoundedCornerShape(StudioShapeTokens.radiusPill))
+                    .drawBehind {
+                        drawRoundRect(
+                            color = trackColorState.value,
+                            cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+                        )
+                    }.indication(interactionSource, ripple(bounded = true))
+                    .padding(2.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(16.dp)
+                        .graphicsLayer { translationX = thumbOffsetState.value.toPx() }
+                        .clip(CircleShape)
+                        .drawBehind { drawCircle(color = thumbColorState.value) },
+            )
+        }
+    }
 }
 
 @Composable
@@ -73,13 +806,15 @@ fun ObsidianSegmentedBar(
     minTouchTarget: Dp = 44.dp,
     /** Equal-weight, non-scrolling cells so every label stays on-screen (Display 0 export). */
     equalWeight: Boolean = false,
+    itemContentDescriptions: List<String?> = emptyList(),
 ) {
+    val colors = LocalKinetixColors.current
     val verticalPadding = if (minTouchTarget < 40.dp) 4.dp else 8.dp
     Row(
         modifier =
             modifier
-                .background(Color(0xFF0D1016), RoundedCornerShape(8.dp))
-                .border(1.dp, ObsidianHairline, RoundedCornerShape(8.dp))
+                .background(colors.surfaceChrome, RoundedCornerShape(8.dp))
+                .border(1.dp, colors.dividerHairline, RoundedCornerShape(8.dp))
                 .padding(3.dp)
                 .then(if (equalWeight) Modifier else Modifier.horizontalScroll(rememberScrollState())),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -87,8 +822,16 @@ fun ObsidianSegmentedBar(
     ) {
         items.forEachIndexed { index, label ->
             val selected = index == selectedIndex
-            val bg = if (selected) ObsidianElevated else Color.Transparent
-            val fg = if (selected) KinetixCyan else InkSecondary
+            val bg = if (selected) colors.surfaceControl else Color.Transparent
+            val fg = if (selected) colors.accentPrimary else colors.inkSecondary
+            val itemHorizontalPadding =
+                if (equalWeight) {
+                    2.dp
+                } else if (minTouchTarget < 40.dp) {
+                    8.dp
+                } else {
+                    12.dp
+                }
             Box(
                 modifier =
                     Modifier
@@ -97,8 +840,14 @@ fun ObsidianSegmentedBar(
                         .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
                         .clip(RoundedCornerShape(6.dp))
                         .background(bg)
-                        .clickable(role = Role.Tab) { onSelect(index) }
-                        .padding(horizontal = if (equalWeight) 2.dp else 12.dp, vertical = verticalPadding),
+                        .semantics {
+                            this.selected = selected
+                            itemContentDescriptions.getOrNull(index)?.let { contentDescription = it }
+                        }.clickable(role = Role.Tab) { onSelect(index) }
+                        .padding(
+                            horizontal = itemHorizontalPadding,
+                            vertical = verticalPadding,
+                        ),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -128,10 +877,11 @@ fun ObsidianIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     minTouchTarget: Dp = 44.dp,
-    tint: Color = InkPrimary,
+    tint: Color = LocalKinetixColors.current.inkPrimary,
     enabled: Boolean = true,
 ) {
-    val actualTint = if (enabled) tint else InkMuted
+    val colors = LocalKinetixColors.current
+    val actualTint = if (enabled) tint else colors.inkMuted
     Box(
         modifier =
             modifier
@@ -157,11 +907,13 @@ fun ObsidianPillBadge(
     statusColor: Color? = null,
     onClick: (() -> Unit)? = null,
 ) {
-    val shape = RoundedCornerShape(999.dp)
+    val colors = LocalKinetixColors.current
+    val shape = RoundedCornerShape(StudioShapeTokens.radiusPill)
     val base =
         modifier
-            .background(Color(0xCC12151B), shape)
-            .border(1.dp, ObsidianHairline, shape)
+            .clip(shape) // Clip strictly before background/clickable so the ripple is contained.
+            .background(colors.glassSurface, shape)
+            .border(1.dp, colors.dividerHairline, shape)
             .padding(horizontal = 10.dp, vertical = 5.dp)
     val clickableMod = if (onClick != null) base.clickable(role = Role.Button, onClick = onClick) else base
     Row(
@@ -174,7 +926,7 @@ fun ObsidianPillBadge(
         }
         Text(
             text = text,
-            color = InkPrimary,
+            color = colors.inkPrimary,
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -203,6 +955,7 @@ fun PreviewTelemetryPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = LocalKinetixColors.current
     // Read stats strictly in this leaf scope so 4Hz updates don't recompose the app root.
     val stats = statsProvider()
     val fps = stats.fps.toInt().coerceAtLeast(0)
@@ -212,11 +965,11 @@ fun PreviewTelemetryPill(
         text = label,
         statusColor =
             if (fps >= 50) {
-                KinetixCyan
+                colors.accentPrimary
             } else if (fps > 0) {
-                KinetixAmber
+                colors.semanticWarn
             } else {
-                InkMuted
+                colors.inkMuted
             },
         onClick = onClick,
         modifier = modifier,
@@ -231,12 +984,13 @@ fun ObsidianDialog(
     confirmButton: @Composable () -> Unit,
     dismissButton: @Composable (() -> Unit)? = null,
 ) {
+    val colors = LocalKinetixColors.current
     AlertDialog(
         onDismissRequest = onDismissRequest,
-        containerColor = ObsidianPanel,
-        titleContentColor = InkPrimary,
-        textContentColor = InkSecondary,
-        iconContentColor = KinetixCyan,
+        containerColor = colors.surfaceChrome,
+        titleContentColor = colors.inkPrimary,
+        textContentColor = colors.inkSecondary,
+        iconContentColor = colors.accentPrimary,
         title = title,
         text = text,
         confirmButton = confirmButton,
@@ -244,7 +998,21 @@ fun ObsidianDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+// -------------------------------------------------------------------------
+// TEMPORARY WAVE 1-2 COMPILE BRIDGES (DELETED BY WS-D IN WAVE 3)
+// -------------------------------------------------------------------------
+@Deprecated("Use StudioCard")
+@Composable
+fun ObsidianCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) = StudioCard(
+    modifier = modifier.fillMaxWidth(),
+    contentPadding = PaddingValues(10.dp),
+    content = content,
+)
+
+@Deprecated("Use StudioBottomSheet")
 @Composable
 fun ObsidianBottomSheet(
     show: Boolean,
@@ -253,36 +1021,12 @@ fun ObsidianBottomSheet(
     sheetGesturesEnabled: Boolean = true,
     shouldDismissOnBackPress: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
-) {
-    if (!show) return
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        sheetGesturesEnabled = sheetGesturesEnabled,
-        properties =
-            androidx.compose.material3.ModalBottomSheetProperties(
-                shouldDismissOnBackPress = shouldDismissOnBackPress,
-            ),
-        containerColor = ObsidianPanel,
-        contentColor = InkPrimary,
-        dragHandle = {
-            Box(
-                Modifier
-                    .padding(top = 10.dp, bottom = 6.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .background(ObsidianHairline, RoundedCornerShape(2.dp)),
-            )
-        },
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(title, color = InkPrimary, fontWeight = FontWeight.SemiBold)
-            content()
-            Spacer(Modifier.height(16.dp))
-        }
-    }
-}
+) = StudioBottomSheet(
+    show = show,
+    onDismiss = onDismiss,
+    title = title,
+    sheetGesturesEnabled = sheetGesturesEnabled,
+    shouldDismissOnBackPress = shouldDismissOnBackPress,
+    content = content,
+)
+// -------------------------------------------------------------------------
