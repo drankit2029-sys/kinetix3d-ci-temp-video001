@@ -562,6 +562,12 @@ class MainActivity : ComponentActivity() {
         val runMotionTrack = intent.getStringExtra("kinetix_track_motion")
         val runSubjectMatte = intent.getBooleanExtra("kinetix_auto_cutout", false)
         val openFxSheet = intent.getBooleanExtra("kinetix_open_fx_sheet", false)
+        // TASK-012B: 5 isDebuggable-gated extras (blend/transition/reverse/freeze/timing-card).
+        val applyBlendMode = intent.getStringExtra("kinetix_apply_blend_mode")
+        val applyTransition = intent.getStringExtra("kinetix_apply_transition")
+        val toggleReverse = intent.getBooleanExtra("kinetix_toggle_reverse", false)
+        val insertFreeze = intent.getBooleanExtra("kinetix_insert_freeze", false)
+        val expandTimingCard = intent.getBooleanExtra("kinetix_expand_timing_card", false)
         val hasAny =
             importPath != null ||
                 autoPlay ||
@@ -593,7 +599,12 @@ class MainActivity : ComponentActivity() {
                 applyAudioReactivePreset != null ||
                 runMotionTrack != null ||
                 runSubjectMatte ||
-                openFxSheet
+                openFxSheet ||
+                applyBlendMode != null ||
+                applyTransition != null ||
+                toggleReverse ||
+                insertFreeze ||
+                expandTimingCard
         if (!hasAny) return null
         return DebugAutomationConfig(
             importPath = importPath,
@@ -627,6 +638,11 @@ class MainActivity : ComponentActivity() {
             runMotionTrack = runMotionTrack,
             runSubjectMatte = runSubjectMatte,
             openFxSheet = openFxSheet,
+            applyBlendMode = applyBlendMode,
+            applyTransition = applyTransition,
+            toggleReverse = toggleReverse,
+            insertFreeze = insertFreeze,
+            expandTimingCard = expandTimingCard,
             nonce = System.nanoTime(),
         )
     }

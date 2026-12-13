@@ -440,6 +440,8 @@ class OfflineAudioMixer(
     private val compressorReleaseSeconds: Float = 0.1f,
     private val outputLimit: Float = 0.98f,
     private val blockFrames: Int = OFFLINE_BLOCK_FRAMES,
+    /** Android context for SAF `content://` sources (null in pure-JVM tests). */
+    private val context: android.content.Context? = null,
 ) {
     // Deliberately decoupled from the hardware video DecoderPool
     // (DECISION-P0INT-CLOSURE Q2): the software AAC decoders created here
@@ -594,13 +596,14 @@ class OfflineAudioMixer(
     ) {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
+        var afd: android.content.res.AssetFileDescriptor? = null
         var diagNoTrack = false
         var diagNoMime = false
         var diagEmittedFrames = 0L
         var diagPeak = 0f
         var diagFailure: Throwable? = null
         try {
-            extractor.setDataSource(sourcePath)
+            afd = setExtractorDataSourceSaf(extractor, sourcePath, context)
             val track =
                 (0 until extractor.trackCount).firstOrNull { i ->
                     extractor
@@ -800,6 +803,7 @@ class OfflineAudioMixer(
             runCatching { decoder?.stop() }
             runCatching { decoder?.release() }
             runCatching { extractor.release() }
+            runCatching { afd?.close() }
         }
     }
 
@@ -827,7 +831,7 @@ class OfflineAudioMixer(
             StreamingMultiTrackMixer(
                 plan,
                 readerFactory = { entry ->
-                    MediaClipBlockReader(entry, boundedFirstFrameWait = true)
+                    MediaClipBlockReader(entry, boundedFirstFrameWait = true, context = context)
                 },
                 failOnDecoderOpenFailure = true,
             )

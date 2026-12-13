@@ -26,6 +26,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.kinetix3d.media.AndroidThermalMonitor
 import com.kinetix3d.media.AudioClipSource
+import com.kinetix3d.media.ClipAudioDuckingConfig
+import com.kinetix3d.media.ClipAudioDuckingStore
 import com.kinetix3d.media.ExportThermalProfile
 import com.kinetix3d.media.OfflineAudioMixer
 import com.kinetix3d.media.PtsIndexRepository
@@ -235,6 +237,17 @@ class ExportForegroundService : Service() {
                     kinetix?.proxyPreemptionController?.beginExportPreemption()
                     val snapshotProject = decodeSnapshotProject(request)
                     val project = snapshotProject ?: loadProjectState(request.projectId)
+                    val effectiveProjectId = request.projectId ?: project?.projectId
+                    val duckingByClipId =
+                        effectiveProjectId
+                            ?.let { pid ->
+                                withContext(Dispatchers.IO) {
+                                    ClipAudioDuckingStore.load(
+                                        File(File(applicationContext.applicationInfo.dataDir, "files"), "projects"),
+                                        pid,
+                                    )
+                                }
+                            }.orEmpty()
                     val projectSource =
                         when {
                             snapshotProject != null -> "snapshot"
@@ -244,7 +257,7 @@ class ExportForegroundService : Service() {
                     val audioClips = audioClipsFor(request, project)
                     val mixPlanForLog =
                         if (request.includeAudio && project != null) {
-                            TimelineAudioMixPlan.fromProjectState(project)
+                            TimelineAudioMixPlan.fromProjectState(project, duckingByClipId)
                         } else {
                             null
                         }
@@ -291,15 +304,29 @@ class ExportForegroundService : Service() {
                             ExportFormat.MP4_H264,
                             ExportFormat.MP4_HEVC,
                             ExportFormat.MP4_AV1,
-                            -> exportVideo(request, profile, output, kinetix, audioClips, project)
+                            -> {
+                                exportVideo(request, profile, output, kinetix, audioClips, project, duckingByClipId)
+                            }
 
-                            ExportFormat.WAV_STEM -> exportWavStem(request, output, audioClips, project)
+                            ExportFormat.WAV_STEM -> {
+                                exportWavStem(
+                                    request,
+                                    output,
+                                    audioClips,
+                                    project,
+                                    duckingByClipId,
+                                )
+                            }
 
                             ExportFormat.IMAGE_SEQUENCE_PNG,
                             ExportFormat.IMAGE_SEQUENCE_WEBP,
-                            -> exportImageSequence(request, output, profile, project)
+                            -> {
+                                exportImageSequence(request, output, profile, project)
+                            }
 
-                            ExportFormat.GIF -> exportGif(request, output, profile, project)
+                            ExportFormat.GIF -> {
+                                exportGif(request, output, profile, project)
+                            }
                         }
                     val api = PlatformApiProvider.create(this@ExportForegroundService, profile)
                     val uri =
@@ -369,6 +396,7 @@ class ExportForegroundService : Service() {
         kinetix: KinetixApplication?,
         audioClips: List<AudioClipSource>,
         project: ProjectState?,
+        duckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
     ): Int =
         withContext(Dispatchers.Default) {
             val preferred =
@@ -434,6 +462,15 @@ class ExportForegroundService : Service() {
                 val choice =
                     runCatching { ExportCodecSelector.select(codecRequest, probe) }
                         .getOrElse { ExportCodecSelector.select(codecRequest, AndroidEncoderProbe()) }
+                val builtPlan =
+                    ExportProjectPlanBuilder.build(
+                        project = project,
+                        fallbackSourcePath = request.sourcePath,
+                        startUs = request.startUs,
+                        durationUs = request.durationUs,
+                        includeAudio = request.includeAudio,
+                        duckingByClipId = duckingByClipId,
+                    )
                 val result =
                     HardwareExportSession(
                         sourcePath = request.sourcePath,
@@ -448,23 +485,21 @@ class ExportForegroundService : Service() {
                         mimeType = choice.mimeType,
                         bitRate = choice.bitrate,
                         decoderPool = kinetix?.decoderPool,
-                        audioClips = audioClips,
+                        multiClipPlan = builtPlan.multiClipPlan,
+                        audioClips = builtPlan.audioClips,
                         audioMixer =
-                            if (audioClips.isNotEmpty()) {
+                            if (builtPlan.mixPlan?.tracks?.any { it.clips.isNotEmpty() } == true ||
+                                builtPlan.audioClips.isNotEmpty()
+                            ) {
                                 // No decoderPool: audio software AAC is
                                 // decoupled from the video pool (Q2).
-                                OfflineAudioMixer()
+                                OfflineAudioMixer(context = applicationContext)
                             } else {
                                 null
                             },
                         rateControl = rateControl,
                         projectState = project,
-                        mixPlan =
-                            if (request.includeAudio && project != null) {
-                                TimelineAudioMixPlan.fromProjectState(project)
-                            } else {
-                                null
-                            },
+                        mixPlan = builtPlan.mixPlan,
                         quirks = exportQuirks,
                         ptsIndexRepository = ptsIndexRepository,
                     ).export(
@@ -493,13 +528,14 @@ class ExportForegroundService : Service() {
         output: File,
         audioClips: List<AudioClipSource>,
         project: ProjectState?,
+        duckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
     ): Int =
         withContext(Dispatchers.IO) {
-            val mixer = OfflineAudioMixer()
+            val mixer = OfflineAudioMixer(context = applicationContext)
             var writtenFrames = 0
             var lastWavProgressEmitMs = 0L
             WavStemWriter(output, sampleRate = 48_000, channels = 2, bitsPerSample = 16).use { writer ->
-                val plan = project?.let { TimelineAudioMixPlan.fromProjectState(it) }
+                val plan = project?.let { TimelineAudioMixPlan.fromProjectState(it, duckingByClipId) }
                 if (plan != null && plan.tracks.any { it.clips.isNotEmpty() }) {
                     // Shared StreamingMultiTrackMixer -> PCM16 bytes (16 KB buffered writes).
                     mixer.mixToPcmConsumer(

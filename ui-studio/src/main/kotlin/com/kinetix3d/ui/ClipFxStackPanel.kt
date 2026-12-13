@@ -14,11 +14,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -32,11 +35,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.media.ScheduledClip
+import com.kinetix3d.model.AudioClipPayload
+import com.kinetix3d.model.BlendMode
 import com.kinetix3d.model.Color4f
 import com.kinetix3d.model.KinetixOperatorCatalog
 import com.kinetix3d.model.NodeGraph
@@ -44,6 +54,7 @@ import com.kinetix3d.model.NodeGraphTopologyHelper
 import com.kinetix3d.model.ParamChannel
 import com.kinetix3d.model.StudioClipboardHelper
 import com.kinetix3d.model.TransientOverrideMap
+import com.kinetix3d.render.BlendModeMapper
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.InkPrimary
 import com.kinetix3d.ui.theme.InkSecondary
@@ -56,6 +67,7 @@ import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.StudioIcons
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ClipFxStackPanel(
     holder: StudioStateHolder,
@@ -70,6 +82,7 @@ fun ClipFxStackPanel(
     var pickerPreview by remember { mutableStateOf<((Color4f) -> Unit)?>(null) }
     var pickerCommit by remember { mutableStateOf<((Color4f) -> Unit)?>(null) }
     var expansionOverrides by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var blendExpanded by remember { mutableStateOf(false) }
 
     fun targetClipId(): String? =
         resolveFxTargetClipId(
@@ -293,6 +306,82 @@ fun ClipFxStackPanel(
                 }
             }
         }
+        val compNow = holder.timeline.demoState.activeComposition()
+        val blendClipId =
+            targetClipId()
+                ?: compNow.clips.values
+                    .firstOrNull { it.payload !is AudioClipPayload }
+                    ?.clipId
+        val blendClip = blendClipId?.let { compNow.clips[it] }
+        val activeBlend = blendClip?.blendMode ?: BlendMode.NORMAL
+        ObsidianCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .clickable(role = Role.Button) { blendExpanded = !blendExpanded }
+                        .semantics {
+                            contentDescription = "Blend mode: ${BlendModeMapper.displayLabel(activeBlend)}"
+                            stateDescription = if (blendExpanded) "Expanded" else "Collapsed"
+                        },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "Blend Mode: ${BlendModeMapper.displayLabel(activeBlend)}",
+                    color = InkPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (blendExpanded) "▾" else "▸",
+                    color = KinetixCyan,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                )
+            }
+            if (blendExpanded) {
+                if (blendClipId == null) {
+                    Text(
+                        text = "Select a clip to change blend mode",
+                        color = InkSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                    )
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BlendModeMapper.supportedModes.forEach { mode ->
+                        val isSelected = activeBlend.canonical() == mode.canonical()
+                        BlendModeChip(
+                            label = BlendModeMapper.displayLabel(mode),
+                            selected = isSelected,
+                            onClick = {
+                                val clipId = blendClipId
+                                if (clipId == null) {
+                                    holder.postStatusBanner("Select a video clip first")
+                                } else if (holder.timeline.setClipBlendMode(clipId, mode)) {
+                                    holder.timeline.demoState.activeComposition().clips[clipId]?.let { updatedClip ->
+                                        syncNodeGraphFromClip(holder.nodeGraph, updatedClip.nodeGraph)
+                                    }
+                                    holder.nodeGraph.compositeBlendModeState.intValue =
+                                        BlendModeMapper.toShaderMode(mode)
+                                    holder.postStatusBanner("Blend: ${BlendModeMapper.displayLabel(mode)}")
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
     }
 
     val commitCb = pickerCommit
@@ -312,6 +401,42 @@ fun ClipFxStackPanel(
             },
             onPreview = { picked -> pickerPreview?.invoke(picked) },
             onTextInputOrModalActiveChange = { holder.textInputFocusedRawState.value = it },
+        )
+    }
+}
+
+@Composable
+private fun BlendModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (selected) KinetixCyan else ObsidianElevated, RoundedCornerShape(8.dp))
+                .border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = if (selected) KinetixCyan else ObsidianHairline,
+                    shape = RoundedCornerShape(8.dp),
+                ).clickable(role = Role.Button, onClick = onClick)
+                .semantics {
+                    contentDescription = "Blend mode: $label"
+                    this.selected = selected
+                    stateDescription = if (selected) "Selected" else "Not selected"
+                }.padding(horizontal = 10.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (selected) "✓ $label" else label,
+            color = if (selected) KinetixOnCyan else InkPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            softWrap = true,
         )
     }
 }

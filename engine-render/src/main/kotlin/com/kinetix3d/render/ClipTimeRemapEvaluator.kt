@@ -45,20 +45,38 @@ object ClipTimeRemapEvaluator {
      */
     @Volatile private var cachedRamp: Pair<KeyframeCurve<Float>, SpeedRampIntegrator>? = null
 
-    fun evaluateSourcePtsUs(
-        clip: ClipNode,
+    /**
+     * Maps a timeline playhead inside `[timelineInUs, timelineOutUs]` to the
+     * original-source timestamp for a segment with source range
+     * `[sourceInUs, sourceOutUs]`, honouring ConstantRate / VelocityBezierCurve
+     * remaps and reversed playback. Shared by preview and export so both
+     * execute the exact same single source of truth.
+     *
+     * Freeze-frame fast path: a degenerate source range
+     * (`sourceOutUs <= sourceInUs`) always returns [sourceInUs], matching
+     * `ProjectState.kt:519 require(sourceOutUs >= sourceInUs)`.
+     */
+    fun evaluateSegmentSourcePtsUs(
+        timelineInUs: Long,
+        timelineOutUs: Long,
+        sourceInUs: Long,
+        sourceOutUs: Long,
+        timeRemap: TimeRemapSpec,
+        reversed: Boolean,
         playheadUs: Long,
     ): Long {
+        if (sourceOutUs <= sourceInUs) return sourceInUs
+        val durationUs = (timelineOutUs - timelineInUs).coerceAtLeast(1L)
         val progress =
-            ((playheadUs - clip.timelineInUs).toDouble() / clip.durationUs.coerceAtLeast(1L).toDouble())
+            ((playheadUs - timelineInUs).toDouble() / durationUs.toDouble())
                 .coerceIn(0.0, 1.0)
                 .toFloat()
-        val sourceSpanUs = (clip.sourceOutUs - clip.sourceInUs).coerceAtLeast(0L)
+        val sourceSpanUs = (sourceOutUs - sourceInUs).coerceAtLeast(0L)
         val mappedOffsetUs =
-            when (val remap = clip.timeRemap) {
+            when (val remap = timeRemap) {
                 is TimeRemapSpec.ConstantRate -> {
                     val safeRate = if (remap.rate.isFinite() && remap.rate > 0f) remap.rate.toDouble() else 1.0
-                    ((playheadUs - clip.timelineInUs).coerceAtLeast(0L) * safeRate)
+                    ((playheadUs - timelineInUs).coerceAtLeast(0L) * safeRate)
                         .toLong()
                         .coerceIn(0L, sourceSpanUs)
                 }
@@ -79,10 +97,24 @@ object ClipTimeRemapEvaluator {
                     }
                 }
             }
-        return if (clip.reversed) {
-            (clip.sourceOutUs - mappedOffsetUs).coerceIn(clip.sourceInUs, clip.sourceOutUs)
+        return if (reversed) {
+            (sourceOutUs - mappedOffsetUs).coerceIn(sourceInUs, sourceOutUs)
         } else {
-            (clip.sourceInUs + mappedOffsetUs).coerceIn(clip.sourceInUs, clip.sourceOutUs)
+            (sourceInUs + mappedOffsetUs).coerceIn(sourceInUs, sourceOutUs)
         }
     }
+
+    fun evaluateSourcePtsUs(
+        clip: ClipNode,
+        playheadUs: Long,
+    ): Long =
+        evaluateSegmentSourcePtsUs(
+            timelineInUs = clip.timelineInUs,
+            timelineOutUs = clip.timelineOutUs,
+            sourceInUs = clip.sourceInUs,
+            sourceOutUs = clip.sourceOutUs,
+            timeRemap = clip.timeRemap,
+            reversed = clip.reversed,
+            playheadUs = playheadUs,
+        )
 }

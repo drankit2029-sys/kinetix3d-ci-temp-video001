@@ -11,18 +11,26 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import com.kinetix3d.media.AudioDuckingRole
+import com.kinetix3d.media.ClipAudioDuckingConfig
+import com.kinetix3d.media.FadeCurveType
 import com.kinetix3d.model.AssetKind
+import com.kinetix3d.model.BlendMode
 import com.kinetix3d.model.ClipNode
+import com.kinetix3d.model.CompositionGraph
 import com.kinetix3d.model.CopiedFxStack
+import com.kinetix3d.model.CutTransition
 import com.kinetix3d.model.ExtractedAudioProjectHelper
 import com.kinetix3d.model.GraphNode
 import com.kinetix3d.model.KeyframeCurve
+import com.kinetix3d.model.MIN_CLIP_DURATION_US
 import com.kinetix3d.model.MediaAssetDescriptor
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeInput
 import com.kinetix3d.model.NodeSchemaIds
 import com.kinetix3d.model.ParamChannel
 import com.kinetix3d.model.PolygonShape
+import com.kinetix3d.model.PresetBundle
 import com.kinetix3d.model.ProjectEditor
 import com.kinetix3d.model.ProjectState
 import com.kinetix3d.model.StudioClipboardHelper
@@ -30,9 +38,23 @@ import com.kinetix3d.model.TrackType
 import com.kinetix3d.model.TransformBlock
 import com.kinetix3d.model.TransformEdgeMode
 import com.kinetix3d.model.TransientOverrideMap
+import com.kinetix3d.render.BlendModeMapper
+import com.kinetix3d.render.ClipTimeRemapEvaluator
 import com.kinetix3d.render.ClipTransformMath
 import com.kinetix3d.ui.CurveGraphBinding
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.toPersistentList
+import kotlin.math.abs
+
+/**
+ * TASK-012B WS-C lockstep undo entry: the timeline state and the sidecar
+ * [ClipAudioDuckingConfig] map are captured and restored together so Undo/Redo
+ * never desynchronises ducking metadata from the clips it belongs to.
+ */
+data class TimelineUndoEntry(
+    val state: ProjectState,
+    val duckingByClipId: Map<String, ClipAudioDuckingConfig>,
+)
 
 @Stable
 class TimelineEditCoordinator(
@@ -62,8 +84,14 @@ class TimelineEditCoordinator(
             demoStateState.value = value
         }
 
-    val undoStack = mutableStateListOf<ProjectState>()
-    val redoStack = mutableStateListOf<ProjectState>()
+    val undoStack = mutableStateListOf<TimelineUndoEntry>()
+    val redoStack = mutableStateListOf<TimelineUndoEntry>()
+
+    /**
+     * TASK-012B WS-C: sidecar fade-curve/sidechain metadata per clip id,
+     * persisted off the canonical [ProjectState] (never mutates ProjectState.kt).
+     */
+    val clipDuckingByClipIdState = mutableStateOf<Map<String, ClipAudioDuckingConfig>>(emptyMap())
 
     /** Persistence hook installed by the composition ((state, status message) -> Unit). */
     var onPersist: (ProjectState, String) -> Unit = { _, _ -> }
@@ -166,7 +194,7 @@ class TimelineEditCoordinator(
     fun applyEdit(updated: ProjectState) {
         if (updated != demoState) {
             lastUndoRedoSelectedClipId = null
-            undoStack.add(demoState)
+            undoStack.add(TimelineUndoEntry(demoState, clipDuckingByClipIdState.value))
             if (undoStack.size > UNDO_LIMIT) undoStack.removeAt(0)
             redoStack.clear()
             demoState = updated
@@ -176,33 +204,347 @@ class TimelineEditCoordinator(
     /** Records an in-progress gesture (trim/move) before it commits. */
     fun pushUndo(before: ProjectState) {
         lastUndoRedoSelectedClipId = null
-        undoStack.add(before)
+        undoStack.add(TimelineUndoEntry(before, clipDuckingByClipIdState.value))
         if (undoStack.size > UNDO_LIMIT) undoStack.removeAt(0)
         redoStack.clear()
+    }
+
+    /**
+     * TASK-012B WS-C: commits sidecar ducking metadata as one lockstep Undo
+     * entry. The canonical [ProjectState] is never mutated by ducking edits.
+     */
+    fun applyAudioDuckingEdit(
+        updated: Map<String, ClipAudioDuckingConfig>,
+        status: String,
+    ): Boolean {
+        lastUndoRedoSelectedClipId = null
+        undoStack.add(TimelineUndoEntry(demoState, clipDuckingByClipIdState.value))
+        if (undoStack.size > UNDO_LIMIT) undoStack.removeAt(0)
+        redoStack.clear()
+        clipDuckingByClipIdState.value = updated
+        onPersist(demoState, status)
+        return true
     }
 
     fun undo() {
         trimBefore = null
         moveBefore = null
         val previous = undoStack.removeLastOrNull() ?: return
-        redoStack.add(demoState)
-        demoState = previous
+        redoStack.add(TimelineUndoEntry(demoState, clipDuckingByClipIdState.value))
+        demoState = previous.state
+        clipDuckingByClipIdState.value = previous.duckingByClipId
         selectedClipIdState.value?.let { lastUndoRedoSelectedClipId = it }
         selectedClipIdState.value = null
-        onPersist(previous, "undo saved")
-        onUndoRedo(previous)
+        onPersist(previous.state, "undo saved")
+        onUndoRedo(previous.state)
     }
 
     fun redo() {
         trimBefore = null
         moveBefore = null
         val next = redoStack.removeLastOrNull() ?: return
-        undoStack.add(demoState)
-        demoState = next
+        undoStack.add(TimelineUndoEntry(demoState, clipDuckingByClipIdState.value))
+        demoState = next.state
+        clipDuckingByClipIdState.value = next.duckingByClipId
         selectedClipIdState.value?.let { lastUndoRedoSelectedClipId = it }
         selectedClipIdState.value = null
-        onPersist(next, "redo saved")
-        onUndoRedo(next)
+        onPersist(next.state, "redo saved")
+        onUndoRedo(next.state)
+    }
+
+    // ---------------- TASK-012B WS-C atomic 1-Undo creator mutators ----------------
+
+    /** Flips [clipId]'s reverse playback flag in one Undo entry. */
+    fun toggleReverseClip(clipId: String): Boolean {
+        val composition = demoState.activeComposition()
+        val clip = composition.clips[clipId] ?: return false
+        val updatedClip = clip.copy(reversed = !clip.reversed)
+        val updated = replaceClip(composition, updatedClip)
+        applyEdit(updated)
+        onPersist(updated, if (updatedClip.reversed) "clip reversed" else "clip forward")
+        return true
+    }
+
+    /**
+     * Inserts a freeze frame of [freezeDurationUs] at [playheadUs] in one atomic
+     * Undo commit, rippling downstream clips and retargeting the outgoing
+     * [CutTransition]. Boundary rules keep every created [ClipNode] strictly
+     * non-empty (`timelineOutUs > timelineInUs`, ProjectState.kt:517) and the
+     * freeze source range degenerate-but-valid (sourceInUs == sourceOutUs,
+     * ProjectState.kt:519). Returns the inserted freeze clip, or null when the
+     * clip is missing / the duration is non-positive.
+     */
+    fun insertFreezeFrame(
+        clipId: String,
+        playheadUs: Long,
+        freezeDurationUs: Long = 1_500_000L,
+    ): ClipNode? {
+        if (freezeDurationUs <= 0L) return null
+        val composition = demoState.activeComposition()
+        val clip = composition.clips[clipId] ?: return null
+        val splitPtsUs =
+            when {
+                playheadUs !in clip.timelineInUs..clip.timelineOutUs -> {
+                    (clip.timelineInUs + clip.timelineOutUs) / 2L
+                }
+
+                clip.durationUs >= 2L * MIN_CLIP_DURATION_US -> {
+                    playheadUs.coerceIn(
+                        clip.timelineInUs + MIN_CLIP_DURATION_US,
+                        clip.timelineOutUs - MIN_CLIP_DURATION_US,
+                    )
+                }
+
+                else -> {
+                    playheadUs
+                }
+            }
+        val freezeSourceUs =
+            ClipTimeRemapEvaluator
+                .evaluateSourcePtsUs(clip, splitPtsUs)
+                .coerceIn(clip.sourceInUs, clip.sourceOutUs)
+        val hasLeft = splitPtsUs > clip.timelineInUs
+        val hasRight = splitPtsUs < clip.timelineOutUs
+        val freezeClipId = uniqueClipId(composition, "$clipId-freeze")
+        val rightClipId = if (hasRight) uniqueClipId(composition, "$clipId-b") else null
+        var clips = composition.clips
+        if (hasLeft) {
+            // Forward playback: the left half keeps [sourceIn, freezeSource].
+            // Reversed playback walks the source backwards, so the left half is
+            // the later source span [freezeSource, sourceOut] and the right half
+            // is [sourceIn, freezeSource] -- no frame jump at the split.
+            clips =
+                clips.putting(
+                    clipId,
+                    if (clip.reversed) {
+                        clip.copy(timelineOutUs = splitPtsUs, sourceInUs = freezeSourceUs)
+                    } else {
+                        clip.copy(timelineOutUs = splitPtsUs, sourceOutUs = freezeSourceUs)
+                    },
+                )
+        } else {
+            clips = clips.remove(clipId)
+        }
+        val freeze =
+            clip.copy(
+                clipId = freezeClipId,
+                timelineInUs = splitPtsUs,
+                timelineOutUs = splitPtsUs + freezeDurationUs,
+                sourceInUs = freezeSourceUs,
+                sourceOutUs = freezeSourceUs,
+            )
+        clips = clips.putting(freezeClipId, freeze)
+        if (rightClipId != null) {
+            clips =
+                clips.putting(
+                    rightClipId,
+                    if (clip.reversed) {
+                        clip.copy(
+                            clipId = rightClipId,
+                            timelineInUs = splitPtsUs + freezeDurationUs,
+                            timelineOutUs = clip.timelineOutUs + freezeDurationUs,
+                            sourceOutUs = freezeSourceUs,
+                        )
+                    } else {
+                        clip.copy(
+                            clipId = rightClipId,
+                            timelineInUs = splitPtsUs + freezeDurationUs,
+                            timelineOutUs = clip.timelineOutUs + freezeDurationUs,
+                            sourceInUs = freezeSourceUs,
+                        )
+                    },
+                )
+        }
+        // Ripple everything after the original clip so the freeze opens a gap
+        // instead of overlapping downstream material on the same track.
+        for (other in composition.clips.values) {
+            if (other.clipId == clipId || other.trackId != clip.trackId) continue
+            if (other.timelineInUs >= clip.timelineOutUs) {
+                clips =
+                    clips.putting(
+                        other.clipId,
+                        other.copy(
+                            timelineInUs = other.timelineInUs + freezeDurationUs,
+                            timelineOutUs = other.timelineOutUs + freezeDurationUs,
+                        ),
+                    )
+            }
+        }
+        val retargetTo = rightClipId ?: freezeClipId
+        val transitions =
+            composition.transitions
+                .mapNotNull { transition ->
+                    if (transition.outgoingClipId != clipId) {
+                        transition
+                    } else if (transition.incomingClipId == retargetTo) {
+                        null
+                    } else {
+                        transition.copy(outgoingClipId = retargetTo)
+                    }
+                }.toPersistentList()
+        val updatedComposition = composition.copy(clips = clips, transitions = transitions)
+        val updated =
+            demoState.copy(
+                compositions = demoState.compositions.putting(composition.compositionId, updatedComposition),
+            )
+        applyEdit(updated)
+        onPersist(updated, "freeze frame inserted")
+        return freeze
+    }
+
+    /**
+     * Sets [clipId]'s [BlendMode] and mirrors the shader mode onto any
+     * `kinetix.composite` node's `blendMode` param in one Undo commit.
+     */
+    fun setClipBlendMode(
+        clipId: String,
+        blendMode: BlendMode,
+    ): Boolean {
+        val composition = demoState.activeComposition()
+        val clip = composition.clips[clipId] ?: return false
+        val shaderMode = BlendModeMapper.toShaderMode(blendMode).toFloat()
+        var nodes = clip.nodeGraph.nodes
+        for (node in clip.nodeGraph.nodes.values) {
+            if (node.schemaId == "kinetix.composite") {
+                nodes =
+                    nodes.putting(
+                        node.nodeId,
+                        node.copy(params = node.params.putting("blendMode", ParamChannel.constant(shaderMode))),
+                    )
+            }
+        }
+        val updatedClip = clip.copy(blendMode = blendMode, nodeGraph = clip.nodeGraph.copy(nodes = nodes))
+        val updated = replaceClip(composition, updatedClip)
+        if (updated == demoState) return false
+        applyEdit(updated)
+        onPersist(updated, "blend mode saved")
+        return true
+    }
+
+    /**
+     * Upserts a [CutTransition] between two adjacent VIDEO clips on the same
+     * track in one Undo commit. Returns null when the pair is not adjacent, is
+     * not on a VIDEO track, or the shorter clip is a micro-clip.
+     */
+    fun applyCutTransition(
+        outgoingClipId: String,
+        incomingClipId: String,
+        preset: PresetBundle,
+        durationUs: Long = 500_000L,
+    ): CutTransition? {
+        if (outgoingClipId == incomingClipId) return null
+        val composition = demoState.activeComposition()
+        val outgoing = composition.clips[outgoingClipId] ?: return null
+        val incoming = composition.clips[incomingClipId] ?: return null
+        if (outgoing.trackId != incoming.trackId) return null
+        val track = composition.trackById(outgoing.trackId) ?: return null
+        if (track.type != TrackType.VIDEO) return null
+        if (abs(incoming.timelineInUs - outgoing.timelineOutUs) > ADJACENCY_TOLERANCE_US) return null
+        // Both sides must keep at least MIN_CLIP_DURATION_US outside the overlap.
+        val maxDur = minOf(outgoing.durationUs, incoming.durationUs) - MIN_CLIP_DURATION_US
+        if (maxDur <= 0L) return null
+        val transition =
+            CutTransition(
+                transitionId = "tr_${outgoingClipId}_$incomingClipId",
+                outgoingClipId = outgoingClipId,
+                incomingClipId = incomingClipId,
+                durationUs = durationUs.coerceIn(1L, maxDur),
+                progressCurve = KeyframeCurve.linear(),
+                nodeGraph = preset.graph,
+            )
+        val transitions =
+            (
+                composition.transitions.filterNot { it.transitionId == transition.transitionId } +
+                    transition
+            ).toPersistentList()
+        val updatedComposition = composition.copy(transitions = transitions)
+        val updated =
+            demoState.copy(
+                compositions = demoState.compositions.putting(composition.compositionId, updatedComposition),
+            )
+        applyEdit(updated)
+        onPersist(updated, "transition applied")
+        return transition
+    }
+
+    /** Toggles [trackId]'s mute flag in one Undo commit. */
+    fun toggleTrackMute(trackId: String): Boolean {
+        val composition = demoState.activeComposition()
+        val index = composition.tracks.indexOfFirst { it.trackId == trackId }
+        if (index < 0) return false
+        val track = composition.tracks[index]
+        val updatedTrack = track.copy(isMuted = !track.isMuted)
+        val updatedComposition = composition.copy(tracks = composition.tracks.set(index, updatedTrack))
+        val updated =
+            demoState.copy(
+                compositions = demoState.compositions.putting(composition.compositionId, updatedComposition),
+            )
+        applyEdit(updated)
+        onPersist(updated, if (updatedTrack.isMuted) "track muted" else "track unmuted")
+        return true
+    }
+
+    /** Toggles [trackId]'s solo flag in one Undo commit. */
+    fun toggleTrackSolo(trackId: String): Boolean {
+        val composition = demoState.activeComposition()
+        val index = composition.tracks.indexOfFirst { it.trackId == trackId }
+        if (index < 0) return false
+        val track = composition.tracks[index]
+        val updatedTrack = track.copy(isSolo = !track.isSolo)
+        val updatedComposition = composition.copy(tracks = composition.tracks.set(index, updatedTrack))
+        val updated =
+            demoState.copy(
+                compositions = demoState.compositions.putting(composition.compositionId, updatedComposition),
+            )
+        applyEdit(updated)
+        onPersist(updated, if (updatedTrack.isSolo) "track soloed" else "track unsoloed")
+        return true
+    }
+
+    /**
+     * Commits a clip's sidechain/fade-curve sidecar metadata through the
+     * lockstep ducking undo stack (zero [ProjectState] mutation).
+     */
+    fun setClipAudioDucking(
+        clipId: String,
+        fadeCurve: FadeCurveType,
+        duckingRole: AudioDuckingRole,
+        duckGainDb: Float = -12f,
+    ): Boolean {
+        if (clipId.isEmpty()) return false
+        if (!demoState.activeComposition().clips.containsKey(clipId)) return false
+        val config =
+            ClipAudioDuckingConfig(
+                fadeCurve = fadeCurve,
+                duckingRole = duckingRole,
+                duckGainDb = if (duckGainDb.isFinite()) duckGainDb.coerceIn(-36f, 0f) else -12f,
+            )
+        return applyAudioDuckingEdit(
+            clipDuckingByClipIdState.value + (clipId to config),
+            "audio ducking saved",
+        )
+    }
+
+    private fun replaceClip(
+        composition: CompositionGraph,
+        clip: ClipNode,
+    ): ProjectState =
+        demoState.copy(
+            compositions =
+                demoState.compositions.putting(
+                    composition.compositionId,
+                    composition.copy(clips = composition.clips.putting(clip.clipId, clip)),
+                ),
+        )
+
+    private fun uniqueClipId(
+        composition: CompositionGraph,
+        base: String,
+    ): String {
+        if (!composition.clips.containsKey(base)) return base
+        var index = 2
+        while (composition.clips.containsKey("$base-$index")) index++
+        return "$base-$index"
     }
 
     /**
@@ -765,5 +1107,8 @@ class TimelineEditCoordinator(
 
     companion object {
         const val UNDO_LIMIT = 50
+
+        /** Max gap (us) between two clips that still counts as an adjacent cut. */
+        private const val ADJACENCY_TOLERANCE_US = 50_000L
     }
 }

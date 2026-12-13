@@ -12,8 +12,13 @@ package com.kinetix3d.render.export
 import com.kinetix3d.media.AudioClipSource
 import com.kinetix3d.media.AudioSegment
 import com.kinetix3d.media.MultiClipAudioPlan
+import com.kinetix3d.model.BlendMode
 import com.kinetix3d.model.CutTransition
 import com.kinetix3d.model.HandlePolicy
+import com.kinetix3d.model.KeyframeCurve
+import com.kinetix3d.model.NodeGraph
+import com.kinetix3d.model.TimeRemapSpec
+import com.kinetix3d.render.ClipTimeRemapEvaluator
 
 /**
  * One original-source video clip placed on the export timeline.
@@ -38,6 +43,13 @@ data class ExportClipSource(
     val sourceHeight: Int = 0,
     /** Original (non-proxy) source path used for both video and audio. */
     val originalSourcePath: String = sourcePath,
+    /** Bottom-to-top V<n> Z-order (V1 = 1, V2 = 2, ...); 0 = unspecified. */
+    val trackOrder: Int = 0,
+    val timeRemap: TimeRemapSpec = TimeRemapSpec.ConstantRate(1f),
+    val nodeGraph: NodeGraph = NodeGraph(),
+    val blendMode: BlendMode = BlendMode.NORMAL,
+    /** Freeze frame: sourceInUs == sourceOutUs, always reads a single source frame. */
+    val isFreezeFrame: Boolean = false,
 ) {
     init {
         require(clipId.isNotBlank()) { "clipId must not be blank" }
@@ -51,7 +63,13 @@ data class ExportClipSource(
     val sourceLengthUs: Long get() = if (sourceOutUs > sourceInUs) sourceOutUs - sourceInUs else lengthUs
 
     /** Original-source effective source end (exclusive-ish), never proxy. */
-    val effectiveSourceOutUs: Long get() = if (sourceOutUs > sourceInUs) sourceOutUs else sourceInUs + sourceLengthUs
+    val effectiveSourceOutUs: Long
+        get() =
+            when {
+                isFreezeFrame -> sourceInUs
+                sourceOutUs > sourceInUs -> sourceOutUs
+                else -> sourceInUs + sourceLengthUs
+            }
 }
 
 /** One resolved video cut inside the export window. */
@@ -74,6 +92,18 @@ data class VideoSegment(
     val sourceHeight: Int,
     val reversed: Boolean,
     val trackId: String,
+    /** Bottom-to-top V<n> Z-order (V1 = 1, V2 = 2, ...); 0 = unspecified. */
+    val trackOrder: Int = 0,
+    /** Absolute clip timeline bounds (us) for time-remap evaluation. */
+    val clipTimelineInUs: Long = timelineStartUs,
+    val clipTimelineOutUs: Long = timelineEndUs,
+    /** Clip source bounds (us), ordered low..high, for time-remap evaluation. */
+    val clipSourceInUs: Long = minOf(sourceStartUs, sourceEndUs),
+    val clipSourceOutUs: Long = maxOf(sourceStartUs, sourceEndUs),
+    val timeRemap: TimeRemapSpec = TimeRemapSpec.ConstantRate(1f),
+    val nodeGraph: NodeGraph = NodeGraph(),
+    val blendMode: BlendMode = BlendMode.NORMAL,
+    val isFreezeFrame: Boolean = false,
 )
 
 /** A [CutTransition] overlap region inside the export window. */
@@ -95,6 +125,10 @@ data class TransitionOverlap(
     val alignment: Float,
     /** Progress curve sampled 0->1 across the overlap is applied downstream. */
     val durationUs: Long,
+    /** Transition preset graph (BuiltInTransitions) driving the compositor. */
+    val nodeGraph: NodeGraph = NodeGraph(),
+    /** User-authored progress curve; `KeyframeCurve.linear()` has no keyframes. */
+    val progressCurve: KeyframeCurve<Float> = KeyframeCurve.linear(),
 )
 
 /** Full multi-clip export plan for `[startUs, startUs + rangeUs]`. */
@@ -148,7 +182,12 @@ object MultiClipExportTimeline {
 
             val sourceStart: Long
             val sourceEnd: Long
-            if (clip.reversed) {
+            if (clip.isFreezeFrame) {
+                // Freeze frame: a single source frame, always in range even when
+                // a reversed freeze clip is clipped by the export window.
+                sourceStart = clip.sourceInUs
+                sourceEnd = clip.sourceInUs
+            } else if (clip.reversed) {
                 // Reversed: timeline start reads the END of the source range.
                 sourceStart = (effectiveOut - offsetIn).coerceAtMost(effectiveOut)
                 sourceEnd = (effectiveOut - offsetOut).coerceAtLeast(clip.sourceInUs)
@@ -157,8 +196,9 @@ object MultiClipExportTimeline {
                 sourceEnd = (clip.sourceInUs + offsetOut).coerceAtMost(effectiveOut)
             }
 
-            // Guard against a clip whose source range is degenerate.
-            if (sourceStart == sourceEnd && sourceLen <= 0L) continue
+            // Guard against a clip whose source range is degenerate (freeze frames
+            // are intentionally degenerate: sourceInUs == sourceOutUs).
+            if (sourceStart == sourceEnd && sourceLen <= 0L && !clip.isFreezeFrame) continue
 
             videoSegments.add(
                 VideoSegment(
@@ -174,6 +214,18 @@ object MultiClipExportTimeline {
                     sourceHeight = clip.sourceHeight,
                     reversed = clip.reversed,
                     trackId = clip.trackId,
+                    trackOrder = clip.trackOrder,
+                    clipTimelineInUs = clip.timelineInUs,
+                    clipTimelineOutUs = clip.timelineOutUs,
+                    // Full clip source bounds (not the window-clipped segment
+                    // range) so reversed playback evaluates identically to
+                    // preview at any export window offset.
+                    clipSourceInUs = clip.sourceInUs,
+                    clipSourceOutUs = clip.effectiveSourceOutUs,
+                    timeRemap = clip.timeRemap,
+                    nodeGraph = clip.nodeGraph,
+                    blendMode = clip.blendMode,
+                    isFreezeFrame = clip.isFreezeFrame,
                 ),
             )
         }
@@ -210,15 +262,18 @@ object MultiClipExportTimeline {
                     handlePolicy = t.handlePolicy,
                     alignment = align,
                     durationUs = t.durationUs,
+                    nodeGraph = t.nodeGraph,
+                    progressCurve = t.progressCurve,
                 ),
             )
         }
         transitionOverlaps.sortBy { it.timelineStartUs }
 
-        // Audio-sync segments (6A OfflineAudioMixer input). Original sources only.
+        // Audio-sync segments (6A OfflineAudioMixer input). Original sources only;
+        // freeze frames own no audio span.
         val audioClips =
             sorted
-                .filter { it.hasAudio }
+                .filter { it.hasAudio && !it.isFreezeFrame }
                 .map { clip ->
                     AudioClipSource(
                         clipId = clip.clipId,
@@ -254,31 +309,39 @@ object MultiClipExportTimeline {
     ): List<VideoSegment> {
         val active = ArrayList(plan.videoSegments.filter { outputUs in it.outputStartUs until it.outputEndUs })
         val transition =
-            plan.transitions.firstOrNull { outputUs in it.outputStartUs until it.outputEndUs } ?: return active
+            plan.transitions.firstOrNull { outputUs in it.outputStartUs until it.outputEndUs }
+                ?: return active.sortedWith(SEGMENT_Z_ORDER)
         for (segment in plan.videoSegments) {
             val participant = segment.clipId == transition.outgoingClipId || segment.clipId == transition.incomingClipId
             if (participant && active.none { it.clipId == segment.clipId }) active.add(segment)
         }
-        return active.sortedBy { it.timelineStartUs }
+        return active.sortedWith(SEGMENT_Z_ORDER)
     }
+
+    /** Deterministic bottom-to-top Z-order: V1 (trackOrder = 1) precedes V2. */
+    private val SEGMENT_Z_ORDER: Comparator<VideoSegment> =
+        compareBy<VideoSegment>({ it.trackOrder }, { it.timelineStartUs }, { it.clipId })
 
     /**
      * Original-source position (us) for [segment] at output time [outputUs]
-     * (relative to window start). Linear within the segment; reversed clips
-     * walk backwards. Clamped to the segment source range.
+     * (relative to window start). Delegates to [ClipTimeRemapEvaluator] so
+     * preview and export share one time-remap implementation; freeze frames
+     * always read their single source frame. Clamped to the segment source range.
      */
     fun sourcePtsUsAt(
         segment: VideoSegment,
         outputUs: Long,
     ): Long {
-        val span = segment.outputEndUs - segment.outputStartUs
-        if (span <= 0L) return segment.sourceStartUs
-        val t = (outputUs - segment.outputStartUs).coerceIn(0L, span)
-        val sourceSpan = segment.sourceEndUs - segment.sourceStartUs
-        val pts = segment.sourceStartUs + (t * sourceSpan) / span
-        return pts.coerceIn(
-            minOf(segment.sourceStartUs, segment.sourceEndUs),
-            maxOf(segment.sourceStartUs, segment.sourceEndUs),
+        if (segment.isFreezeFrame) return segment.clipSourceInUs
+        val absoluteTimelineUs = segment.timelineStartUs + (outputUs - segment.outputStartUs)
+        return ClipTimeRemapEvaluator.evaluateSegmentSourcePtsUs(
+            timelineInUs = segment.clipTimelineInUs,
+            timelineOutUs = segment.clipTimelineOutUs,
+            sourceInUs = segment.clipSourceInUs,
+            sourceOutUs = segment.clipSourceOutUs,
+            timeRemap = segment.timeRemap,
+            reversed = segment.reversed,
+            playheadUs = absoluteTimelineUs,
         )
     }
 }

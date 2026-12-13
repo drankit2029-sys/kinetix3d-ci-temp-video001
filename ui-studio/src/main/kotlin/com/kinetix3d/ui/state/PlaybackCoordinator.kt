@@ -7,11 +7,13 @@
 
 package com.kinetix3d.ui.state
 
+import android.content.Context
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import com.kinetix3d.media.AudioPlayback
+import com.kinetix3d.media.ClipAudioDuckingConfig
 import com.kinetix3d.media.TimelineAudioMixPlan
 import com.kinetix3d.media.TimelineAudioPlayback
 import com.kinetix3d.model.ProjectState
@@ -34,9 +36,21 @@ class PlaybackCoordinator(
     /** Multi-track preview engine (TASK-P0D §1.3); null until opened from ProjectState. */
     val timelineAudioState = mutableStateOf<TimelineAudioPlayback?>(null)
 
-    /** Open/replace the multi-track preview from the current project state. */
-    fun openTimelineAudio(state: ProjectState): TimelineAudioPlayback {
-        val playback = TimelineAudioPlayback(TimelineAudioMixPlan.fromProjectState(state))
+    /**
+     * Open/replace the multi-track preview from the current project state.
+     * [duckingByClipId] carries the sidecar fade-curve/sidechain metadata and
+     * [context] enables SAF `content://` sources (null in pure-JVM tests).
+     */
+    fun openTimelineAudio(
+        state: ProjectState,
+        context: Context? = null,
+        duckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
+    ): TimelineAudioPlayback {
+        val playback =
+            TimelineAudioPlayback(
+                TimelineAudioMixPlan.fromProjectState(state, duckingByClipId),
+                context,
+            )
         timelineAudioState.value?.close()
         timelineAudioState.value = playback
         return playback
@@ -103,9 +117,15 @@ class PlaybackCoordinator(
         clock.pause(nowNanos)
     }
 
-    /** Opens the audio source (original clip, never the video-only proxy). */
-    fun openAudioSource(sourcePath: String?): AudioPlayback? {
-        val playback = sourcePath?.let { AudioPlayback(it) }
+    /**
+     * Opens the audio source (original clip, never the video-only proxy).
+     * [context] is forwarded for SAF `content://` sources (null in pure-JVM tests).
+     */
+    fun openAudioSource(
+        sourcePath: String?,
+        context: Context? = null,
+    ): AudioPlayback? {
+        val playback = sourcePath?.let { AudioPlayback(it, context) }
         audioPlaybackState.value = playback
         return playback
     }

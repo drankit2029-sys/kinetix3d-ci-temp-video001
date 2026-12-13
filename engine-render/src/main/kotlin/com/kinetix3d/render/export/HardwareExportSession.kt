@@ -35,6 +35,8 @@ import com.kinetix3d.model.Stage3DAndSimSchemas
 import com.kinetix3d.model.TrackType
 import com.kinetix3d.model.TransformBlock
 import com.kinetix3d.model.VideoClipPayload
+import com.kinetix3d.render.BlendModeMapper
+import com.kinetix3d.render.CompositeKernel
 import com.kinetix3d.render.DagRenderExecutor
 import com.kinetix3d.render.EglCore
 import com.kinetix3d.render.ReferenceCountedFboPool
@@ -306,6 +308,8 @@ class HardwareExportSession(
         var pool: ReferenceCountedFboPool? = null
         var handoff: SequentialClipHandoff? = null
         var executor: DagRenderExecutor? = null
+        var secondaryExecutor: DagRenderExecutor? = null
+        var transitionCompositor: TransitionCompositor? = null
         var audioTask: AudioEncodeTask? = null
         var exportStage3dRef: Stage3DEngine? = null
         try {
@@ -322,7 +326,9 @@ class HardwareExportSession(
             target.parentFile?.mkdirs()
             val mediaMuxer = MediaMuxer(target.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer = mediaMuxer
-            val hasAudio = audioClips.isNotEmpty() && audioMixer != null
+            val hasAudio =
+                (mixPlan?.tracks?.any { it.clips.isNotEmpty() } == true || audioClips.isNotEmpty()) &&
+                    audioMixer != null
             val muxState = MuxState(mediaMuxer, expectVideo = true, expectAudio = hasAudio)
             if (hasAudio) {
                 audioTask = startAudioEncoder(mediaMuxer, muxState, rangeUs, isCancelled)
@@ -367,17 +373,43 @@ class HardwareExportSession(
                 )
             executor = dag
             check(dag.initialize()) { "DAG executor initialization failed" }
-            // A4: the plan must be built from the same graph rendered for the
-            // frame. The effective frame graph can switch between primary and
-            // overlay clip graphs as the playhead crosses clip boundaries, so
-            // cache one plan per graph instead of planning once from the
-            // constructor graph and rendering another graph (missing-node
-            // passes silently became no-ops).
-            var cachedFrameGraph: NodeGraph? = null
-            var cachedRenderPlan: RenderPlan? = null
+            val isTier3 = profile.tier == HardwareTier.TIER_3
+            // Dual-slot executor for Tier-1/2 compositing (secondarySlot as its
+            // only source). The injected Stage3D engine is shared, so
+            // ownsStage3dEngine == false and close() never destroys it.
+            val secondaryExecutorLocal =
+                if (!isTier3) {
+                    DagRenderExecutor(
+                        pool = fboPool,
+                        source = secondarySlot,
+                        overlaySource = null,
+                        eglCore = egl,
+                        profile = profile,
+                        quirks = quirks,
+                        injectedStage3dEngine = exportStage3d,
+                    )
+                } else {
+                    null
+                }
+            secondaryExecutor = secondaryExecutorLocal
+            if (secondaryExecutorLocal != null) {
+                check(secondaryExecutorLocal.initialize()) { "Secondary DAG executor initialization failed" }
+            }
+            val compositeKernelLocal = CompositeKernel()
+            val transitionCompositorLocal = TransitionCompositor(compositeKernelLocal)
+            transitionCompositor = transitionCompositorLocal
+            check(transitionCompositorLocal.initialize()) { "Transition compositor initialization failed" }
 
-            fun renderPlanFor(frameGraph: NodeGraph): RenderPlan {
-                cachedRenderPlan?.takeIf { cachedFrameGraph === frameGraph }?.let { return it }
+            // Per-clip RenderPlan cache: a segment never re-plans per frame. The
+            // effective graph is the segment's own graph when present, falling
+            // back to the resolved frame graph / session graph (A4).
+            val renderPlanCache = HashMap<String, Pair<NodeGraph, RenderPlan>>()
+
+            fun renderPlanFor(
+                segment: VideoSegment,
+                frameGraph: NodeGraph,
+            ): RenderPlan {
+                renderPlanCache[segment.clipId]?.takeIf { it.first === frameGraph }?.let { return it.second }
                 return DagRenderPlanner()
                     .plan(
                         graph = frameGraph,
@@ -386,9 +418,57 @@ class HardwareExportSession(
                         profile = profile,
                         export = true,
                     ).also {
-                        cachedFrameGraph = frameGraph
-                        cachedRenderPlan = it
+                        renderPlanCache[segment.clipId] = frameGraph to it
                     }
+            }
+
+            fun renderSegment(
+                segment: VideoSegment,
+                targetFboId: Int,
+                renderExecutor: DagRenderExecutor,
+                frameIndex: Int,
+                outputUs: Long,
+            ) {
+                val composition = projectState?.activeComposition()
+                val clipNode = composition?.clips?.get(segment.clipId)
+                val timelineUs = plan.startUs + outputUs
+                val sourcePtsUs = MultiClipExportTimeline.sourcePtsUsAt(segment, outputUs)
+                val renderParams =
+                    composition?.let {
+                        resolveExportRenderParams(
+                            composition = it,
+                            primaryClip = clipNode,
+                            timelineUs = timelineUs,
+                            overlayFallbackPtsUs = sourcePtsUs,
+                            fallbackGraph = graph,
+                        )
+                    }
+                val effectiveGraph =
+                    segment.nodeGraph.takeIf { it.nodes.isNotEmpty() }
+                        ?: renderParams?.frameGraph?.takeIf { it.nodes.containsKey(it.outputNodeId) }
+                        ?: graph
+                check(
+                    renderExecutor.render(
+                        plan = renderPlanFor(segment, effectiveGraph),
+                        graph = effectiveGraph,
+                        windowWidth = width,
+                        windowHeight = height,
+                        ptsUs = sourcePtsUs,
+                        playing = false,
+                        overlayPtsUs = sourcePtsUs,
+                        targetFboId = targetFboId,
+                        polygons = renderParams?.polygons ?: emptyMap(),
+                        export = true,
+                        clipTransform = renderParams?.clipTransform ?: TransformBlock(),
+                        activeClipId = renderParams?.activeClipId ?: segment.clipId,
+                        clipLocalPtsUs = renderParams?.clipLocalPtsUs ?: sourcePtsUs,
+                        overlayClipTransform = renderParams?.overlayClipTransform ?: TransformBlock(),
+                        overlayClipId = renderParams?.overlayClipId ?: "",
+                        overlayClipLocalPtsUs = renderParams?.overlayClipLocalPtsUs ?: sourcePtsUs,
+                    ),
+                ) {
+                    "DAG render failed at frame $frameIndex"
+                }
             }
             val info = MediaCodec.BufferInfo()
             for (frameIndex in 0 until frameCount) {
@@ -413,82 +493,169 @@ class HardwareExportSession(
                     onProgress((frameIndex + 1).toFloat() / frameCount)
                     continue
                 }
-                val transition = plan.transitions.any { outputUs in it.outputStartUs until it.outputEndUs }
-                val primary = active.firstOrNull { it.trackId.equals("V1", ignoreCase = true) } ?: active[0]
-                val composition = projectState?.activeComposition()
-                val primaryClipNode = composition?.clips?.get(primary.clipId)
-                val timelineUs = plan.startUs + outputUs
-                val primarySourcePtsUs = MultiClipExportTimeline.sourcePtsUsAt(primary, outputUs)
-                val prelimParams =
-                    composition?.let {
-                        resolveExportRenderParams(
-                            composition = it,
-                            primaryClip = primaryClipNode,
-                            timelineUs = timelineUs,
-                            overlayFallbackPtsUs = primarySourcePtsUs,
-                            fallbackGraph = graph,
-                        )
+                // Deterministic bottom-to-top Z-order: V1 base precedes V2 overlay.
+                val ordered =
+                    active.sortedWith(compareBy({ it.trackOrder }, { it.timelineStartUs }, { it.clipId }))
+                val activeTransition =
+                    plan.transitions.firstOrNull { outputUs in it.outputStartUs until it.outputEndUs }
+                val transitionPair =
+                    activeTransition?.let { cut ->
+                        val outgoing = plan.videoSegments.firstOrNull { it.clipId == cut.outgoingClipId }
+                        val incoming = plan.videoSegments.firstOrNull { it.clipId == cut.incomingClipId }
+                        if (outgoing != null && incoming != null) outgoing to incoming else null
                     }
-                val secondary: VideoSegment? =
-                    if (transition) {
-                        active.firstOrNull { it.clipId != primary.clipId }
+                val baseSegment = transitionPair?.first ?: ordered[0]
+                val overlaySegment =
+                    transitionPair?.second ?: if (activeTransition == null) ordered.getOrNull(1) else null
+                val needsSecondLayer = overlaySegment != null
+                sequential.setMaxForTier(profile.tier, transition = needsSecondLayer)
+
+                var outgoingHandle: ReferenceCountedFboPool.Handle? = null
+                var incomingHandle: ReferenceCountedFboPool.Handle? = null
+                try {
+                    if (needsSecondLayer) {
+                        outgoingHandle = fboPool.acquire(width, height)
+                        incomingHandle = fboPool.acquire(width, height)
+                    }
+                    val dualPass = needsSecondLayer && outgoingHandle != null && incomingHandle != null
+                    if (dualPass) {
+                        val outgoing = outgoingHandle!!
+                        val incoming = incomingHandle!!
+                        val overlay = overlaySegment!!
+                        if (isTier3) {
+                            // Tier-3: never lease slot(1) while slot(0) is held.
+                            // Sequential slot(0) release -> re-lease compositing.
+                            check(sequential.request(0, baseSegment.sourcePath)) {
+                                "Failed to open primary export decoder for ${baseSegment.clipId}"
+                            }
+                            renderSegment(baseSegment, outgoing.framebufferId, dag, frameIndex, outputUs)
+                            sequential.request(0, null)
+                            check(sequential.request(0, overlay.sourcePath)) {
+                                "Failed to open secondary export decoder for ${overlay.clipId}"
+                            }
+                            renderSegment(overlay, incoming.framebufferId, dag, frameIndex, outputUs)
+                        } else {
+                            check(sequential.request(0, baseSegment.sourcePath)) {
+                                "Failed to open primary export decoder for ${baseSegment.clipId}"
+                            }
+                            check(sequential.request(1, overlay.sourcePath)) {
+                                "Failed to open secondary export decoder for ${overlay.clipId}"
+                            }
+                            renderSegment(baseSegment, outgoing.framebufferId, dag, frameIndex, outputUs)
+                            renderSegment(
+                                overlay,
+                                incoming.framebufferId,
+                                checkNotNull(secondaryExecutorLocal) {
+                                    "Secondary DAG executor missing on Tier-1/2"
+                                },
+                                frameIndex,
+                                outputUs,
+                            )
+                        }
+                        if (activeTransition != null) {
+                            transitionCompositorLocal.composite(
+                                params = TransitionPlanEvaluator.evaluate(activeTransition, outputUs),
+                                outgoingTextureId = outgoing.textureId,
+                                incomingTextureId = incoming.textureId,
+                                targetFramebuffer = 0,
+                                width = width,
+                                height = height,
+                            )
+                        } else {
+                            compositeKernelLocal.render(
+                                baseTexture = outgoing.textureId,
+                                overlayTexture = incoming.textureId,
+                                outputFramebuffer = 0,
+                                width = width,
+                                height = height,
+                                opacity = 1f,
+                                overlayExternal = false,
+                                overlayMatrix = null,
+                                blendMode = BlendModeMapper.toShaderMode(overlay.blendMode),
+                                overlayPremultiplied = false,
+                            )
+                        }
                     } else {
-                        prelimParams
-                            ?.overlayClipId
-                            ?.takeIf { it.isNotEmpty() }
-                            ?.let { ovId -> active.firstOrNull { it.clipId == ovId && it.clipId != primary.clipId } }
-                    }
-                val allowSecondarySlot = profile.tier != HardwareTier.TIER_3
-                val activeSecondary = if (allowSecondarySlot) secondary else null
-                val needsSecondarySlot = transition || activeSecondary != null
-                sequential.setMaxForTier(profile.tier, needsSecondarySlot)
+                        // Legacy single-pass path (one active layer).
+                        val primary = ordered[0]
+                        val composition = projectState?.activeComposition()
+                        val primaryClipNode = composition?.clips?.get(primary.clipId)
+                        val timelineUs = plan.startUs + outputUs
+                        val primarySourcePtsUs = MultiClipExportTimeline.sourcePtsUsAt(primary, outputUs)
+                        val prelimParams =
+                            composition?.let {
+                                resolveExportRenderParams(
+                                    composition = it,
+                                    primaryClip = primaryClipNode,
+                                    timelineUs = timelineUs,
+                                    overlayFallbackPtsUs = primarySourcePtsUs,
+                                    fallbackGraph = graph,
+                                )
+                            }
+                        val secondary: VideoSegment? =
+                            prelimParams
+                                ?.overlayClipId
+                                ?.takeIf { it.isNotEmpty() }
+                                ?.let { ovId ->
+                                    active.firstOrNull { it.clipId == ovId && it.clipId != primary.clipId }
+                                }
+                        val activeSecondary = if (!isTier3) secondary else null
 
-                // Sequential handoff: outgoing decoders released before opening.
-                check(sequential.request(0, primary.sourcePath)) {
-                    "Failed to open primary export decoder for ${primary.clipId}"
-                }
-                if (activeSecondary != null) {
-                    check(sequential.request(1, activeSecondary.sourcePath)) {
-                        "Failed to open secondary export decoder for ${activeSecondary.clipId}"
-                    }
-                } else {
-                    sequential.request(1, null)
-                }
+                        // Sequential handoff: outgoing decoders released before opening.
+                        check(sequential.request(0, primary.sourcePath)) {
+                            "Failed to open primary export decoder for ${primary.clipId}"
+                        }
+                        if (!isTier3) {
+                            if (activeSecondary != null) {
+                                check(sequential.request(1, activeSecondary.sourcePath)) {
+                                    "Failed to open secondary export decoder for ${activeSecondary.clipId}"
+                                }
+                            } else {
+                                sequential.request(1, null)
+                            }
+                        }
 
-                val secondarySourcePtsUs = activeSecondary?.let { MultiClipExportTimeline.sourcePtsUsAt(it, outputUs) }
-                val renderParams =
-                    composition?.let {
-                        resolveExportRenderParams(
-                            composition = it,
-                            primaryClip = primaryClipNode,
-                            timelineUs = timelineUs,
-                            overlayFallbackPtsUs = secondarySourcePtsUs ?: primarySourcePtsUs,
-                            fallbackGraph = graph,
-                        )
+                        val secondarySourcePtsUs =
+                            activeSecondary?.let { MultiClipExportTimeline.sourcePtsUsAt(it, outputUs) }
+                        val renderParams =
+                            composition?.let {
+                                resolveExportRenderParams(
+                                    composition = it,
+                                    primaryClip = primaryClipNode,
+                                    timelineUs = timelineUs,
+                                    overlayFallbackPtsUs = secondarySourcePtsUs ?: primarySourcePtsUs,
+                                    fallbackGraph = graph,
+                                )
+                            }
+                        val frameGraph =
+                            renderParams?.frameGraph?.takeIf { it.nodes.containsKey(it.outputNodeId) } ?: graph
+                        check(
+                            dag.render(
+                                plan = renderPlanFor(primary, frameGraph),
+                                graph = frameGraph,
+                                windowWidth = width,
+                                windowHeight = height,
+                                ptsUs = primarySourcePtsUs,
+                                playing = false,
+                                overlayPtsUs = secondarySourcePtsUs ?: primarySourcePtsUs,
+                                polygons = renderParams?.polygons ?: emptyMap(),
+                                export = true,
+                                clipTransform = renderParams?.clipTransform ?: TransformBlock(),
+                                activeClipId = renderParams?.activeClipId ?: primary.clipId,
+                                clipLocalPtsUs = renderParams?.clipLocalPtsUs ?: primarySourcePtsUs,
+                                overlayClipTransform = renderParams?.overlayClipTransform ?: TransformBlock(),
+                                overlayClipId = renderParams?.overlayClipId ?: "",
+                                overlayClipLocalPtsUs =
+                                    renderParams?.overlayClipLocalPtsUs
+                                        ?: (secondarySourcePtsUs ?: primarySourcePtsUs),
+                            ),
+                        ) {
+                            "DAG render failed at frame $frameIndex"
+                        }
                     }
-                val frameGraph =
-                    renderParams?.frameGraph?.takeIf { it.nodes.containsKey(it.outputNodeId) } ?: graph
-                check(
-                    dag.render(
-                        plan = renderPlanFor(frameGraph),
-                        graph = frameGraph,
-                        windowWidth = width,
-                        windowHeight = height,
-                        ptsUs = primarySourcePtsUs,
-                        playing = false,
-                        overlayPtsUs = secondarySourcePtsUs ?: primarySourcePtsUs,
-                        polygons = renderParams?.polygons ?: emptyMap(),
-                        export = true,
-                        clipTransform = renderParams?.clipTransform ?: TransformBlock(),
-                        activeClipId = renderParams?.activeClipId ?: primary.clipId,
-                        clipLocalPtsUs = renderParams?.clipLocalPtsUs ?: primarySourcePtsUs,
-                        overlayClipTransform = renderParams?.overlayClipTransform ?: TransformBlock(),
-                        overlayClipId = renderParams?.overlayClipId ?: "",
-                        overlayClipLocalPtsUs =
-                            renderParams?.overlayClipLocalPtsUs ?: (secondarySourcePtsUs ?: primarySourcePtsUs),
-                    ),
-                ) {
-                    "DAG render failed at frame $frameIndex"
+                } finally {
+                    outgoingHandle?.let(fboPool::release)
+                    incomingHandle?.let(fboPool::release)
                 }
                 egl.setPresentationTime(outputUs * 1_000L)
                 check(egl.swapBuffers()) { "eglSwapBuffers failed at frame $frameIndex" }
@@ -509,7 +676,9 @@ class HardwareExportSession(
         } finally {
             runCatching { audioTask?.cancel() }
             runCatching { executor?.close() }
+            runCatching { secondaryExecutor?.close() }
             runCatching { handoff?.close() }
+            runCatching { transitionCompositor?.release() }
             runCatching { pool?.close() }
             runCatching { exportStage3dRef?.release() }
             runCatching { core?.destroy() }
@@ -583,6 +752,7 @@ class HardwareExportSession(
     /** Build a multi-clip plan from the authoritative [ProjectState] snapshot. */
     private fun buildPlanFromProject(state: ProjectState): MultiClipExportPlan {
         val comp = state.activeComposition()
+        val videoTracks = comp.tracks.filter { it.type == TrackType.VIDEO }
         val clips =
             comp.clips.values
                 .sortedBy { it.timelineInUs }
@@ -590,6 +760,7 @@ class HardwareExportSession(
                     val track = comp.trackById(clip.trackId) ?: return@mapNotNull null
                     if (track.type != TrackType.VIDEO) return@mapNotNull null
                     val asset = clip.assetId?.let { state.mediaPool[it] } ?: return@mapNotNull null
+                    val trackIndex = videoTracks.indexOfFirst { it.trackId == clip.trackId }
                     ExportClipSource(
                         clipId = clip.clipId,
                         sourcePath = asset.uri,
@@ -603,6 +774,11 @@ class HardwareExportSession(
                         sourceWidth = asset.width,
                         sourceHeight = asset.height,
                         originalSourcePath = asset.uri,
+                        trackOrder = if (trackIndex >= 0) trackIndex + 1 else 0,
+                        timeRemap = clip.timeRemap,
+                        nodeGraph = clip.nodeGraph,
+                        blendMode = clip.blendMode,
+                        isFreezeFrame = clip.sourceOutUs == clip.sourceInUs,
                     )
                 }
         return MultiClipExportTimeline.plan(

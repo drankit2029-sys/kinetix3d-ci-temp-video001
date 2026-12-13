@@ -10,13 +10,17 @@
 package com.kinetix3d.ui
 
 import com.kinetix3d.model.GraphNode
+import com.kinetix3d.model.Keyframe
+import com.kinetix3d.model.KeyframeCurve
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeInput
 import com.kinetix3d.model.NodeSchemaIds
 import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.ParamChannel
+import com.kinetix3d.model.ParamChannelSource
 import com.kinetix3d.model.Stage3DAndSimSchemas
 import com.kinetix3d.render.demoClipGraph
+import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.persistentMapOf
 
 /** Default node id for the upserted `kinetix.stage3d` node. */
@@ -172,6 +176,53 @@ object Stage3DAndParticlesGraphBinding {
         )
     }
 
+    /**
+     * TASK-012B WS-C 1-tap camera key: ensures a `kinetix.stage3d` node exists
+     * (never touching its inputs, so `inputs["modelUri"]` survives), then
+     * inserts or replaces a keyframe at [ptsUs] on the four camera channels,
+     * keeping every curve strictly time-sorted.
+     */
+    fun addStage3DCameraKeyframe(
+        graph: NodeGraph,
+        ptsUs: Long,
+        orbitYawDeg: Float,
+        orbitPitchDeg: Float,
+        dolly: Float,
+        fovDeg: Float,
+    ): NodeGraph {
+        val withStage =
+            if (graph.nodes.values.any { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }) {
+                graph
+            } else {
+                upsertStage3DNode(graph, readStage3DState(graph), isTier3 = false)
+            }
+        val stage =
+            withStage.nodes.values.first { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
+        val timeUs = ptsUs.coerceAtLeast(0L)
+        var params = stage.params
+        params = putCameraKeyframe(params, "orbitYaw", timeUs, orbitYawDeg)
+        params = putCameraKeyframe(params, "orbitPitch", timeUs, orbitPitchDeg)
+        params = putCameraKeyframe(params, "dolly", timeUs, dolly)
+        params = putCameraKeyframe(params, "fov", timeUs, fovDeg)
+        val updatedStage = stage.copy(params = params)
+        return withStage.copy(nodes = withStage.nodes.putting(stage.nodeId, updatedStage))
+    }
+
+    /** Inserts/replaces a keyframe, preserving the channel's curve metadata. */
+    private fun putCameraKeyframe(
+        params: PersistentMap<String, ParamChannel>,
+        key: String,
+        timeUs: Long,
+        value: Float,
+    ): PersistentMap<String, ParamChannel> {
+        val existing = params[key] ?: ParamChannel.constant(value)
+        val baseCurve = existing.curve ?: KeyframeCurve()
+        val keyframes =
+            (baseCurve.keyframes.filterNot { it.timeUs == timeUs } + Keyframe(timeUs, value))
+                .sortedBy { it.timeUs }
+        return params.putting(key, existing.copy(curve = baseCurve.copy(keyframes = keyframes)))
+    }
+
     // ---------------- kinetix.particles3d ----------------
 
     /** Existing particles3d node id, or [DEFAULT_PARTICLES3D_NODE_ID] when absent. */
@@ -295,8 +346,18 @@ object Stage3DAndParticlesGraphBinding {
         if (existing != null) {
             // Merge managed keys over the authored params: orbit/dolly/seed and
             // any curve/expression channels for unmanaged keys survive untouched.
+            // TASK-012B WS-C: a managed key that is CURVE/EXPRESSION-driven keeps
+            // its curve + expression and only receives the new static value.
             var params = existing.params
-            managedParams.forEach { (key, channel) -> params = params.putting(key, channel) }
+            managedParams.forEach { (key, channel) ->
+                val existingChannel = params[key]
+                params =
+                    if (existingChannel != null && existingChannel.source() != ParamChannelSource.STATIC) {
+                        params.putting(key, existingChannel.copy(value = channel.value))
+                    } else {
+                        params.putting(key, channel)
+                    }
+            }
             var inputs = existing.inputs
             managedInputs?.forEach { (key, input) ->
                 inputs = if (input != null) inputs.putting(key, input) else inputs.removing(key)

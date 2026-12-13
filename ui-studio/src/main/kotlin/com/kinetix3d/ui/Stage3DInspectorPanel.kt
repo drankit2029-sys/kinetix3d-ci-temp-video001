@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -58,6 +60,7 @@ import com.kinetix3d.ui.theme.InkPrimary
 import com.kinetix3d.ui.theme.InkSecondary
 import com.kinetix3d.ui.theme.KinetixAmber
 import com.kinetix3d.ui.theme.KinetixCyan
+import com.kinetix3d.ui.theme.KinetixOnCyan
 import com.kinetix3d.ui.theme.ObsidianCard
 import com.kinetix3d.ui.theme.ObsidianElevated
 import com.kinetix3d.ui.theme.ObsidianHairline
@@ -103,6 +106,8 @@ fun Stage3DInspectorPanel(
     glbError: String? = null,
     loadedModelName: String? = null,
     onDismissGlbError: () -> Unit = {},
+    onKeyCamera: () -> Unit = {},
+    hasCameraKeyframes: Boolean = false,
 ) {
     val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
     val touchTarget = Stage3DViewportMath.touchTarget(layoutMode, screenHeightDp)
@@ -319,7 +324,39 @@ fun Stage3DInspectorPanel(
         }
 
         ObsidianCard {
-            SectionLabel("CAMERA")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionLabel("CAMERA")
+                Box(
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (hasCameraKeyframes) KinetixCyan else ObsidianElevated)
+                            .border(
+                                width = if (hasCameraKeyframes) 2.dp else 1.dp,
+                                color = if (hasCameraKeyframes) KinetixCyan else ObsidianHairline,
+                                shape = RoundedCornerShape(8.dp),
+                            ).clickable(role = Role.Button, onClick = onKeyCamera)
+                            .semantics {
+                                contentDescription = "Insert 3D camera keyframe"
+                                stateDescription = if (hasCameraKeyframes) "Keyframed" else "Not keyframed"
+                            }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (hasCameraKeyframes) "◆ Key Camera" else "Key Camera",
+                        color = if (hasCameraKeyframes) KinetixOnCyan else InkPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
             InspectorSliderRow(
                 label = "FOV",
                 valueText = "${state.fovDeg.roundToInt()}°",

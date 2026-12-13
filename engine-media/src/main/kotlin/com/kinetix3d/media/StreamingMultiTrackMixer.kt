@@ -94,6 +94,9 @@ data class ClipMixEntry(
     val fadeInUs: Long = 0L,
     val fadeOutUs: Long = 0L,
     val muted: Boolean = false,
+    val fadeCurve: FadeCurveType = FadeCurveType.RAISED_COSINE,
+    val duckingRole: AudioDuckingRole = AudioDuckingRole.NONE,
+    val duckGainDb: Float = -12f,
 )
 
 /** One track (V* or A*) with its bus + clips. */
@@ -140,7 +143,10 @@ data class TimelineAudioMixPlan(
     val master: MasterDspConfig,
 ) {
     companion object {
-        fun fromProjectState(state: ProjectState): TimelineAudioMixPlan {
+        fun fromProjectState(
+            state: ProjectState,
+            duckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
+        ): TimelineAudioMixPlan {
             val comp = state.activeComposition()
             val anySolo = comp.tracks.any { it.isSolo }
             // Link groups present on an A* track suppress the V* embedded audio.
@@ -166,6 +172,9 @@ data class TimelineAudioMixPlan(
                             .sortedBy { it.timelineInUs }
                             .mapNotNull { clip ->
                                 if (clip.isMuted) return@mapNotNull null
+                                // Freeze-frame clips (sourceInUs == sourceOutUs) have no
+                                // decodable audio range: never open a reader for them.
+                                if (clip.sourceOutUs <= clip.sourceInUs) return@mapNotNull null
                                 if (track.type == TrackType.VIDEO && clip.linkGroupId != null &&
                                     clip.linkGroupId in audioLinkGroups
                                 ) {
@@ -174,6 +183,7 @@ data class TimelineAudioMixPlan(
                                 val asset = clip.assetId?.let { state.mediaPool[it] } ?: return@mapNotNull null
                                 if (asset.uri.isBlank()) return@mapNotNull null
                                 val speed = (clip.timeRemap as? TimeRemapSpec.ConstantRate)?.rate ?: 1f
+                                val duck = duckingByClipId[clip.clipId]
                                 ClipMixEntry(
                                     clipId = clip.clipId,
                                     trackId = track.trackId,
@@ -189,6 +199,9 @@ data class TimelineAudioMixPlan(
                                     fadeInUs = clip.fadeInUs,
                                     fadeOutUs = clip.fadeOutUs,
                                     muted = clip.isMuted,
+                                    fadeCurve = duck?.fadeCurve ?: FadeCurveType.RAISED_COSINE,
+                                    duckingRole = duck?.duckingRole ?: AudioDuckingRole.NONE,
+                                    duckGainDb = (duck?.duckGainDb ?: -12f).coerceIn(-36f, 0f),
                                 )
                             }
                     TrackMixEntry(track.trackId, track.name.ifBlank { track.trackId }, track.audioBus, clips)
@@ -322,6 +335,13 @@ class StreamingMultiTrackMixer(
     val mixScratch = FloatArray(blockFrames * 2)
     val trackScratch = FloatArray(blockFrames * 2)
     val clipScratch = FloatArray(blockFrames * 2)
+
+    // Sidechain ducking bus scratch (preallocated: zero per-block allocation).
+    private val triggerScratch = FloatArray(blockFrames * 2)
+    private val duckedScratch = FloatArray(blockFrames * 2)
+    private val neutralScratch = FloatArray(blockFrames * 2)
+    private var duckingEnvelope: AudioDuckingEnvelope? = null
+    private var duckingEnvelopeGainDb: Float = Float.NaN
     val pcm16Scratch = ShortArray(blockFrames * 2)
     val pcmBytesScratch = ByteArray(blockFrames * 4)
     val masterEqState = FloatArray(16)
@@ -383,7 +403,9 @@ class StreamingMultiTrackMixer(
         synchronized(readerLock) {
             masterEqState.fill(0f)
             compState.fill(0f)
-            trackEqStates.values.forEach { it.fill(0f) }
+            trackEqStates.clear()
+            duckingEnvelope?.reset()
+            duckingEnvelopeGainDb = Float.NaN
             readerRing.values.forEach { it.clear() }
             zeroFrameStreaks.clear()
             trackPeaks.fill(0f)
@@ -414,6 +436,13 @@ class StreamingMultiTrackMixer(
         if (pending == plan) return
         plan = pending
         masterDsp = pending.master
+        // A plan swap must not leak stale envelope / biquad / master DSP
+        // state across the (possibly different) project graph.
+        duckingEnvelope?.reset()
+        duckingEnvelopeGainDb = Float.NaN
+        trackEqStates.clear()
+        masterEqState.fill(0f)
+        compState.fill(0f)
         closeReaders()
     }
 
@@ -424,6 +453,9 @@ class StreamingMultiTrackMixer(
     fun close() {
         synchronized(readerLock) {
             pendingPlan.set(null)
+            duckingEnvelope?.reset()
+            duckingEnvelopeGainDb = Float.NaN
+            trackEqStates.clear()
             closeReaders()
         }
     }
@@ -581,8 +613,15 @@ class StreamingMultiTrackMixer(
         mixScratch.fill(0f)
         val blockEndUs = blockStartUs + frames * 1_000_000L / SAMPLE_RATE_HZ
         val peaks = FloatArray(plan.tracks.size)
-        plan.tracks.forEachIndexed { trackIndex, track ->
-            renderTrack(track, blockStartUs, blockEndUs, frames, peaks, trackIndex)
+        val hasDucking =
+            plan.tracks.any { t -> t.clips.any { it.duckingRole == AudioDuckingRole.DUCKED } } &&
+                plan.tracks.any { t -> t.clips.any { it.duckingRole == AudioDuckingRole.TRIGGER } }
+        if (!hasDucking) {
+            plan.tracks.forEachIndexed { trackIndex, track ->
+                renderTrack(track, blockStartUs, blockEndUs, frames, peaks, trackIndex)
+            }
+        } else {
+            renderDuckedMix(blockStartUs, blockEndUs, frames, peaks)
         }
         // Master bus: fused HPF/EQ/comp/gain/limiter (1:1 preview/export).
         System.arraycopy(mixScratch, 0, out, 0, frames * 2)
@@ -634,27 +673,115 @@ class StreamingMultiTrackMixer(
     ) {
         trackScratch.fill(0f)
         for (clip in track.clips) {
-            if (clip.timelineOutUs <= blockStartUs) {
-                // Clip window fully rendered in earlier blocks: judge the
-                // zero-PCM guard over its whole window now (renderClipIntoTrack
-                // is never called at/past timelineOut, so this skip is the
-                // real clip-end evaluation point). No-op when no reader was
-                // ever opened for the clip.
-                readers[clip.clipId]?.let { reader ->
-                    clipDiags[clip.clipId]?.let { diag ->
-                        diag.lastState = reader.decoderState
-                        checkZeroPcmGuard(clip.clipId, clip.sourcePath, reader, diag)
+            renderClipWindow(clip, blockStartUs, blockEndUs, frames)
+        }
+        peaks[trackIndex] = applyTrackBus(track, frames, track.trackId, mixScratch)
+    }
+
+    /**
+     * Sidechain-ducking render path: every track's clips are split by
+     * [AudioDuckingRole] into trigger / ducked / neutral buses (per-role bus EQ
+     * state keyed `${trackId}:${role}` so IIR state is never shared across
+     * passes), then the ducked bus is attenuated by the trigger bus energy
+     * before the three buses are summed into [mixScratch].
+     */
+    private fun renderDuckedMix(
+        blockStartUs: Long,
+        blockEndUs: Long,
+        frames: Int,
+        peaks: FloatArray,
+    ) {
+        triggerScratch.fill(0f)
+        duckedScratch.fill(0f)
+        neutralScratch.fill(0f)
+        plan.tracks.forEachIndexed { trackIndex, track ->
+            var trackPeak = 0f
+            for (role in AudioDuckingRole.entries) {
+                var hasClip = false
+                for (clip in track.clips) {
+                    if (clip.duckingRole == role) {
+                        hasClip = true
+                        break
                     }
                 }
-                continue
+                if (!hasClip) continue
+                trackScratch.fill(0f)
+                for (clip in track.clips) {
+                    if (clip.duckingRole != role) continue
+                    renderClipWindow(clip, blockStartUs, blockEndUs, frames)
+                }
+                val target =
+                    when (role) {
+                        AudioDuckingRole.TRIGGER -> triggerScratch
+                        AudioDuckingRole.DUCKED -> duckedScratch
+                        AudioDuckingRole.NONE -> neutralScratch
+                    }
+                val peak = applyTrackBus(track, frames, "${track.trackId}:${role.name}", target)
+                if (peak > trackPeak) trackPeak = peak
             }
-            if (clip.timelineInUs >= blockEndUs) continue
-            renderClipIntoTrack(clip, blockStartUs, frames)
+            peaks[trackIndex] = trackPeak
         }
+        var duckGainDb = Float.NaN
+        for (track in plan.tracks) {
+            for (clip in track.clips) {
+                if (clip.duckingRole != AudioDuckingRole.DUCKED) continue
+                duckGainDb =
+                    if (duckGainDb.isNaN()) clip.duckGainDb else minOf(duckGainDb, clip.duckGainDb)
+            }
+        }
+        if (duckGainDb.isNaN()) duckGainDb = -12f
+        val existing = duckingEnvelope
+        val envelope =
+            if (existing == null || duckingEnvelopeGainDb != duckGainDb) {
+                AudioDuckingEnvelope(sampleRate = SAMPLE_RATE_HZ, duckGainDb = duckGainDb).also {
+                    duckingEnvelope = it
+                    duckingEnvelopeGainDb = duckGainDb
+                }
+            } else {
+                existing
+            }
+        envelope.applyInPlace(triggerScratch, duckedScratch, channels = 2, frameLimit = frames)
+        for (i in 0 until frames * 2) {
+            mixScratch[i] = triggerScratch[i] + duckedScratch[i] + neutralScratch[i]
+        }
+    }
+
+    /** Renders one clip's block window (zero-PCM guard bookkeeping preserved). */
+    private fun renderClipWindow(
+        clip: ClipMixEntry,
+        blockStartUs: Long,
+        blockEndUs: Long,
+        frames: Int,
+    ) {
+        if (clip.timelineOutUs <= blockStartUs) {
+            // Clip window fully rendered in earlier blocks: judge the
+            // zero-PCM guard over its whole window now (renderClipIntoTrack
+            // is never called at/past timelineOut, so this skip is the
+            // real clip-end evaluation point). No-op when no reader was
+            // ever opened for the clip.
+            readers[clip.clipId]?.let { reader ->
+                clipDiags[clip.clipId]?.let { diag ->
+                    diag.lastState = reader.decoderState
+                    checkZeroPcmGuard(clip.clipId, clip.sourcePath, reader, diag)
+                }
+            }
+            return
+        }
+        if (clip.timelineInUs >= blockEndUs) return
+        renderClipIntoTrack(clip, blockStartUs, frames)
+    }
+
+    /** Applies per-track bus EQ + gain/pan and accumulates into [target]; returns peak. */
+    private fun applyTrackBus(
+        track: TrackMixEntry,
+        frames: Int,
+        eqKey: String,
+        target: FloatArray,
+    ): Float {
         // Per-track bus EQ (native applyEq when present; harmless no-op on host JVM).
         val bus = track.audioBus
         if (bus.eqLowDb != 0f || bus.eqMidDb != 0f || bus.eqHighDb != 0f) {
-            val state = trackEqStates.getOrPut(track.trackId) { FloatArray(12) }
+            val state = trackEqStates.getOrPut(eqKey) { FloatArray(12) }
             val view = trackScratch.copyOf(frames * 2)
             runCatching {
                 KinetixAudioNative.applyEq(
@@ -676,12 +803,12 @@ class StreamingMultiTrackMixer(
             val i = f * 2
             val l = trackScratch[i] * gainDb * panL
             val r = trackScratch[i + 1] * gainDb * panR
-            mixScratch[i] += l
-            mixScratch[i + 1] += r
+            target[i] += l
+            target[i + 1] += r
             val a = maxOf(abs(l), abs(r))
             if (a > peak) peak = a
         }
-        peaks[trackIndex] = peak
+        return peak
     }
 
     private fun renderClipIntoTrack(
@@ -797,20 +924,19 @@ class StreamingMultiTrackMixer(
         }
         val clipGain = TimelineAudioMixPlan.dbToGain(clip.volumeDb)
         val (panL, panR) = TimelineAudioMixPlan.panGains(clip.pan)
-        val fadeIn = clip.fadeInUs.coerceAtMost(clip.durationUs)
-        val fadeOut = clip.fadeOutUs.coerceAtMost((clip.durationUs - fadeIn).coerceAtLeast(0L))
         for (f in 0 until got) {
             val timelineUs = blockStartUs + f * 1_000_000L / SAMPLE_RATE_HZ
             if (timelineUs < clip.timelineInUs || timelineUs >= clip.timelineOutUs) continue
-            var env = 1f
-            if (fadeIn > 0 && timelineUs < clip.timelineInUs + fadeIn) {
-                val t = ((timelineUs - clip.timelineInUs).toFloat() / fadeIn.toFloat()).coerceIn(0f, 1f)
-                env *= 0.5f - 0.5f * cos(PI.toFloat() * t)
-            }
-            if (fadeOut > 0 && timelineUs >= clip.timelineOutUs - fadeOut) {
-                val t = ((timelineUs - (clip.timelineOutUs - fadeOut)).toFloat() / fadeOut.toFloat()).coerceIn(0f, 1f)
-                env *= 0.5f + 0.5f * cos(PI.toFloat() * t)
-            }
+            // Selectable fade curve + proportional overlap clamp, shared 1:1
+            // by preview and export.
+            val env =
+                AudioFadeMath.fadeGainAt(
+                    offsetInClipUs = timelineUs - clip.timelineInUs,
+                    clipDurationUs = clip.durationUs,
+                    fadeInUs = clip.fadeInUs,
+                    fadeOutUs = clip.fadeOutUs,
+                    curve = clip.fadeCurve,
+                )
             val g = clipGain * env
             val i = f * 2
             val gl = clipScratch[i] * g * panL
@@ -883,6 +1009,36 @@ private const val MEDIA_CLIP_BLOCK_READER_TAG = "KinetixAudioReader"
 private const val AUDIO_DIAG_TAG = "KinetixAudioDiag"
 
 /**
+ * Points [extractor] at [sourcePath], resolving SAF `content://` URIs through
+ * [context] when available. Returns the opened [android.content.res.AssetFileDescriptor]
+ * (caller closes it strictly after releasing the extractor) or null.
+ * Pipe-backed providers report [android.content.res.AssetFileDescriptor.UNKNOWN_LENGTH]
+ * (< 0): setDataSource(fd) is used instead of an invalid (offset, length) range.
+ */
+internal fun setExtractorDataSourceSaf(
+    extractor: android.media.MediaExtractor,
+    sourcePath: String,
+    context: android.content.Context?,
+): android.content.res.AssetFileDescriptor? {
+    if (sourcePath.startsWith("content://") && context != null) {
+        val uri = android.net.Uri.parse(sourcePath)
+        val afd = context.contentResolver.openAssetFileDescriptor(uri, "r")
+        if (afd != null) {
+            if (afd.length >= 0L) {
+                extractor.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            } else {
+                extractor.setDataSource(afd.fileDescriptor)
+            }
+            return afd
+        }
+        extractor.setDataSource(context, uri, null)
+        return null
+    }
+    extractor.setDataSource(sourcePath)
+    return null
+}
+
+/**
  * Android [ClipBlockReader]: MediaExtractor/MediaCodec forward streaming, or bounded reversed chunks.
  *
  * Deliberately decoupled from the hardware video DecoderPool (DECISION-P0INT-
@@ -903,9 +1059,12 @@ class MediaClipBlockReader(
      * Preview leaves this false (realtime thread must not block that long).
      */
     private val boundedFirstFrameWait: Boolean = false,
+    /** Android context for SAF `content://` sources (null in pure-JVM tests). */
+    private val context: android.content.Context? = null,
 ) : ClipBlockReader {
     private var extractor: android.media.MediaExtractor? = null
     private var codec: android.media.MediaCodec? = null
+    private var activeAfd: android.content.res.AssetFileDescriptor? = null
     private var resampler: StreamingLinearResampler? = null
     private var seededSourceRate: Int = 48_000
     private var pendingPosUs: Long = entry.sourceInUs
@@ -1151,7 +1310,7 @@ class MediaClipBlockReader(
         if (chunkEnd <= entry.sourceInUs) return 0
         val chunkStart = maxOf(entry.sourceInUs, chunkEnd - REVERSED_CHUNK_US)
         val decoded =
-            decodeRangeToStereo48k(entry.sourcePath, chunkStart, chunkEnd - chunkStart)
+            decodeRangeToStereo48k(entry.sourcePath, chunkStart, chunkEnd - chunkStart, context = context)
                 ?: return 0.also { exhausted = true }
         // Reverse stereo frame pairs in place.
         val frames = decoded.size / 2
@@ -1183,11 +1342,12 @@ class MediaClipBlockReader(
         }
         var ex: android.media.MediaExtractor? = null
         var dec: android.media.MediaCodec? = null
+        var afd: android.content.res.AssetFileDescriptor? = null
         var adopted = false
         return try {
             val newEx = android.media.MediaExtractor()
             ex = newEx
-            newEx.setDataSource(entry.sourcePath)
+            afd = setExtractorDataSourceSaf(newEx, entry.sourcePath, context)
             var trackIdx = -1
             var format: android.media.MediaFormat? = null
             for (i in 0 until newEx.trackCount) {
@@ -1232,6 +1392,7 @@ class MediaClipBlockReader(
             // Only adopt the locals once every fallible step above succeeded.
             extractor = newEx
             codec = newDec
+            activeAfd = afd
             adopted = true
             decoderStateInternal = ClipDecoderState.OPEN
             decoderFailureInternal = null
@@ -1252,6 +1413,8 @@ class MediaClipBlockReader(
                 runCatching { dec?.stop() }
                 runCatching { dec?.release() }
                 runCatching { ex?.release() }
+                // AFD strictly after the extractor that owns its fd.
+                runCatching { afd?.close() }
             }
         }
     }
@@ -1269,6 +1432,9 @@ class MediaClipBlockReader(
         runCatching { extractor?.release() }
         codec = null
         extractor = null
+        // AFD strictly after the extractor that owns its fd.
+        runCatching { activeAfd?.close() }
+        activeAfd = null
         exhausted = true
     }
 
@@ -1287,6 +1453,7 @@ fun decodeRangeToStereo48k(
     sourcePath: String,
     startUs: Long,
     durationUs: Long,
+    context: android.content.Context? = null,
 ): FloatArray? {
     val file = File(sourcePath)
     if (sourcePath.endsWith(".wav", ignoreCase = true) && file.isFile) {
@@ -1294,8 +1461,9 @@ fun decodeRangeToStereo48k(
     }
     val extractor = android.media.MediaExtractor()
     var decoder: android.media.MediaCodec? = null
+    var afd: android.content.res.AssetFileDescriptor? = null
     return try {
-        extractor.setDataSource(sourcePath)
+        afd = setExtractorDataSourceSaf(extractor, sourcePath, context)
         var trackIdx = -1
         var format: android.media.MediaFormat? = null
         for (i in 0 until extractor.trackCount) {
@@ -1376,6 +1544,7 @@ fun decodeRangeToStereo48k(
         runCatching { decoder?.stop() }
         runCatching { decoder?.release() }
         runCatching { extractor.release() }
+        runCatching { afd?.close() }
     }
 }
 

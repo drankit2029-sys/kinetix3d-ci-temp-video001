@@ -522,6 +522,7 @@ internal fun StudioDialogHost(
     onOpenMediaPoolForRelink: () -> Unit = {},
     onExportProjectArchive: () -> Unit = {},
     onImportProjectArchive: () -> Unit = {},
+    onExportWithFlush: ((ExportRequest) -> Unit)? = null,
 ) {
     val timeline = holder.timeline
     val export = holder.export
@@ -928,7 +929,11 @@ internal fun StudioDialogHost(
             onDismiss = { holder.showEqState.value = false },
             tracks = compNow.tracks.toList(),
             masterAudio = compNow.masterAudio,
-            selectedClip = holder.selectedClipIdState.value?.let { compNow.clips[it] },
+            selectedClip =
+                holder.selectedClipIdState.value?.let { compNow.clips[it] }
+                    ?: activeClipProvider()?.let { compNow.clips[it.clipId] }
+                    ?: compNow.clips.values.firstOrNull { it.sourceOutUs > it.sourceInUs }
+                    ?: compNow.clips.values.firstOrNull(),
             onTrackMutedChange = { trackId, muted ->
                 holder.timeline.applyEdit(
                     audioMixerUpdateTrack(holder.timeline.demoState, trackId) { it.copy(isMuted = muted) },
@@ -959,6 +964,10 @@ internal fun StudioDialogHost(
                 holder.playback.timelineAudioState.value
                     ?.vuSnapshot,
             minTouchTarget = 44.dp,
+            clipDuckingByClipId = holder.timeline.clipDuckingByClipIdState.value,
+            onClipDuckingChange = { id, cfg ->
+                holder.timeline.setClipAudioDucking(id, cfg.fadeCurve, cfg.duckingRole, cfg.duckGainDb)
+            },
             onReset = {
                 holder.eqLowDbState.value = 0f
                 holder.eqMidDbState.value = 0f
@@ -1371,5 +1380,6 @@ internal fun StudioDialogHost(
         deviceProfile = deviceProfile,
         activeClipProvider = activeClipProvider,
         thermalStatusFlow = thermalStatusFlow,
+        onExportWithFlush = onExportWithFlush,
     )
 }

@@ -81,10 +81,13 @@ class AudioClockGuard {
 
 class AudioPlayback(
     private val sourcePath: String,
+    /** Android context for SAF `content://` sources (null in pure-JVM tests). */
+    private val context: android.content.Context? = null,
 ) : AutoCloseable {
     private var extractor: MediaExtractor? = null
     private var codec: MediaCodec? = null
     private var audioTrack: AudioTrack? = null
+    private var activeAfd: android.content.res.AssetFileDescriptor? = null
     private var thread: Thread? = null
 
     @Volatile
@@ -179,7 +182,7 @@ class AudioPlayback(
         try {
             val mediaExtractor = MediaExtractor()
             extractor = mediaExtractor
-            mediaExtractor.setDataSource(sourcePath)
+            activeAfd = setExtractorDataSourceSaf(mediaExtractor, sourcePath, context)
             var trackIndex = -1
             var format: MediaFormat? = null
             for (index in 0 until mediaExtractor.trackCount) {
@@ -333,6 +336,9 @@ class AudioPlayback(
         codec = null
         runCatching { extractor?.release() }
         extractor = null
+        // AFD strictly after the extractor that owns its fd.
+        runCatching { activeAfd?.close() }
+        activeAfd = null
     }
 
     override fun close() {
@@ -356,8 +362,11 @@ class AudioPlayback(
  */
 class TimelineAudioPlayback(
     initialPlan: TimelineAudioMixPlan,
+    /** Android context for SAF `content://` sources (null in pure-JVM tests). */
+    private val context: android.content.Context? = null,
 ) : AutoCloseable {
-    private val mixer = StreamingMultiTrackMixer(initialPlan, readerFactory = { MediaClipBlockReader(it) })
+    private val mixer =
+        StreamingMultiTrackMixer(initialPlan, readerFactory = { MediaClipBlockReader(it, context = context) })
     private val seekGeneration =
         java.util.concurrent.atomic
             .AtomicLong(0L)
@@ -372,7 +381,15 @@ class TimelineAudioPlayback(
     @Volatile
     private var playing = false
 
+    @Volatile
     private var audioTrack: android.media.AudioTrack? = null
+
+    @Volatile
+    private var globalMuted: Boolean = false
+
+    @Volatile
+    private var userVolume: Float = 1f
+
     private var thread: Thread? = null
 
     @Volatile
@@ -434,7 +451,14 @@ class TimelineAudioPlayback(
 
     /** Live-preview volume (mute); idempotent and safe before the AudioTrack exists. */
     fun setVolume(volume: Float) {
-        runCatching { audioTrack?.setVolume(volume.coerceIn(0f, 1f)) }
+        userVolume = volume.coerceIn(0f, 1f)
+        runCatching { audioTrack?.setVolume(if (globalMuted) 0f else userVolume) }
+    }
+
+    /** Global mute overlay: never clobbers [userVolume], and vice versa. */
+    fun setGlobalMuted(muted: Boolean) {
+        globalMuted = muted
+        runCatching { audioTrack?.setVolume(if (globalMuted) 0f else userVolume) }
     }
 
     private fun renderLoop() {
@@ -469,6 +493,8 @@ class TimelineAudioPlayback(
                     .setTransferMode(android.media.AudioTrack.MODE_STREAM)
                     .build()
             audioTrack = track
+            // Apply pre-start mute/volume state before play() so it is never raced.
+            track.setVolume(if (globalMuted) 0f else userVolume)
             track.play()
             var generationAtSeek = seekGeneration.get()
             while (running) {

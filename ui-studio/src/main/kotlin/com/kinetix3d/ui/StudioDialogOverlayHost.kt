@@ -239,6 +239,7 @@ internal fun StudioOverlaySheets(
     deviceProfile: DeviceCapabilityProfile?,
     activeClipProvider: () -> ScheduledClip? = { null },
     thermalStatusFlow: StateFlow<ThermalStatus>? = null,
+    onExportWithFlush: ((ExportRequest) -> Unit)? = null,
 ) {
     val timeline = holder.timeline
     val nodeGraph = holder.nodeGraph
@@ -298,7 +299,7 @@ internal fun StudioOverlaySheets(
             export.snapshotContextProvider = { exportSheetContext }
             export.snapshotProjectProvider = { timeline.demoState }
             if (request.lowRamMode) export.lowRamDirectExportActiveState.value = true
-            export.dispatchExport(request)
+            onExportWithFlush?.invoke(request) ?: export.dispatchExport(request)
         },
         onCancel = { export.onCancelExport() },
         onOpen = { uri -> export.onOpenExport(uri) },

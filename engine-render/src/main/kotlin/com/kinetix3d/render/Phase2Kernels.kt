@@ -872,7 +872,7 @@ class CompositeKernel {
                 1f,
             )
 
-        private const val FRAGMENT_SHADER_2D = """
+        internal const val FRAGMENT_SHADER_2D = """
             precision mediump float;
             varying vec2 vUv;
             uniform sampler2D uBase;
@@ -881,10 +881,18 @@ class CompositeKernel {
             uniform mat4 uOverlayMatrix;
             uniform int uBlendMode;
             uniform int uOverlayPremultiplied;
+            vec3 blendOverlay(vec3 b, vec3 s) {
+                return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(vec3(0.5), b));
+            }
+            vec3 blendSoftLight(vec3 b, vec3 s) {
+                return (1.0 - 2.0 * s) * b * b + 2.0 * s * b;
+            }
             vec3 blend(vec3 base, vec3 overlay) {
                 if (uBlendMode == 1) return 1.0 - (1.0 - base) * (1.0 - overlay);
                 if (uBlendMode == 2) return base * overlay;
                 if (uBlendMode == 3) return min(base + overlay, vec3(1.0));
+                if (uBlendMode == 4) return blendOverlay(base, overlay);
+                if (uBlendMode == 5) return blendSoftLight(base, overlay);
                 return overlay;
             }
             void main() {
@@ -904,7 +912,7 @@ class CompositeKernel {
             }
         """
 
-        private const val FRAGMENT_SHADER_EXTERNAL = """
+        internal const val FRAGMENT_SHADER_EXTERNAL = """
             #extension GL_OES_EGL_image_external : require
             precision highp float;
             varying vec2 vUv;
@@ -962,10 +970,18 @@ class CompositeKernel {
                 vec3 hi = 1.099 * pow(c, vec3(0.45)) - 0.099;
                 return mix(lo, hi, step(vec3(0.018), c));
             }
+            vec3 blendOverlay(vec3 b, vec3 s) {
+                return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(vec3(0.5), b));
+            }
+            vec3 blendSoftLight(vec3 b, vec3 s) {
+                return (1.0 - 2.0 * s) * b * b + 2.0 * s * b;
+            }
             vec3 blend(vec3 base, vec3 overlay) {
                 if (uBlendMode == 1) return 1.0 - (1.0 - base) * (1.0 - overlay);
                 if (uBlendMode == 2) return base * overlay;
                 if (uBlendMode == 3) return min(base + overlay, vec3(1.0));
+                if (uBlendMode == 4) return blendOverlay(base, overlay);
+                if (uBlendMode == 5) return blendSoftLight(base, overlay);
                 return overlay;
             }
             void main() {
