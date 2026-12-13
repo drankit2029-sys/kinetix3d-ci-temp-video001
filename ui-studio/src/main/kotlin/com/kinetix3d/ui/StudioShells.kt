@@ -5,9 +5,15 @@
 
 package com.kinetix3d.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,31 +23,62 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianHairline
-import com.kinetix3d.ui.theme.ObsidianPanel
+import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.LocalReduceMotion
+import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioMotion
+import com.kinetix3d.ui.theme.StudioShapeTokens
+import com.kinetix3d.ui.theme.studioMotionSpec
 
 internal const val COMPACT_PORTRAIT_DOCK_ACTION_COUNT = 5
 
@@ -64,6 +101,40 @@ internal fun Modifier.warmPaneTouchBlock(active: Boolean): Modifier =
         }
     }
 
+/** TASK-012C PHONE_LANDSCAPE right-pane segment. */
+enum class LandscapeRightSegment(
+    val fullLabel: String,
+    val compactLabel: String,
+) {
+    TIMELINE("Timeline", "Clips"),
+    FX_COLOR("FX & Color", "FX"),
+    AUDIO("Audio", "Audio"),
+}
+
+/** Clamp for the PHONE_LANDSCAPE split ratio: both panes keep >= 180.dp. */
+internal fun computePhoneLandscapeSplitBounds(netWidthDp: Float): ClosedFloatingPointRange<Float> {
+    if (netWidthDp <= 360f) return 0.50f..0.50f
+    val minR = maxOf(0.42f, 180f / netWidthDp)
+    val maxR = minOf(0.68f, (netWidthDp - 180f) / netWidthDp)
+    return if (minR <= maxR) minR..maxR else 0.50f..0.50f
+}
+
+internal enum class LandscapeSubBarTier { FULL_TABS, COMPACT_TABS, DROPDOWN }
+
+internal fun classifyLandscapeSubBarTier(
+    rightPaneWidthDp: Float,
+    fontScale: Float,
+): LandscapeSubBarTier {
+    val fs = fontScale.coerceAtLeast(1f)
+    val tier1Min = 300f * fs
+    val tier2Min = (216f * fs).coerceAtMost(248f)
+    return when {
+        rightPaneWidthDp >= tier1Min -> LandscapeSubBarTier.FULL_TABS
+        rightPaneWidthDp >= tier2Min -> LandscapeSubBarTier.COMPACT_TABS
+        else -> LandscapeSubBarTier.DROPDOWN
+    }
+}
+
 @Composable
 fun StudioShellRouter(
     layoutMode: StudioLayoutMode,
@@ -80,18 +151,29 @@ fun StudioShellRouter(
     bottomDockSlot: (@Composable (Modifier) -> Unit)? = null,
     workspaceMode: StudioWorkspaceMode = StudioWorkspaceMode.TIMELINE,
     nodeStudioSlot: @Composable (Modifier) -> Unit = {},
-    showLandscapeFxDrawer: Boolean = false,
-    onShowLandscapeFxDrawerChange: ((Boolean) -> Unit)? = null,
+    formFactor: StudioFormFactor = StudioFormFactor.STANDARD_PORTRAIT,
+    audioMixerSlot: @Composable (Modifier) -> Unit = {},
+    splitFractionState: FloatState = remember { mutableFloatStateOf(0.56f) },
+    onSplitFractionChange: (Float) -> Unit = {},
+    onResetSplitFraction: () -> Unit = {},
+    sashDraggingState: State<Boolean> = remember { mutableStateOf(false) },
+    sashClampedState: State<Boolean> = remember { mutableStateOf(false) },
+    onNetWidthDpChanged: (Float) -> Unit = {},
+    activeSegment: LandscapeRightSegment = LandscapeRightSegment.TIMELINE,
+    onSelectSegment: (LandscapeRightSegment) -> Unit = {},
+    onOpenNodeStudio: () -> Unit = {},
+    onOpenCurveEditor: () -> Unit = {},
+    onOpen3dGlsl: () -> Unit = {},
+    onOpenMediaPool: () -> Unit = {},
 ) {
     val compactChrome = useCompactTimelineChrome(layoutMode, heightDp)
     val nodeStudioActive = workspaceMode == StudioWorkspaceMode.NODE_STUDIO
     // TASK-007I-C §1.4: Timeline and Node Studio stay warm-mounted in a
-    // persistent Box across every shell (COMPACT_PORTRAIT, COMPACT_LANDSCAPE,
-    // MEDIUM_FOLDABLE with its 16.dp center spacer preserved, and
-    // EXPANDED_DESKTOP); preview stays mounted. The shell's Modifier.weight(...)
-    // applies to the outer Box(mod); both panes receive matchParentSize and
-    // toggle via zIndex + alpha + opaque canvas + the active touch blocker, so
-    // a workspace switch is a single GPU composite frame with zero freezes.
+    // persistent Box across every shell; preview stays mounted. The shell's
+    // Modifier.weight(...) applies to the outer Box(mod); both panes receive
+    // matchParentSize and toggle via zIndex + alpha + opaque canvas + the active
+    // touch blocker, so a workspace switch is a single GPU composite frame with
+    // zero freezes.
     val effectiveTimelineSlot: @Composable (Modifier) -> Unit = { mod ->
         Box(mod) {
             Box(
@@ -99,7 +181,7 @@ fun StudioShellRouter(
                     .matchParentSize()
                     .zIndex(if (nodeStudioActive) 0f else 1f)
                     .graphicsLayer { alpha = if (nodeStudioActive) 0f else 1f }
-                    .background(ObsidianCanvas)
+                    .background(LocalKinetixColors.current.canvas)
                     .warmPaneTouchBlock(!nodeStudioActive),
             ) {
                 timelineSlot(Modifier.matchParentSize())
@@ -109,7 +191,7 @@ fun StudioShellRouter(
                     .matchParentSize()
                     .zIndex(if (nodeStudioActive) 1f else 0f)
                     .graphicsLayer { alpha = if (nodeStudioActive) 1f else 0f }
-                    .background(ObsidianCanvas)
+                    .background(LocalKinetixColors.current.canvas)
                     .warmPaneTouchBlock(nodeStudioActive),
             ) {
                 nodeStudioSlot(Modifier.matchParentSize())
@@ -118,21 +200,31 @@ fun StudioShellRouter(
     }
     when (layoutMode) {
         StudioLayoutMode.COMPACT_LANDSCAPE -> {
-            CompactLandscapeShell(
-                focusMode = focusMode,
-                compactChrome = compactChrome,
+            PhoneLandscapeSplitLayout(
+                splitFractionState = splitFractionState,
+                onSplitFractionChange = onSplitFractionChange,
+                onResetSplitFraction = onResetSplitFraction,
+                activeSegment = activeSegment,
+                onSelectSegment = onSelectSegment,
                 previewSlot = previewSlot,
                 timelineSlot = effectiveTimelineSlot,
-                sidePanelSlot = sidePanelSlot,
+                fxInspectorSlot = sidePanelSlot,
+                audioMixerSlot = audioMixerSlot,
                 topBarSlot = topBarSlot,
-                showLandscapeFxDrawer = showLandscapeFxDrawer,
-                onShowLandscapeFxDrawerChange = onShowLandscapeFxDrawerChange,
+                sashDraggingState = sashDraggingState,
+                sashClampedState = sashClampedState,
+                onNetWidthDpChanged = onNetWidthDpChanged,
+                onOpenNodeStudio = onOpenNodeStudio,
+                onOpenCurveEditor = onOpenCurveEditor,
+                onOpen3dGlsl = onOpen3dGlsl,
+                onOpenMediaPool = onOpenMediaPool,
             )
         }
 
         StudioLayoutMode.COMPACT_PORTRAIT -> {
             CompactPortraitShell(
                 compactChrome = compactChrome,
+                compactPortraitChrome = formFactor == StudioFormFactor.COMPACT_PORTRAIT,
                 focusMode = focusMode,
                 previewSlot = previewSlot,
                 timelineSlot = effectiveTimelineSlot,
@@ -166,84 +258,418 @@ fun StudioShellRouter(
 
 @Composable
 private fun VDivider(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxHeight().width(1.dp).background(ObsidianHairline))
+    Box(modifier.fillMaxHeight().width(1.dp).background(LocalKinetixColors.current.dividerHairline))
 }
 
 @Composable
 private fun HDivider(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(1.dp).background(ObsidianHairline))
+    Box(modifier.fillMaxWidth().height(1.dp).background(LocalKinetixColors.current.dividerHairline))
+}
+
+/**
+ * TASK-012C PHONE_LANDSCAPE two-pane horizontal split:
+ * 56% Left Live Viewport | 12.dp visual gutter pill (Layer A) | 44% Right Pane.
+ *
+ * Layer B (48.dp corridor drag + gutter double-tap reset) is hosted on the common
+ * ancestor Box in KinetixStudioApp.kt so StudioViewportContainer is a true
+ * descendant and left-24.dp viewport overhang drags reach it.
+ */
+@Composable
+fun PhoneLandscapeSplitLayout(
+    splitFractionState: FloatState,
+    onSplitFractionChange: (Float) -> Unit,
+    onResetSplitFraction: () -> Unit,
+    activeSegment: LandscapeRightSegment,
+    onSelectSegment: (LandscapeRightSegment) -> Unit,
+    previewSlot: @Composable (Modifier) -> Unit,
+    timelineSlot: @Composable (Modifier) -> Unit,
+    fxInspectorSlot: @Composable (Modifier) -> Unit,
+    audioMixerSlot: @Composable (Modifier) -> Unit,
+    topBarSlot: @Composable (Modifier) -> Unit,
+    sashDraggingState: State<Boolean> = remember { mutableStateOf(false) },
+    sashClampedState: State<Boolean> = remember { mutableStateOf(false) },
+    onNetWidthDpChanged: (Float) -> Unit = {},
+    onOpenNodeStudio: () -> Unit = {},
+    onOpenCurveEditor: () -> Unit = {},
+    onOpen3dGlsl: () -> Unit = {},
+    onOpenMediaPool: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalKinetixColors.current
+    val density = LocalDensity.current
+    val fontScale = density.fontScale
+    // Non-delegated animation State<T> read strictly inside drawBehind (preserves KinetixRecomp == 0).
+    // sashDraggingState & sashClampedState are hoisted from KinetixStudioApp so ancestor-Box Layer B
+    // drag gestures drive the pill animation without recomposing KinetixStudioApp.
+    val pillHeightState =
+        animateDpAsState(
+            targetValue = if (sashDraggingState.value) 54.dp else 36.dp,
+            animationSpec = studioMotionSpec(tween(StudioMotion.SHORT_MS, easing = StudioMotion.StandardEasing)),
+            label = "sashPillHeight",
+        )
+    val pillColorState =
+        animateColorAsState(
+            targetValue =
+                when {
+                    sashClampedState.value -> colors.semanticWarn
+                    sashDraggingState.value -> colors.accentPrimary
+                    else -> colors.inkMuted
+                },
+            animationSpec =
+                studioMotionSpec(
+                    tween(
+                        durationMillis = if (sashClampedState.value) 120 else StudioMotion.SHORT_MS,
+                        easing = StudioMotion.StandardEasing,
+                    ),
+                ),
+            label = "sashPillColor",
+        )
+
+    // System-bar and display-cutout insets are already applied and consumed by
+    // KinetixStudioApp (Scaffold WindowInsets.safeDrawing + .padding(innerPadding).consumeWindowInsets(innerPadding)).
+    Column(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(colors.canvas),
+    ) {
+        topBarSlot(Modifier.fillMaxWidth().height(38.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.dividerHairline))
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            val totalW = maxWidth
+            val bodyHeight = maxHeight
+            val gutterDp = 12.dp
+            val netW = (totalW - gutterDp).coerceAtLeast(1.dp)
+            SideEffect { onNetWidthDpChanged(netW.value) }
+            val bounds = computePhoneLandscapeSplitBounds(netW.value)
+            // Read splitFractionState strictly inside BoxWithConstraints so KinetixStudioApp has 0 recompositions.
+            val clamped = splitFractionState.floatValue.coerceIn(bounds.start, bounds.endInclusive)
+            val leftW = netW * clamped
+            val rightW = (netW - leftW).coerceAtLeast(0.dp)
+            val subBarHeight = 36.dp
+            val sashHeight = (bodyHeight - subBarHeight - 1.dp).coerceAtLeast(0.dp)
+            val currentOnChange by rememberUpdatedState(onSplitFractionChange)
+            val currentOnReset by rememberUpdatedState(onResetSplitFraction)
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                // Left Pane: 100% Live Unoccluded Viewport
+                Box(Modifier.width(leftW).fillMaxHeight().background(colors.canvas)) {
+                    previewSlot(Modifier.fillMaxSize())
+                }
+                // Layer A — 12.dp Visual Sash Gutter. Zero pointerInput here: both the
+                // 48.dp-corridor drag AND the 12.dp gutter double-tap reset run inside
+                // Layer B's single unified awaitEachGesture loop on the common ancestor Box.
+                Box(
+                    modifier =
+                        Modifier
+                            .width(gutterDp)
+                            .fillMaxHeight()
+                            .background(colors.canvas)
+                            .drawBehind {
+                                val hairlineW = 1.dp.toPx()
+                                drawRect(
+                                    color = colors.dividerHairline,
+                                    topLeft = Offset((size.width - hairlineW) / 2f, 0f),
+                                    size = Size(hairlineW, size.height),
+                                )
+                                val pillW = 3.dp.toPx()
+                                val pillH = pillHeightState.value.toPx()
+                                val pillColor = pillColorState.value
+                                drawRoundRect(
+                                    color = pillColor,
+                                    topLeft = Offset((size.width - pillW) / 2f, (size.height - pillH) / 2f),
+                                    size = Size(pillW, pillH),
+                                    cornerRadius = CornerRadius(pillW / 2f, pillW / 2f),
+                                )
+                            },
+                ) {
+                    // Semantics-only 48.dp-wide overhanging adjustable node (zero .pointerInput)
+                    // placed at x = -24.dp (24.dp Left Viewport + 12.dp gutter + 12.dp right-pane
+                    // leading margin = 48.dp exact, 0.dp spillover into interactive Right Pane).
+                    // NOTE: this Compose version has no Role.Slider; progressBarRangeInfo +
+                    // setProgress carry the adjustable-slider contract (same treatment as
+                    // StudioCapsuleSlider in StudioComponents.kt).
+                    Layout(
+                        modifier = Modifier.offset(y = subBarHeight + 1.dp),
+                        content = {
+                            Box(
+                                modifier =
+                                    Modifier.semantics {
+                                        contentDescription = "Resize viewport and editor split"
+                                        progressBarRangeInfo = ProgressBarRangeInfo(clamped, bounds)
+                                        setProgress { target ->
+                                            currentOnChange(target.coerceIn(bounds.start, bounds.endInclusive))
+                                            true
+                                        }
+                                        customActions =
+                                            listOf(
+                                                CustomAccessibilityAction("Reset split ratio") {
+                                                    currentOnReset()
+                                                    true
+                                                },
+                                            )
+                                    },
+                            )
+                        },
+                    ) { measurables, _ ->
+                        val gutterPx = gutterDp.roundToPx()
+                        val sashHeightPx = sashHeight.roundToPx().coerceAtLeast(0)
+                        val hitW = maxOf(gutterPx, 48.dp.roundToPx())
+                        val hitPlaceable = measurables[0].measure(Constraints.fixed(hitW, sashHeightPx))
+                        layout(gutterPx, sashHeightPx) {
+                            hitPlaceable.placeRelative(x = -24.dp.roundToPx(), y = 0)
+                        }
+                    }
+                }
+                // Right Pane: Segmented Sub-Bar (0.dp spillover) + Pane Body (12.dp leading margin)
+                Column(
+                    modifier = Modifier.width(rightW).fillMaxHeight().background(colors.surfaceChrome),
+                ) {
+                    LandscapeRightSubBar(
+                        paneWidthDp = rightW.value,
+                        fontScale = fontScale,
+                        activeSegment = activeSegment,
+                        onSelectSegment = onSelectSegment,
+                        onOpenNodeStudio = onOpenNodeStudio,
+                        onOpenCurveEditor = onOpenCurveEditor,
+                        onOpen3dGlsl = onOpen3dGlsl,
+                        onOpenMediaPool = onOpenMediaPool,
+                        onResetSplitFraction = onResetSplitFraction,
+                        modifier = Modifier.fillMaxWidth().height(subBarHeight),
+                    )
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(colors.dividerHairline))
+                    // 12.dp non-interactive leading margin strictly in Pane Body below the 36.dp sub-bar.
+                    // Incoming segment body fades in over 120ms (EnterEasing, snap() under LocalReduceMotion)
+                    // strictly in graphicsLayer { alpha } with zero layout/clipping flicker or Left Viewport touch.
+                    val bodyAlpha = remember { Animatable(1f) }
+                    var lastSegment by remember { mutableStateOf(activeSegment) }
+                    val bodyFadeSpec =
+                        studioMotionSpec(tween<Float>(120, easing = StudioMotion.EnterEasing))
+                    val reduceMotion = LocalReduceMotion.current
+                    LaunchedEffect(activeSegment) {
+                        if (lastSegment == activeSegment) return@LaunchedEffect
+                        lastSegment = activeSegment
+                        if (reduceMotion) {
+                            bodyAlpha.snapTo(1f)
+                        } else {
+                            bodyAlpha.snapTo(0f)
+                            bodyAlpha.animateTo(1f, animationSpec = bodyFadeSpec)
+                        }
+                    }
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(start = 12.dp)
+                                .graphicsLayer { alpha = bodyAlpha.value },
+                    ) {
+                        when (activeSegment) {
+                            LandscapeRightSegment.TIMELINE -> timelineSlot(Modifier.fillMaxSize())
+                            LandscapeRightSegment.FX_COLOR -> fxInspectorSlot(Modifier.fillMaxSize())
+                            LandscapeRightSegment.AUDIO -> audioMixerSlot(Modifier.fillMaxSize())
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
-fun CompactLandscapeShell(
-    focusMode: StudioFocusMode,
-    compactChrome: Boolean,
-    previewSlot: @Composable (Modifier) -> Unit,
-    timelineSlot: @Composable (Modifier) -> Unit,
-    sidePanelSlot: @Composable (Modifier) -> Unit,
-    topBarSlot: @Composable (Modifier) -> Unit = {},
-    showLandscapeFxDrawer: Boolean = false,
-    onShowLandscapeFxDrawerChange: ((Boolean) -> Unit)? = null,
+private fun LandscapeRightSubBar(
+    paneWidthDp: Float,
+    fontScale: Float,
+    activeSegment: LandscapeRightSegment,
+    onSelectSegment: (LandscapeRightSegment) -> Unit,
+    onOpenNodeStudio: () -> Unit,
+    onOpenCurveEditor: () -> Unit,
+    onOpen3dGlsl: () -> Unit,
+    onOpenMediaPool: () -> Unit,
+    onResetSplitFraction: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val weights =
-        AdaptiveViewportLayoutMath.weightsFor(StudioLayoutMode.COMPACT_LANDSCAPE, focusMode)
-    var localShowDrawer by rememberSaveable { mutableStateOf(false) }
-    val effectiveShowDrawer = if (onShowLandscapeFxDrawerChange != null) showLandscapeFxDrawer else localShowDrawer
+    val colors = LocalKinetixColors.current
+    val tier = classifyLandscapeSubBarTier(paneWidthDp, fontScale)
+    var paneMenuExpanded by remember { mutableStateOf(false) }
+    var segmentMenuExpanded by remember { mutableStateOf(false) }
+    Row(
+        modifier =
+            modifier
+                .semantics { heading() }
+                .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        when (tier) {
+            LandscapeSubBarTier.FULL_TABS,
+            LandscapeSubBarTier.COMPACT_TABS,
+            -> {
+                LandscapeRightSegment.entries.forEach { segment ->
+                    LandscapeSegmentPill(
+                        segment = segment,
+                        label = if (tier == LandscapeSubBarTier.FULL_TABS) segment.fullLabel else segment.compactLabel,
+                        selected = segment == activeSegment,
+                        onClick = { onSelectSegment(segment) },
+                    )
+                }
+            }
 
-    fun setShowDrawer(v: Boolean) {
-        if (onShowLandscapeFxDrawerChange != null) onShowLandscapeFxDrawerChange(v) else localShowDrawer = v
+            LandscapeSubBarTier.DROPDOWN -> {
+                Box {
+                    Box(
+                        modifier =
+                            Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
+                                .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
+                                .background(colors.surfaceControl)
+                                .semantics {
+                                    contentDescription = "Active pane: ${activeSegment.fullLabel}"
+                                }.clickable(role = Role.Button) { segmentMenuExpanded = true }
+                                .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = activeSegment.compactLabel,
+                                color = colors.inkPrimary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                imageVector = StudioIcons.ChevronDown,
+                                contentDescription = null,
+                                tint = colors.inkSecondary,
+                                modifier = Modifier.width(16.dp).height(16.dp),
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = segmentMenuExpanded,
+                        onDismissRequest = { segmentMenuExpanded = false },
+                    ) {
+                        LandscapeRightSegment.entries.forEach { segment ->
+                            DropdownMenuItem(
+                                text = { Text(segment.fullLabel) },
+                                onClick = {
+                                    segmentMenuExpanded = false
+                                    onSelectSegment(segment)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Box {
+            Box(
+                modifier =
+                    Modifier
+                        .defaultMinSize(minWidth = 36.dp, minHeight = 36.dp)
+                        .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
+                        .clickable(role = Role.Button) { paneMenuExpanded = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = StudioIcons.MoreVert,
+                    contentDescription = "Pane menu",
+                    tint = colors.inkSecondary,
+                    modifier = Modifier.width(18.dp).height(18.dp),
+                )
+            }
+            DropdownMenu(
+                expanded = paneMenuExpanded,
+                onDismissRequest = { paneMenuExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Node Studio") },
+                    onClick = {
+                        paneMenuExpanded = false
+                        onOpenNodeStudio()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Curve Editor") },
+                    onClick = {
+                        paneMenuExpanded = false
+                        onOpenCurveEditor()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("3D & GLSL") },
+                    onClick = {
+                        paneMenuExpanded = false
+                        onOpen3dGlsl()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Media Pool") },
+                    onClick = {
+                        paneMenuExpanded = false
+                        onOpenMediaPool()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Reset split ratio") },
+                    onClick = {
+                        paneMenuExpanded = false
+                        onResetSplitFraction()
+                    },
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun LandscapeSegmentPill(
+    segment: LandscapeRightSegment,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalKinetixColors.current
+    // Non-delegated animateColorAsState read strictly inside drawBehind (zero by delegation).
+    val tabColorState =
+        animateColorAsState(
+            targetValue = if (selected) colors.surfaceControl else Color.Transparent,
+            animationSpec = studioMotionSpec(tween(StudioMotion.SHORT_MS, easing = StudioMotion.StandardEasing)),
+            label = "landscape_tab_${segment.name}",
+        )
+    val shape = RoundedCornerShape(StudioShapeTokens.radiusSm)
     Box(
         modifier =
             Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .displayCutoutPadding(),
+                .defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
+                .clip(shape)
+                .drawBehind {
+                    drawRoundRect(
+                        color = tabColorState.value,
+                        cornerRadius = CornerRadius(StudioShapeTokens.radiusSm.toPx()),
+                    )
+                }.semantics {
+                    this.selected = selected
+                    stateDescription = if (selected) "Active" else "Inactive"
+                    contentDescription = segment.fullLabel
+                }.clickable(role = Role.Tab) { onClick() }
+                .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            topBarSlot(
-                Modifier
-                    .fillMaxWidth()
-                    .height(weights.topBarHeightDp.dp),
-            )
-            HDivider()
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(weights.previewHeightWeight),
-            ) {
-                previewSlot(Modifier.fillMaxSize())
-            }
-            HDivider()
-            timelineSlot(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(weights.timelineHeightWeight),
-            )
-        }
-        if (effectiveShowDrawer) {
-            // Overlay scrim + drawer inside the root Box (zero DialogWindow ->
-            // KinetixRecomp == 0). Tapping the scrim dismisses.
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color(0x99000000))
-                        .clickable { setShowDrawer(false) },
-            )
-            Box(
-                modifier =
-                    Modifier
-                        .align(Alignment.CenterEnd)
-                        .widthIn(max = 320.dp)
-                        .fillMaxHeight()
-                        .background(ObsidianCanvas),
-            ) {
-                sidePanelSlot(Modifier.fillMaxSize())
-            }
-        }
+        Text(
+            text = label,
+            color = if (selected) colors.accentPrimary else colors.inkSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -254,9 +680,10 @@ fun CompactPortraitShell(
     previewSlot: @Composable (Modifier) -> Unit,
     timelineSlot: @Composable (Modifier) -> Unit,
     topBarSlot: @Composable (Modifier) -> Unit,
-    telemetrySlot: @Composable (Modifier) -> Unit,
-    bottomSheetSlot: @Composable () -> Unit,
+    telemetrySlot: @Composable (Modifier) -> Unit = {},
+    bottomSheetSlot: @Composable () -> Unit = {},
     bottomDockSlot: (@Composable (Modifier) -> Unit)? = null,
+    compactPortraitChrome: Boolean = false,
 ) {
     val weights =
         AdaptiveViewportLayoutMath.weightsFor(StudioLayoutMode.COMPACT_PORTRAIT, focusMode)
@@ -264,7 +691,7 @@ fun CompactPortraitShell(
         topBarSlot(
             Modifier
                 .fillMaxWidth()
-                .height(weights.topBarHeightDp.dp),
+                .height(if (compactPortraitChrome) 40.dp else 48.dp),
         )
         HDivider()
         previewSlot(
@@ -273,7 +700,9 @@ fun CompactPortraitShell(
                 .weight(weights.previewHeightWeight),
         )
         HDivider()
-        telemetrySlot(Modifier.fillMaxWidth())
+        // TASK-012C: telemetrySlot intentionally not rendered in Portrait (kept as
+        // an ignored defaulted parameter for backward compatibility) so Portrait
+        // renders zero duplicate telemetry bars and restores the 496.dp safe-height budget.
         timelineSlot(
             Modifier
                 .fillMaxWidth()
@@ -284,8 +713,8 @@ fun CompactPortraitShell(
             dock(
                 Modifier
                     .fillMaxWidth()
-                    .background(ObsidianPanel)
-                    .height(52.dp),
+                    .background(LocalKinetixColors.current.surfaceChrome)
+                    .height(if (compactPortraitChrome) 48.dp else 56.dp),
             )
         }
     }
@@ -303,7 +732,7 @@ fun MediumFoldableShell(
     val weights =
         AdaptiveViewportLayoutMath.weightsFor(StudioLayoutMode.MEDIUM_FOLDABLE, StudioFocusMode.BALANCED)
     Column(modifier = Modifier.fillMaxSize()) {
-        topBarSlot(Modifier.fillMaxWidth().height(weights.topBarHeightDp.dp))
+        topBarSlot(Modifier.fillMaxWidth().height(48.dp))
         HDivider()
         Row(
             modifier =
@@ -318,7 +747,7 @@ fun MediumFoldableShell(
             )
             // Static 16.dp center spacer (zero androidx.window dep) + 1.dp hairline dividers on both panes.
             VDivider()
-            Spacer(Modifier.width(16.dp).fillMaxHeight().background(Color(0xFF0D1016)))
+            Spacer(Modifier.width(16.dp).fillMaxHeight().background(LocalKinetixColors.current.surfaceChrome))
             VDivider()
             sidePanelSlot(
                 Modifier
@@ -348,7 +777,7 @@ fun ExpandedDesktopShell(
     val weights =
         AdaptiveViewportLayoutMath.weightsFor(StudioLayoutMode.EXPANDED_DESKTOP, StudioFocusMode.BALANCED)
     Column(modifier = Modifier.fillMaxSize()) {
-        topBarSlot(Modifier.fillMaxWidth().height(weights.topBarHeightDp.dp))
+        topBarSlot(Modifier.fillMaxWidth().height(48.dp))
         HDivider()
         Row(
             modifier =
@@ -388,6 +817,8 @@ fun FullscreenExitOverlay(
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = LocalKinetixColors.current
+    val shape = RoundedCornerShape(StudioShapeTokens.radiusPill)
     Box(
         modifier = modifier.fillMaxSize(),
     ) {
@@ -400,9 +831,10 @@ fun FullscreenExitOverlay(
                     .displayCutoutPadding()
                     .padding(12.dp)
                     .height(48.dp)
-                    .background(Color(0x99000000)),
+                    .clip(shape)
+                    .background(colors.scrimModal, shape),
         ) {
-            Text("Exit", color = Color.White)
+            Text("Exit", color = colors.inkPrimary)
         }
     }
 }

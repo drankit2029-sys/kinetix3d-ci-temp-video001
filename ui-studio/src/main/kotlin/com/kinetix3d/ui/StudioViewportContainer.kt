@@ -9,6 +9,10 @@
 package com.kinetix3d.ui
 
 import android.util.Log
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,9 +22,11 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,11 +36,9 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -42,6 +46,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -54,20 +59,27 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -95,22 +107,16 @@ import com.kinetix3d.render.RenderStats
 import com.kinetix3d.render.ViewportPoint2D
 import com.kinetix3d.render.computeLetterboxViewport
 import com.kinetix3d.ui.state.StudioStateHolder
-import com.kinetix3d.ui.theme.InkPrimary
-import com.kinetix3d.ui.theme.InkSecondary
-import com.kinetix3d.ui.theme.KinetixAmber
-import com.kinetix3d.ui.theme.KinetixCyan
-import com.kinetix3d.ui.theme.KinetixOnCyan
-import com.kinetix3d.ui.theme.ObsidianCanvas
-import com.kinetix3d.ui.theme.ObsidianCard
-import com.kinetix3d.ui.theme.ObsidianElevated
-import com.kinetix3d.ui.theme.ObsidianHairline
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
-import com.kinetix3d.ui.theme.ObsidianPanel
-import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
-import com.kinetix3d.ui.theme.PreviewTelemetryPill
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioMotion
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.sanitizeTelemetryDisplayName
+import com.kinetix3d.ui.theme.studioMotionSpec
+import com.kinetix3d.ui.theme.studioSurfaceClickable
+import com.kinetix3d.ui.theme.studioTactilePressScale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -160,6 +166,7 @@ internal fun StudioViewportContainer(
     holder: StudioStateHolder,
     decoderPool: DecoderPool?,
     activeSourcePathProvider: () -> String?,
+    originalSourcePathProvider: () -> String? = activeSourcePathProvider,
     activeCompareNodeId: String?,
     effectiveNodeGraph: NodeGraph,
     mediaError: String?,
@@ -178,6 +185,7 @@ internal fun StudioViewportContainer(
     // Leaf read (TASK-007I-C §1.2): the root passes a provider so playhead-
     // derived path changes never recompose KinetixStudioApp.
     val activeSourcePath = activeSourcePathProvider()
+    val colors = LocalKinetixColors.current
     val previewVisibleState = holder.previewVisibleState
     val previewBoundsState = holder.previewBoundsState
     // Compose-phase read: overlays below must not be first composed while
@@ -196,9 +204,10 @@ internal fun StudioViewportContainer(
     val loupeContainerSize = holder.loupeContainerSizeState.value
     val previewAxisLock = holder.previewAxisLockState.value
     val transientMutationManager = holder.nodeGraph.transientMutationManager
-    val landscapeDrawerBlocking =
-        layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE && holder.showLandscapeFxDrawerState.value
     val density = androidx.compose.ui.platform.LocalDensity.current.density
+    val viewportWidth = (previewBounds.width / density).dp
+    val activeColorLook = detectActiveColorLookPreset(effectiveNodeGraph)
+    val showColorLookBadge = activeColorLook != null && viewportWidth >= 260.dp
     val activeCompForRect = holder.timeline.demoState.activeComposition()
     val letterboxRect =
         if (loupeContainerSize.width > 0f && loupeContainerSize.height > 0f) {
@@ -243,7 +252,7 @@ internal fun StudioViewportContainer(
                         }
                     // Phase 5D 0x0 parking: when preview hidden (or the phone IME is up),
                     // measure 0x0 but keep SurfaceView mounted (zero detach / EGL teardown).
-                    val previewVisible = previewVisibleState.value && !imeVisible && !landscapeDrawerBlocking
+                    val previewVisible = previewVisibleState.value && !imeVisible
                     val w =
                         if (!previewVisible) 0 else target.width.coerceIn(0, constraints.maxWidth)
                     val h =
@@ -252,7 +261,7 @@ internal fun StudioViewportContainer(
                     layout(w, h) {
                         if (w > 0 && h > 0) p.place(0, 0)
                     }
-                }.background(ObsidianCanvas)
+                }.background(colors.canvas)
                 .onSizeChanged { size ->
                     holder.loupeContainerSizeState.value =
                         androidx.compose.ui.geometry
@@ -287,10 +296,10 @@ internal fun StudioViewportContainer(
             Column(
                 modifier =
                     Modifier
-                        .align(Alignment.BottomCenter)
+                        .align(Alignment.Center)
                         .padding(12.dp)
-                        .background(ObsidianCard, RoundedCornerShape(10.dp))
-                        .border(1.dp, ObsidianHairline, RoundedCornerShape(10.dp))
+                        .background(colors.surfaceElevated, RoundedCornerShape(10.dp))
+                        .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -298,10 +307,10 @@ internal fun StudioViewportContainer(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Box(Modifier.size(6.dp).background(KinetixAmberAlias, CircleShape))
+                    Box(Modifier.size(6.dp).background(colors.semanticWarn, CircleShape))
                     Text(
                         text = mediaError,
-                        color = InkPrimary,
+                        color = colors.inkPrimary,
                         fontSize = 11.sp,
                         maxLines = 2,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -313,14 +322,14 @@ internal fun StudioViewportContainer(
                             Modifier
                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(KinetixCyan, RoundedCornerShape(999.dp))
+                                .background(colors.accentPrimary, RoundedCornerShape(999.dp))
                                 .clickable(role = Role.Button) { onRelinkMedia() }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "Relink Media",
-                            color = KinetixOnCyan,
+                            color = colors.onAccent,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -331,15 +340,15 @@ internal fun StudioViewportContainer(
                             Modifier
                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(ObsidianElevated, RoundedCornerShape(999.dp))
-                                .border(1.dp, ObsidianHairline, RoundedCornerShape(999.dp))
+                                .background(colors.surfaceControl, RoundedCornerShape(999.dp))
+                                .border(1.dp, colors.dividerHairline, RoundedCornerShape(999.dp))
                                 .clickable(role = Role.Button) { onClearBrokenSource() }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "Reset",
-                            color = InkPrimary,
+                            color = colors.inkPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -363,15 +372,15 @@ internal fun StudioViewportContainer(
                         Modifier
                             .align(Alignment.Center)
                             .padding(16.dp)
-                            .background(ObsidianCard.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
-                            .border(1.dp, ObsidianHairline, RoundedCornerShape(10.dp))
+                            .background(colors.surfaceElevated.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                            .border(1.dp, colors.dividerHairline, RoundedCornerShape(10.dp))
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = "Import a video or photo to start editing",
-                        color = InkSecondary,
+                        color = colors.inkSecondary,
                         fontSize = 12.sp,
                     )
                     Box(
@@ -379,7 +388,7 @@ internal fun StudioViewportContainer(
                             Modifier
                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(KinetixCyan, RoundedCornerShape(999.dp))
+                                .background(colors.accentPrimary, RoundedCornerShape(999.dp))
                                 .semantics(mergeDescendants = true) { contentDescription = "Import Media" }
                                 .testTag("empty_import_media_button")
                                 .clickable(role = Role.Button) { onRelinkMedia() }
@@ -388,7 +397,7 @@ internal fun StudioViewportContainer(
                     ) {
                         Text(
                             text = "Import Media",
-                            color = KinetixOnCyan,
+                            color = colors.onAccent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -411,7 +420,7 @@ internal fun StudioViewportContainer(
                 preset = holder.safeZonePresetState.value,
                 modifier = Modifier.matchParentSize(),
                 compositionRect = compositionRect,
-                clearBottomQuickTools = layoutMode != StudioLayoutMode.COMPACT_PORTRAIT,
+                clearBottomQuickTools = !previewFullscreen && activeSourcePath != null && mediaError == null,
                 polygonPenEnabled = polygonPenEnabled,
             )
             compositionRect?.let { rect ->
@@ -529,7 +538,7 @@ internal fun StudioViewportContainer(
                     if (existingShape.closed) path.close()
                     drawPath(
                         path,
-                        KinetixCyan,
+                        colors.accentPrimary,
                         style =
                             androidx.compose.ui.graphics.drawscope.Stroke(
                                 width = 1.5.dp.toPx(),
@@ -682,7 +691,6 @@ internal fun StudioViewportContainer(
             !previewFullscreen &&
             previewVisibleState.value &&
             !imeVisible &&
-            !landscapeDrawerBlocking &&
             activeSourcePath != null &&
             mediaError == null &&
             compositionRect != null
@@ -713,6 +721,12 @@ internal fun StudioViewportContainer(
                         }
                     },
                     allowAnchorDrag = holder.activeTrackpadModeState.value == OmniTrackpadMode.PIVOT,
+                    rightEdgeSashExclusionPx =
+                        if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE) {
+                            with(LocalDensity.current) { 24.dp.toPx() }
+                        } else {
+                            0f
+                        },
                     onCommit = { updatedTransform, clipLocalUs ->
                         // Commit via updateClipTransform with a constructed override map is complex;
                         // gizmo already committed transient manager internally via onCommit(updatedTransform).
@@ -748,44 +762,68 @@ internal fun StudioViewportContainer(
                 modifier =
                     Modifier
                         .matchParentSize()
-                        .border(1.dp, ObsidianHairline),
+                        .border(1.dp, colors.dividerHairline),
             )
         }
-        // COMPACT_LANDSCAPE FX drawer trigger (single unoccluded, inside container above shell)
-        if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE && !previewFullscreen && previewVisibleState.value &&
-            !landscapeDrawerBlocking
-        ) {
-            Box(
-                modifier =
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .background(ObsidianPanel.copy(alpha = 0.9f), RoundedCornerShape(999.dp))
-                        .border(1.dp, ObsidianHairline, RoundedCornerShape(999.dp))
-                        .clickable(role = Role.Button) { holder.showLandscapeFxDrawerState.value = true },
-                contentAlignment = Alignment.Center,
+        // TASK-012C Floating Frosted Viewport HUD + floating top-right Viewport options.
+        // Outer hasPreviewBounds guard preserves the 183–188 cold-start invariant (0x0 bounds
+        // never compose semantics nodes); AnimatedVisibility fades the HUD per
+        // UI-MOTION-BLUEPRINT-LOCKED.md:206.
+        if (hasPreviewBounds) {
+            if (!previewFullscreen && previewVisibleState.value && !polygonPenEnabled) {
+                val originalSourcePath = originalSourcePathProvider()
+                val matchedAsset =
+                    holder.timeline.demoState.mediaPool.values.firstOrNull {
+                        (originalSourcePath != null && it.uri == originalSourcePath) ||
+                            (activeSourcePath != null && it.proxyUri == activeSourcePath)
+                    }
+                val rawName =
+                    matchedAsset?.displayName()
+                        ?: originalSourcePath?.let { File(it).name }
+                        ?: "Procedural"
+                val cleanDisplayName = sanitizeTelemetryDisplayName(rawName)
+                val isProxy = activeSourcePath != null && activeSourcePath != originalSourcePath
+                TelemetryStatusPillLeaf(
+                    displayName = cleanDisplayName,
+                    fpsProvider = {
+                        holder.renderStatsState.value.fps
+                            .toInt()
+                            .coerceAtLeast(0)
+                    },
+                    isProxy = isProxy,
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = 9.dp, start = 9.dp, end = if (showColorLookBadge) 144.dp else 52.dp),
+                )
+                Row(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 9.dp, end = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (showColorLookBadge) {
+                        ActiveColorLookPill(label = activeColorLook!!)
+                    }
+                    ViewportOptionsMenuButton(holder = holder)
+                }
+            }
+            AnimatedVisibility(
+                visible =
+                    !previewFullscreen &&
+                        previewVisibleState.value &&
+                        !polygonPenEnabled &&
+                        activeSourcePath != null &&
+                        mediaError == null,
+                enter = fadeIn(studioMotionSpec(tween(StudioMotion.SHORT_MS, easing = StudioMotion.EnterEasing))),
+                exit = fadeOut(studioMotionSpec(tween(120, easing = StudioMotion.ExitEasing))),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 9.dp),
             ) {
-                Text(
-                    text = "FX",
-                    color = InkPrimary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                FloatingViewportHud(
+                    holder = holder,
+                    layoutMode = layoutMode,
+                    viewportWidth = viewportWidth,
                 )
             }
-        }
-        // Landscape/Foldable/Tablet/Desktop quick tools
-        if (layoutMode != StudioLayoutMode.COMPACT_PORTRAIT && !previewFullscreen && previewVisibleState.value &&
-            !landscapeDrawerBlocking &&
-            !polygonPenEnabled
-        ) {
-            ViewportQuickToolsBar(
-                holder = holder,
-                layoutMode = layoutMode,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
-            )
         }
     }
 
@@ -796,13 +834,14 @@ internal fun StudioViewportContainer(
     }
 
     // Layer 2: fullscreen exit overlay
-    if (previewFullscreen) {
+    AnimatedVisibility(
+        visible = previewFullscreen,
+        enter = fadeIn(studioMotionSpec(tween(StudioMotion.SHORT_MS, easing = StudioMotion.EnterEasing))),
+        exit = fadeOut(studioMotionSpec(tween(120, easing = StudioMotion.ExitEasing))),
+    ) {
         FullscreenExitOverlay(onExit = { holder.previewFullscreenState.value = false })
     }
 }
-
-/** Amber alias kept local so the theme stays the single source of truth. */
-private val KinetixAmberAlias = com.kinetix3d.ui.theme.KinetixAmber
 
 /**
  * FIX-005 calibrated obsidian technical grid for the empty/error viewport.
@@ -811,9 +850,10 @@ private val KinetixAmberAlias = com.kinetix3d.ui.theme.KinetixAmber
  */
 @Composable
 private fun CalibratedViewportGrid(modifier: Modifier = Modifier) {
-    val baseColor = Color(0xFF0B0D12)
-    val gridColor = Color(0xFF1A202C)
-    val frameColor = Color(0xFF263042)
+    val colors = LocalKinetixColors.current
+    val baseColor = colors.canvas
+    val gridColor = colors.surfaceControl
+    val frameColor = colors.dividerHairline
     Canvas(modifier = modifier) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
         drawRect(baseColor)
@@ -911,6 +951,7 @@ private fun MagneticAxisGuide(
     compositionRect: Rect? = null,
 ) {
     if (axisLock == AxisLock.NONE) return
+    val colors = LocalKinetixColors.current
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -918,7 +959,7 @@ private fun MagneticAxisGuide(
         val top = compositionRect?.top ?: 0f
         val right = compositionRect?.right ?: w
         val bottom = compositionRect?.bottom ?: h
-        val guide = KinetixCyan.copy(alpha = 0.85f)
+        val guide = colors.accentPrimary.copy(alpha = 0.85f)
         when (axisLock) {
             AxisLock.LOCKED_X -> {
                 drawLine(
@@ -943,7 +984,7 @@ private fun MagneticAxisGuide(
     }
 }
 
-/** Studio top bar (logo/project pill/undo/redo/settings/workspace/search/presets/export). */
+/** Studio top bar (project pill/undo/redo/settings/workspace/search/presets/export). */
 @Composable
 internal fun StudioTopBar(
     modifier: Modifier,
@@ -951,15 +992,18 @@ internal fun StudioTopBar(
     layoutMode: StudioLayoutMode,
     minTouchTarget: Dp,
     thermalStatusFlow: StateFlow<ThermalStatus>? = null,
+    isLandscapeFxActive: Boolean = false,
+    onToggleLandscapeFx: (() -> Unit)? = null,
+    onSelectWorkspaceMode: (StudioWorkspaceMode) -> Unit = { holder.workspaceModeState.value = it },
 ) {
     val timeline = holder.timeline
+    val colors = LocalKinetixColors.current
+    val fontScale = LocalDensity.current.fontScale
     val isCompactPortrait = layoutMode == StudioLayoutMode.COMPACT_PORTRAIT
     val isCompactLandscape = layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE
-    // Bounded, non-scrolling row tiered by the actual available width. The old
-    // horizontalScroll + weight(1f) leading row collapsed the project pill to a
-    // sliver on foldable (weighted child measured in infinite width) and pushed
-    // redo/settings/audio off-screen at 320.dp. Secondary actions move to the
-    // overflow menu instead; the pill keeps a 120.dp floor (text ellipsizes).
+    // Bounded, non-scrolling row tiered by the actual available width. Secondary
+    // actions move to the overflow menu instead; the project pill keeps a true
+    // flex floor (48.dp ultra-compact / 72.dp otherwise) and its text ellipsizes.
     BoxWithConstraints(modifier = modifier) {
         val availableWidth = maxWidth
         val topBarMaxHeight = maxHeight
@@ -977,36 +1021,36 @@ internal fun StudioTopBar(
                 isCompactPortrait ||
                 isCompactLandscape ||
                 layoutMode == StudioLayoutMode.MEDIUM_FOLDABLE
+        val ultraCompact = availableWidth < 360.dp
         val thermalBadgeWidth =
             if (!showThermalBadge) {
                 0.dp
             } else if (compactThermalBadge) {
-                48.dp
+                if (ultraCompact) 36.dp else 48.dp
             } else {
                 108.dp
             }
         val fullTier = availableWidth >= 840.dp
-        // Wordmark yields only on portrait phones (< 600.dp); segmented at >= 660.dp
-        // so wordmark + pill(120.dp) + actions always fit (673.dp foldable included).
-        // The amber thermal badge yields the wordmark below 860.dp when active.
-        val showWordmark = availableWidth >= 600.dp && !(showThermalBadge && availableWidth < 860.dp)
-        val showSegmentedBar = availableWidth >= 660.dp
+        val showSegmentedBar = availableWidth >= 660.dp && !isCompactLandscape
         val showSettings = fullTier
         val showInspector = isCompactPortrait && availableWidth >= 480.dp
         val showSearch = fullTier
         val showPresets = fullTier
-        // Audio Mixer stays omitted on COMPACT_LANDSCAPE (32.dp bar; FX drawer Audio tab there).
+        // Audio Mixer stays omitted on COMPACT_LANDSCAPE (right-pane Audio segment there).
         val showAudioMixer = fullTier && !isCompactLandscape
+        val showLandscapeFx = isCompactLandscape && onToggleLandscapeFx != null
+        // Redo folds into the Overflow menu when the bar cannot afford it.
+        val showRedo = !ultraCompact && !(availableWidth < 412.dp && showThermalBadge)
         val showOverflow =
             !showSegmentedBar ||
                 !showSettings ||
                 !showSearch ||
                 !showPresets ||
                 (isCompactPortrait && !showInspector) ||
-                (!isCompactLandscape && !showAudioMixer)
-        val ultraCompact = availableWidth < 360.dp
-        // 32.dp here still renders a 36.dp button (20.dp icon + 8.dp padding); never below the 24.dp floor.
-        val iconTouchTarget = if (ultraCompact) 32.dp else minTouchTarget.coerceAtLeast(32.dp)
+                (!isCompactLandscape && !showAudioMixer) ||
+                !showRedo
+        // Never below the 36.dp compact floor; 320.dp rows stay tappable.
+        val iconTouchTarget = if (ultraCompact) 36.dp else minTouchTarget.coerceAtLeast(36.dp)
         val rowSpacing =
             when {
                 ultraCompact -> 2.dp
@@ -1021,35 +1065,38 @@ internal fun StudioTopBar(
             }
         val exportHorizontalPadding = if (availableWidth < 600.dp) 10.dp else 14.dp
         val visibleIconCount =
-            listOf(showSettings, showInspector, showOverflow, showSearch, showPresets, showAudioMixer)
-                .count { it } + 2 // undo + redo are always visible
+            listOf(
+                showSettings,
+                showInspector,
+                showOverflow,
+                showSearch,
+                showPresets,
+                showAudioMixer,
+                showLandscapeFx,
+                showRedo,
+            ).count { it } + 1 // undo is always visible
         val childCount =
             visibleIconCount +
                 (if (showSegmentedBar) 1 else 0) +
                 (if (showThermalBadge) 1 else 0) +
                 1 + // Export
                 1 + // project pill
-                1 + // spacer
-                (if (showWordmark) 1 else 0)
+                1 // spacer
         val iconActualWidth = maxOf(iconTouchTarget, 36.dp)
-        // Reserve room for every always-visible action (76.dp is a generous Export
-        // allowance) so the pill cap never pushes a sibling off the right edge.
+        // Reserve room for every always-visible action so the pill cap never pushes
+        // a sibling off the right edge; Export reserve scales with font scale.
+        val exportReserve = (76f * fontScale.coerceAtLeast(1f)).dp
         val reservedWidth =
             horizontalPadding * 2 +
                 rowSpacing * (childCount - 1) +
                 iconActualWidth * visibleIconCount +
-                76.dp +
+                exportReserve +
                 (if (showSegmentedBar) 200.dp else 0.dp) +
-                (if (showWordmark) 112.dp else 0.dp) +
                 thermalBadgeWidth
-        val pillMinWidth =
-            if (showThermalBadge) {
-                (availableWidth - reservedWidth).coerceIn(48.dp, 120.dp)
-            } else {
-                120.dp
-            }
+        val pillMinWidth = if (ultraCompact) 48.dp else 72.dp
         val projectPillMaxWidth = (availableWidth - reservedWidth).coerceIn(pillMinWidth, 260.dp)
         var overflowOpen by remember { mutableStateOf(false) }
+        val exportInteractionSource = remember { MutableInteractionSource() }
         Row(
             modifier =
                 Modifier
@@ -1058,66 +1105,77 @@ internal fun StudioTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(rowSpacing),
         ) {
-            if (showWordmark) {
-                Text(
-                    text = "Kinetix3D",
-                    color = KinetixCyan,
-                    fontSize = 18.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
             Box(
                 modifier =
                     Modifier
                         .widthIn(min = pillMinWidth, max = projectPillMaxWidth)
-                        .background(ObsidianCard, RoundedCornerShape(999.dp))
-                        .border(1.dp, ObsidianHairline, RoundedCornerShape(999.dp))
-                        .clickable { holder.showProjectsState.value = true }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .studioSurfaceClickable(
+                            shape = RoundedCornerShape(StudioShapeTokens.radiusPill),
+                            containerColor = colors.surfaceControl,
+                            minTouchH = iconTouchTarget.coerceAtMost(topBarMaxHeight),
+                            role = Role.Button,
+                            innerH = 10.dp,
+                            innerV = 6.dp,
+                        ) { holder.showProjectsState.value = true },
+                contentAlignment = Alignment.CenterStart,
             ) {
-                Text(
-                    text = "${timeline.demoState.activeComposition().name} ▾",
-                    color = InkPrimary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = timeline.demoState.activeComposition().name,
+                        color = colors.inkPrimary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(
+                        imageVector = StudioIcons.ChevronDown,
+                        contentDescription = null,
+                        tint = colors.inkSecondary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
             }
             if (showThermalBadge) {
                 Box(
                     modifier =
                         Modifier
-                            .defaultMinSize(
-                                minWidth = 48.dp,
-                                minHeight = minTouchTarget.coerceAtMost(topBarMaxHeight),
-                            ).widthIn(max = thermalBadgeWidth)
-                            .background(Color(0x33F59E0B), RoundedCornerShape(999.dp))
-                            .border(1.dp, KinetixAmber, RoundedCornerShape(999.dp))
-                            .clickable {
+                            .widthIn(max = thermalBadgeWidth)
+                            .studioSurfaceClickable(
+                                shape = RoundedCornerShape(StudioShapeTokens.radiusPill),
+                                containerColor = colors.semanticWarn.copy(alpha = 0.20f),
+                                borderWidth = 1.dp,
+                                borderColor = colors.semanticWarn,
+                                minTouchW = if (ultraCompact) 36.dp else 48.dp,
+                                minTouchH = minTouchTarget.coerceAtMost(topBarMaxHeight),
+                                role = Role.Button,
+                                innerH = 8.dp,
+                                innerV = 6.dp,
+                            ) {
                                 holder.postStatusBanner(
                                     "Thermal throttling active: ${thermalPreviewProfile.badgeLabel ?: "Thermal"}",
                                 )
                             }.semantics(mergeDescendants = true) {
                                 contentDescription =
                                     "Thermal throttling active: ${thermalPreviewProfile.badgeLabel ?: "Thermal"}"
-                            }.testTag("studio_top_bar_thermal_badge")
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            }.testTag("studio_top_bar_thermal_badge"),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (compactThermalBadge) {
                         Icon(
                             imageVector = StudioIcons.Warning,
                             contentDescription = null,
-                            tint = KinetixAmber,
+                            tint = colors.semanticWarn,
                             modifier = Modifier.size(18.dp),
                         )
                     } else {
                         Text(
                             text = thermalPreviewProfile.badgeLabel ?: "Thermal",
-                            color = KinetixAmber,
+                            color = colors.semanticWarn,
                             fontSize = 10.sp,
                             maxLines = 1,
                             softWrap = false,
@@ -1137,23 +1195,25 @@ internal fun StudioTopBar(
                 onClick = { timeline.undo() },
                 minTouchTarget = iconTouchTarget,
                 enabled = timeline.canUndo,
-                tint = InkSecondary,
+                tint = colors.inkSecondary,
             )
-            ObsidianIconButton(
-                icon = StudioIcons.Redo,
-                contentDescription = "Redo",
-                onClick = { timeline.redo() },
-                minTouchTarget = iconTouchTarget,
-                enabled = timeline.canRedo,
-                tint = InkSecondary,
-            )
+            if (showRedo) {
+                ObsidianIconButton(
+                    icon = StudioIcons.Redo,
+                    contentDescription = "Redo",
+                    onClick = { timeline.redo() },
+                    minTouchTarget = iconTouchTarget,
+                    enabled = timeline.canRedo,
+                    tint = colors.inkSecondary,
+                )
+            }
             if (showSettings) {
                 ObsidianIconButton(
                     icon = StudioIcons.Settings,
                     contentDescription = "Settings",
                     onClick = { holder.showSettingsState.value = true },
                     minTouchTarget = iconTouchTarget,
-                    tint = InkSecondary,
+                    tint = colors.inkSecondary,
                 )
             }
             if (showInspector) {
@@ -1162,7 +1222,7 @@ internal fun StudioTopBar(
                     contentDescription = "Inspector",
                     onClick = { holder.showPortraitSheetState.value = true },
                     minTouchTarget = iconTouchTarget,
-                    tint = InkSecondary,
+                    tint = colors.inkSecondary,
                 )
             }
             // Phase 5D: TIMELINE <-> NODE_STUDIO workspace toggle (clock stays hoisted).
@@ -1178,8 +1238,15 @@ internal fun StudioTopBar(
                             0
                         },
                     onSelect = { idx ->
-                        holder.workspaceModeState.value =
-                            if (idx == 1) StudioWorkspaceMode.NODE_STUDIO else StudioWorkspaceMode.TIMELINE
+                        onSelectWorkspaceMode(
+                            if (idx ==
+                                1
+                            ) {
+                                StudioWorkspaceMode.NODE_STUDIO
+                            } else {
+                                StudioWorkspaceMode.TIMELINE
+                            },
+                        )
                     },
                     minTouchTarget = iconTouchTarget,
                 )
@@ -1190,7 +1257,7 @@ internal fun StudioTopBar(
                     contentDescription = "Operator search",
                     onClick = { holder.showOperatorSearchState.value = true },
                     minTouchTarget = iconTouchTarget,
-                    tint = InkSecondary,
+                    tint = colors.inkSecondary,
                 )
             }
             if (showPresets) {
@@ -1199,7 +1266,7 @@ internal fun StudioTopBar(
                     contentDescription = "Presets",
                     onClick = { holder.nodeGraph.showPresetManagerState.value = true },
                     minTouchTarget = iconTouchTarget,
-                    tint = InkSecondary,
+                    tint = colors.inkSecondary,
                 )
             }
             if (showAudioMixer) {
@@ -1208,8 +1275,39 @@ internal fun StudioTopBar(
                     contentDescription = "Audio Mixer",
                     onClick = { holder.showEqState.value = true },
                     minTouchTarget = iconTouchTarget.coerceAtLeast(44.dp),
-                    tint = InkSecondary,
+                    tint = colors.inkSecondary,
                 )
+            }
+            if (showLandscapeFx) {
+                Box(
+                    modifier =
+                        Modifier
+                            .defaultMinSize(minWidth = 36.dp, minHeight = 36.dp)
+                            .studioSurfaceClickable(
+                                shape = RoundedCornerShape(StudioShapeTokens.radiusPill),
+                                containerColor = colors.surfaceControl,
+                                borderWidth = if (isLandscapeFxActive) 1.dp else 0.dp,
+                                borderColor = colors.accentPrimary,
+                                minTouchW = 36.dp,
+                                minTouchH = 36.dp,
+                                role = Role.Button,
+                            ) { onToggleLandscapeFx?.invoke() }
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = "FX & Color"
+                                selected = isLandscapeFxActive
+                                stateDescription = if (isLandscapeFxActive) "Active" else "Inactive"
+                            },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "FX",
+                        color = if (isLandscapeFxActive) colors.accentPrimary else colors.inkPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
             if (showOverflow) {
                 Box {
@@ -1218,7 +1316,7 @@ internal fun StudioTopBar(
                         contentDescription = "More actions",
                         onClick = { overflowOpen = true },
                         minTouchTarget = iconTouchTarget,
-                        tint = InkSecondary,
+                        tint = colors.inkSecondary,
                     )
                     DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
                         if (!showSettings) {
@@ -1242,34 +1340,26 @@ internal fun StudioTopBar(
                         if (!showSegmentedBar) {
                             DropdownMenuItem(
                                 text = {
-                                    Text(
-                                        if (holder.workspaceModeState.value == StudioWorkspaceMode.TIMELINE) {
-                                            "✓ Timeline"
-                                        } else {
-                                            "Timeline"
-                                        },
-                                        maxLines = 1,
+                                    WorkspaceMenuLabel(
+                                        label = "Timeline",
+                                        selected = holder.workspaceModeState.value == StudioWorkspaceMode.TIMELINE,
                                     )
                                 },
                                 onClick = {
                                     overflowOpen = false
-                                    holder.workspaceModeState.value = StudioWorkspaceMode.TIMELINE
+                                    onSelectWorkspaceMode(StudioWorkspaceMode.TIMELINE)
                                 },
                             )
                             DropdownMenuItem(
                                 text = {
-                                    Text(
-                                        if (holder.workspaceModeState.value == StudioWorkspaceMode.NODE_STUDIO) {
-                                            "✓ Node Studio"
-                                        } else {
-                                            "Node Studio"
-                                        },
-                                        maxLines = 1,
+                                    WorkspaceMenuLabel(
+                                        label = "Node Studio",
+                                        selected = holder.workspaceModeState.value == StudioWorkspaceMode.NODE_STUDIO,
                                     )
                                 },
                                 onClick = {
                                     overflowOpen = false
-                                    holder.workspaceModeState.value = StudioWorkspaceMode.NODE_STUDIO
+                                    onSelectWorkspaceMode(StudioWorkspaceMode.NODE_STUDIO)
                                 },
                             )
                         }
@@ -1300,25 +1390,41 @@ internal fun StudioTopBar(
                                 },
                             )
                         }
+                        if (!showRedo) {
+                            DropdownMenuItem(
+                                text = { Text("Redo", maxLines = 1) },
+                                onClick = {
+                                    overflowOpen = false
+                                    timeline.redo()
+                                },
+                            )
+                        }
                     }
                 }
             }
             Box(
                 modifier =
                     Modifier
-                        .defaultMinSize(minHeight = iconTouchTarget)
-                        .background(KinetixCyan, RoundedCornerShape(999.dp))
-                        .clickable {
+                        .studioTactilePressScale(exportInteractionSource)
+                        .studioSurfaceClickable(
+                            shape = RoundedCornerShape(StudioShapeTokens.radiusPill),
+                            containerColor = colors.ctaBackground,
+                            minTouchH = iconTouchTarget.coerceAtMost(topBarMaxHeight),
+                            role = Role.Button,
+                            interactionSource = exportInteractionSource,
+                            innerH = exportHorizontalPadding,
+                            innerV = 4.dp,
+                        ) {
                             // Unified Export: opens ExportStudioSheet on all 5 form factors.
                             holder.export.showExportSheetState.value = true
-                        }.padding(horizontal = exportHorizontalPadding, vertical = 8.dp),
+                        },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     "Export",
-                    color = KinetixOnCyan,
+                    color = colors.ctaInk,
                     fontSize = 12.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -1328,66 +1434,462 @@ internal fun StudioTopBar(
 }
 
 @Composable
-internal fun TelemetryStatusPillLeaf(
-    holder: StudioStateHolder,
-    displayName: String,
-    isProxy: Boolean,
+private fun WorkspaceMenuLabel(
+    label: String,
+    selected: Boolean,
 ) {
-    val stats = holder.renderStatsState.value
-    val fps = stats.fps.toInt().coerceAtLeast(0)
-    val quality = if (isProxy) "PROXY" else "LIVE"
-    val label = "${displayName.take(22)} · $fps fps · $quality"
-    val statusColor =
-        if (fps >= 50) {
-            KinetixCyan
-        } else if (fps > 0) {
-            com.kinetix3d.ui.theme.KinetixAmber
-        } else {
-            InkSecondary
-        }
-    Box(
-        modifier =
-            Modifier
-                .heightIn(min = 44.dp)
-                .widthIn(max = 120.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .clickable(role = Role.Button) {
-                    holder.sidePanelTabState.intValue = 3
-                    holder.showPortraitSheetState.value = true
-                },
-        contentAlignment = Alignment.Center,
+    val colors = LocalKinetixColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        ObsidianPillBadge(text = label, statusColor = statusColor, onClick = null)
+        if (selected) {
+            Icon(
+                imageVector = StudioIcons.Check,
+                contentDescription = null,
+                tint = colors.accentPrimary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(label, maxLines = 1)
     }
 }
 
 @Composable
-internal fun ViewportToolPill(
-    text: String,
-    selected: Boolean,
-    minHeight: Dp,
-    onClick: () -> Unit,
+internal fun ViewportHudTimecodeLeaf(
+    playheadUsProvider: () -> Long,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
 ) {
+    val colors = LocalKinetixColors.current
+    val us = playheadUsProvider()
+    val totalMs = (us / 1_000L).coerceAtLeast(0L)
+    val mins = totalMs / 60_000L
+    val secs = (totalMs % 60_000L) / 1_000L
+    val ms = totalMs % 1_000L
+    val formatted =
+        remember(mins, secs, ms) {
+            String.format(java.util.Locale.US, "%02d:%02d.%03d", mins, secs, ms)
+        }
+    Text(
+        text = formatted,
+        color = colors.inkPrimary,
+        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+        fontWeight = FontWeight.Medium,
+        fontSize = if (compact) 11.sp else 12.sp,
+        lineHeight = 16.sp,
+        style =
+            androidx.compose.ui.text
+                .TextStyle(fontFeatureSettings = "tnum"),
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun TelemetryStatusPillLeaf(
+    displayName: String,
+    fpsProvider: () -> Int,
+    isProxy: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalKinetixColors.current
+    val fps = fpsProvider()
+    val quality = if (isProxy) "PROXY" else "LIVE"
+    val statusWord = if (isProxy) "Proxy" else "Live"
+    val pillShape = RoundedCornerShape(StudioShapeTokens.radiusPill)
+    val accessibilityLabel = "Active $statusWord: ${displayName.take(22)} $fps fps"
+    // Strictly passive (UI-MOTION-BLUEPRINT-LOCKED.md:129; no onClick / StudioHudTouchSlot) so the
+    // raw Text("v1_base · <fps> fps · <LIVE|PROXY>") node stays visible in UIAutomator XML
+    // (node.attrib["text"]) for burst_p0_int_sm_m366b.sh:711–719.
     Box(
         modifier =
-            Modifier
-                .defaultMinSize(minWidth = 44.dp, minHeight = minHeight)
-                .clip(RoundedCornerShape(999.dp))
-                .background(ObsidianElevated, RoundedCornerShape(999.dp))
-                .border(1.dp, if (selected) KinetixCyan else ObsidianHairline, RoundedCornerShape(999.dp))
-                .clickable(role = Role.Button) { onClick() }
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
+            modifier
+                .clip(pillShape)
+                .drawBehind {
+                    val r = size.height / 2f
+                    drawRoundRect(color = colors.glassSurface, cornerRadius = CornerRadius(r, r))
+                    drawRoundRect(
+                        color = colors.glassBorder,
+                        cornerRadius = CornerRadius(r, r),
+                        style = Stroke(width = 0.5.dp.toPx()),
+                    )
+                }.semantics(mergeDescendants = true) { contentDescription = accessibilityLabel },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (isProxy) colors.semanticWarn else colors.semanticSuccess),
+            )
+            Text(
+                text = "${displayName.take(22)} · $fps fps · $quality",
+                color = colors.inkPrimary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                style =
+                    androidx.compose.ui.text
+                        .TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Shared Floating HUD touch slot: reports the exact inner visual width x 30.dp height to the
+ * unclipped 38.dp HUD Row while hoisting an overhanging >= 48.dp hit-slop box (36.dp minimum
+ * width for the compact Tools pill). Child 0 is the tactile visual surface, child 1 is the
+ * single authoritative TalkBack node.
+ */
+@Composable
+internal fun StudioHudTouchSlot(
+    shape: androidx.compose.ui.graphics.Shape,
+    containerColor: Color,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    borderWidth: Dp = 0.dp,
+    borderColor: Color = Color.Transparent,
+    minTouchWidth: Dp = 48.dp,
+    minTouchHeight: Dp = 48.dp,
+    visualHeight: Dp = 30.dp,
+    visualMinWidth: Dp = visualHeight,
+    enabled: Boolean = true,
+    role: Role = Role.Button,
+    stateDescription: String? = null,
+    selected: Boolean? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val visualMeasurableModifier =
+        Modifier
+            .clearAndSetSemantics {}
+            .height(visualHeight)
+            .studioTactilePressScale(interactionSource)
+            .clip(shape)
+            .background(containerColor, shape)
+            .then(
+                if (borderWidth > 0.dp) {
+                    Modifier.border(borderWidth, borderColor, shape)
+                } else {
+                    Modifier
+                },
+            ).indication(interactionSource, ripple(bounded = true))
+
+    Layout(
+        modifier = modifier,
+        content = {
+            // Child 0: Inner 30.dp visual pill/circle (bounded ripple + clip; cleared from TalkBack tree)
+            Box(
+                modifier = visualMeasurableModifier,
+                contentAlignment = Alignment.Center,
+                content = content,
+            )
+            // Child 1: Single authoritative TalkBack & >= 48.dp hit-slop node (indication = null)
+            Box(
+                modifier =
+                    Modifier
+                        .semantics {
+                            this.contentDescription = contentDescription
+                            if (stateDescription != null) this.stateDescription = stateDescription
+                            if (selected != null) this.selected = selected
+                        }.clickable(
+                            enabled = enabled,
+                            role = role,
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = onClick,
+                        ),
+            )
+        },
+    ) { measurables, constraints ->
+        val visualHeightPx = visualHeight.roundToPx()
+        val visualMinWidthPx = visualMinWidth.roundToPx().coerceAtMost(constraints.maxWidth)
+        val visualPlaceable =
+            measurables[0].measure(
+                constraints.copy(
+                    minWidth = visualMinWidthPx,
+                    minHeight = visualHeightPx,
+                    maxHeight = visualHeightPx,
+                ),
+            )
+        val hitW = maxOf(visualPlaceable.width, minTouchWidth.roundToPx())
+        val hitH = maxOf(visualHeightPx, minTouchHeight.roundToPx())
+        val hitPlaceable = measurables[1].measure(Constraints.fixed(hitW, hitH))
+        // Report visual width x 30.dp height so the parent drawBehind HUD Row stays 38.dp tall
+        layout(visualPlaceable.width, visualHeightPx) {
+            visualPlaceable.placeRelative(0, 0)
+            hitPlaceable.placeRelative(
+                x = (visualPlaceable.width - hitW) / 2,
+                y = (visualHeightPx - hitH) / 2,
+            )
+        }
+    }
+}
+
+/**
+ * TASK-012C Floating Frosted Viewport HUD: Play/Pause, isolated MM:SS.mmm timecode,
+ * A/B, Mask and (below the font-scale-aware compact threshold) a Tools popover. The
+ * 38.dp frosted pill backdrop is the calibrated Zero-Blur Frosted Tonal Scrim
+ * (glassSurface + glassBorder + vertical sheen), never a RenderEffect blur.
+ */
+@Composable
+private fun FloatingViewportHud(
+    holder: StudioStateHolder,
+    layoutMode: StudioLayoutMode,
+    viewportWidth: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalKinetixColors.current
+    val fontScale = LocalDensity.current.fontScale
+    val compactHudThreshold = (260f * fontScale.coerceAtLeast(1f)).dp
+    val compact = viewportWidth < compactHudThreshold
+    val hudSheenBrush =
+        remember(colors.glassBorder) {
+            Brush.verticalGradient(listOf(colors.glassBorder.copy(alpha = 0.08f), Color.Transparent))
+        }
+    val isPlaying = holder.playback.isPlayingState.value
+    val abActive = holder.viewportOverlayModeState.value == ViewportOverlayMode.VIEWER_SPLIT
+    val maskActive = holder.viewportOverlayModeState.value == ViewportOverlayMode.POLYGON_PEN
+    var toolsOpen by remember { mutableStateOf(false) }
+    val pillShape = RoundedCornerShape(StudioShapeTokens.radiusPill)
+    Row(
+        modifier =
+            modifier
+                .height(38.dp)
+                .drawBehind {
+                    val r = CornerRadius(size.height / 2f, size.height / 2f)
+                    drawRoundRect(color = colors.glassSurface, cornerRadius = r)
+                    drawRoundRect(brush = hudSheenBrush, cornerRadius = r)
+                    drawRoundRect(
+                        color = colors.glassBorder,
+                        cornerRadius = r,
+                        style = Stroke(0.5.dp.toPx()),
+                    )
+                }.padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
+    ) {
+        StudioHudTouchSlot(
+            shape = CircleShape,
+            containerColor = colors.ctaBackground,
+            contentDescription = if (isPlaying) "Pause" else "Play",
+            onClick = { holder.playback.isPlayingState.value = !holder.playback.isPlayingState.value },
+            minTouchWidth = 48.dp,
+            minTouchHeight = 48.dp,
+            visualHeight = 30.dp,
+        ) {
+            Icon(
+                imageVector = if (isPlaying) StudioIcons.Pause else StudioIcons.PlayArrow,
+                contentDescription = null,
+                tint = colors.ctaInk,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        ViewportHudTimecodeLeaf(
+            playheadUsProvider = { holder.playheadUsState.longValue },
+            compact = compact,
+        )
+        if (!compact) {
+            StudioHudTouchSlot(
+                shape = pillShape,
+                containerColor = if (abActive) colors.surfaceControl else colors.glassSurface,
+                contentDescription = "A/B",
+                onClick = { toggleABMode(holder) },
+                borderWidth = if (abActive) 1.dp else 0.dp,
+                borderColor = colors.accentPrimary,
+                minTouchWidth = 48.dp,
+                minTouchHeight = 48.dp,
+                visualHeight = 30.dp,
+                visualMinWidth = 40.dp,
+                selected = abActive,
+                stateDescription = if (abActive) "Active" else "Inactive",
+            ) {
+                Text(
+                    text = "A/B",
+                    color = if (abActive) colors.accentPrimary else colors.inkPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            StudioHudTouchSlot(
+                shape = pillShape,
+                containerColor = if (maskActive) colors.surfaceControl else colors.glassSurface,
+                contentDescription = "Mask",
+                onClick = { toggleMaskViewport(holder, layoutMode) },
+                borderWidth = if (maskActive) 1.dp else 0.dp,
+                borderColor = colors.accentPrimary,
+                minTouchWidth = 48.dp,
+                minTouchHeight = 48.dp,
+                visualHeight = 30.dp,
+                visualMinWidth = 40.dp,
+                selected = maskActive,
+                stateDescription = if (maskActive) "Active" else "Inactive",
+            ) {
+                Text(
+                    text = "Mask",
+                    color = if (maskActive) colors.accentPrimary else colors.inkPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        } else {
+            Box {
+                StudioHudTouchSlot(
+                    shape = pillShape,
+                    containerColor = colors.glassSurface,
+                    contentDescription = "Tools",
+                    onClick = { toolsOpen = true },
+                    minTouchWidth = 36.dp,
+                    minTouchHeight = 48.dp,
+                    visualHeight = 30.dp,
+                    visualMinWidth = 36.dp,
+                ) {
+                    Icon(
+                        imageVector = StudioIcons.Sliders,
+                        contentDescription = null,
+                        tint = colors.inkPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                DropdownMenu(expanded = toolsOpen, onDismissRequest = { toolsOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("A/B") },
+                        onClick = {
+                            toolsOpen = false
+                            toggleABMode(holder)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Mask") },
+                        onClick = {
+                            toolsOpen = false
+                            toggleMaskViewport(holder, layoutMode)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Passive Active Color Look badge (glassSurface + 0.5.dp glassBorder, zero clickable). */
+@Composable
+private fun ActiveColorLookPill(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalKinetixColors.current
+    val shape = RoundedCornerShape(StudioShapeTokens.radiusPill)
+    Box(
+        modifier =
+            modifier
+                .widthIn(max = 88.dp)
+                .clip(shape)
+                .background(colors.glassSurface)
+                .border(0.5.dp, colors.glassBorder, shape)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .semantics(mergeDescendants = true) { contentDescription = "Active look: $label" },
     ) {
         Text(
-            text = text,
-            color = if (selected) KinetixCyan else InkPrimary,
+            text = label,
+            color = colors.inkPrimary,
             fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Clip,
+            overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/**
+ * Dedicated floating top-right Viewport options button (all form factors), distinct
+ * from the PHONE_LANDSCAPE "Pane menu" in StudioShells.kt.
+ */
+@Composable
+private fun ViewportOptionsMenuButton(holder: StudioStateHolder) {
+    val colors = LocalKinetixColors.current
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        StudioHudTouchSlot(
+            shape = CircleShape,
+            containerColor = colors.glassSurface,
+            contentDescription = "Viewport options",
+            onClick = { menuOpen = true },
+            borderWidth = 0.5.dp,
+            borderColor = colors.glassBorder,
+            minTouchWidth = 48.dp,
+            minTouchHeight = 48.dp,
+            visualHeight = 30.dp,
+        ) {
+            Icon(
+                imageVector = StudioIcons.MoreVert,
+                contentDescription = null,
+                tint = colors.inkPrimary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text("Onion Skin") },
+                leadingIcon =
+                    if (holder.onionSkinEnabledState.value) {
+                        {
+                            Icon(
+                                imageVector = StudioIcons.Check,
+                                contentDescription = null,
+                                tint = colors.accentPrimary,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                onClick = {
+                    menuOpen = false
+                    toggleOnion(holder)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Safe Zone: ${holder.safeZonePresetState.value.label}") },
+                onClick = {
+                    menuOpen = false
+                    toggleSafeZone(holder)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Aspect Ratio") },
+                onClick = {
+                    menuOpen = false
+                    val settings = holder.timeline.demoState.settings
+                    val next =
+                        CanvasAspectPreset.nextPreset(
+                            CanvasAspectPreset.fromDimensions(settings.width, settings.height),
+                        )
+                    holder.timeline.applySettings(next.width, next.height, settings.fps)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Fullscreen") },
+                onClick = {
+                    menuOpen = false
+                    holder.previewFullscreenState.value = true
+                },
+            )
+        }
     }
 }
 
@@ -1417,18 +1919,23 @@ internal fun toggleMaskViewport(
     holder: StudioStateHolder,
     layoutMode: StudioLayoutMode,
 ) {
-    if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE) {
-        holder.sidePanelTabState.intValue = MASK_TAB
-        holder.showLandscapeFxDrawerState.value = true
-        runCatching { Log.i("KinetixWorkflow", "event=viewport_toggle tool=mask enabled=true") }
-        return
-    }
     val enabling = holder.viewportOverlayModeState.value != ViewportOverlayMode.POLYGON_PEN
     holder.viewportOverlayModeState.value = if (enabling) ViewportOverlayMode.POLYGON_PEN else ViewportOverlayMode.NONE
     if (enabling) {
         when (layoutMode) {
-            StudioLayoutMode.COMPACT_PORTRAIT -> holder.lowerDeckTabState.intValue = LOWER_DECK_MASK
-            else -> holder.sidePanelTabState.intValue = MASK_TAB
+            StudioLayoutMode.COMPACT_PORTRAIT -> {
+                holder.lowerDeckTabState.intValue = LOWER_DECK_MASK
+            }
+
+            StudioLayoutMode.COMPACT_LANDSCAPE -> {
+                holder.sidePanelTabState.intValue = MASK_TAB
+                // Bridged to LandscapeRightSegment.FX_COLOR by KinetixStudioApp's LaunchedEffect.
+                holder.showLandscapeFxDrawerState.value = true
+            }
+
+            else -> {
+                holder.sidePanelTabState.intValue = MASK_TAB
+            }
         }
     }
     runCatching { Log.i("KinetixWorkflow", "event=viewport_toggle tool=mask enabled=$enabling") }
@@ -1441,124 +1948,6 @@ internal fun toggleSafeZone(holder: StudioStateHolder) {
             "KinetixWorkflow",
             "event=viewport_toggle tool=safe_zone enabled=${holder.safeZonePresetState.value != SafeZonePreset.OFF}",
         )
-    }
-}
-
-@Composable
-internal fun ViewportQuickToolsBar(
-    holder: StudioStateHolder,
-    layoutMode: StudioLayoutMode,
-    modifier: Modifier = Modifier,
-) {
-    val minH = if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE) 32.dp else 44.dp
-    val viewportOverlayMode = holder.viewportOverlayModeState.value
-    Row(
-        modifier =
-            modifier
-                .horizontalScroll(
-                    rememberScrollState(),
-                ).background(
-                    ObsidianPanel.copy(alpha = 0.92f),
-                    RoundedCornerShape(999.dp),
-                ).border(1.dp, ObsidianHairline, RoundedCornerShape(999.dp))
-                .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ViewportToolPill("A/B", viewportOverlayMode == ViewportOverlayMode.VIEWER_SPLIT, minH) { toggleABMode(holder) }
-        ViewportToolPill("Onion", holder.onionSkinEnabledState.value, minH) { toggleOnion(holder) }
-        ViewportToolPill("Mask", viewportOverlayMode == ViewportOverlayMode.POLYGON_PEN, minH) {
-            toggleMaskViewport(holder, layoutMode)
-        }
-        ViewportToolPill(
-            "Safe",
-            holder.safeZonePresetState.value != SafeZonePreset.OFF,
-            minH,
-        ) { toggleSafeZone(holder) }
-        ViewportToolPill(
-            CanvasAspectPreset
-                .fromDimensions(
-                    holder.timeline.demoState.settings.width,
-                    holder.timeline.demoState.settings.height,
-                ).label,
-            false,
-            minH,
-        ) {
-            val s = holder.timeline.demoState.settings
-            val next = CanvasAspectPreset.nextPreset(CanvasAspectPreset.fromDimensions(s.width, s.height))
-            holder.timeline.applySettings(next.width, next.height, s.fps)
-        }
-        ViewportToolPill(
-            "Full",
-            holder.previewFullscreenState.value,
-            minH,
-        ) { holder.previewFullscreenState.value = true }
-    }
-}
-
-/** Preview telemetry strip (renders in a leaf scope). */
-@Composable
-internal fun StudioTelemetryBar(
-    modifier: Modifier,
-    holder: StudioStateHolder,
-    originalSourcePathProvider: () -> String?,
-    activeSourcePathProvider: () -> String?,
-    minTouchTarget: Dp,
-) {
-    val originalSourcePath = originalSourcePathProvider()
-    val activeSourcePath = activeSourcePathProvider()
-    Row(
-        modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        val demoState = holder.timeline.demoState
-        val matchedAsset =
-            demoState.mediaPool.values.firstOrNull {
-                (originalSourcePath != null && it.uri == originalSourcePath) ||
-                    (activeSourcePath != null && it.proxyUri == activeSourcePath)
-            }
-        val rawName =
-            matchedAsset?.displayName()
-                ?: originalSourcePath?.let { File(it).name }
-                ?: "Procedural"
-        val cleanDisplayName = sanitizeTelemetryDisplayName(rawName)
-        val isProxy = activeSourcePath != null && activeSourcePath != originalSourcePath
-        TelemetryStatusPillLeaf(holder = holder, displayName = cleanDisplayName, isProxy = isProxy)
-        Row(
-            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val currentPreset = CanvasAspectPreset.fromDimensions(demoState.settings.width, demoState.settings.height)
-            // A/B
-            ViewportToolPill("A/B", holder.viewportOverlayModeState.value == ViewportOverlayMode.VIEWER_SPLIT, 44.dp) {
-                toggleABMode(holder)
-            }
-            ViewportToolPill("Onion", holder.onionSkinEnabledState.value, 44.dp) { toggleOnion(holder) }
-            ViewportToolPill("Mask", holder.viewportOverlayModeState.value == ViewportOverlayMode.POLYGON_PEN, 44.dp) {
-                toggleMaskViewport(holder, StudioLayoutMode.COMPACT_PORTRAIT)
-            }
-            ViewportToolPill(currentPreset.label, false, 44.dp) {
-                val settings = holder.timeline.demoState.settings
-                val next =
-                    CanvasAspectPreset.nextPreset(
-                        CanvasAspectPreset.fromDimensions(settings.width, settings.height),
-                    )
-                holder.timeline.applySettings(next.width, next.height, settings.fps)
-            }
-            ViewportToolPill(
-                holder.safeZonePresetState.value.label,
-                holder.safeZonePresetState.value != SafeZonePreset.OFF,
-                44.dp,
-            ) { toggleSafeZone(holder) }
-            ObsidianIconButton(
-                icon = StudioIcons.Fullscreen,
-                contentDescription = "Fullscreen",
-                onClick = { holder.previewFullscreenState.value = true },
-                minTouchTarget = minTouchTarget,
-            )
-        }
     }
 }
 

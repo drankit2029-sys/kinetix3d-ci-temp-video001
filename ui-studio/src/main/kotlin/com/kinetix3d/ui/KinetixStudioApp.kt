@@ -25,12 +25,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -51,11 +54,13 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -64,6 +69,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -71,12 +78,16 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntRect
@@ -120,14 +131,17 @@ import com.kinetix3d.render.LoupeSpec
 import com.kinetix3d.render.OnionSkinConfig
 import com.kinetix3d.render.demoClipGraph
 import com.kinetix3d.ui.state.StatusBannerEvent
+import com.kinetix3d.ui.state.StudioPreferencesStore
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.InkPrimary
 import com.kinetix3d.ui.theme.InkSecondary
 import com.kinetix3d.ui.theme.KinetixCyan
 import com.kinetix3d.ui.theme.KinetixTheme
+import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianCanvas
 import com.kinetix3d.ui.theme.ObsidianCard
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioThemeId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -141,6 +155,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal val StudioBackground = ObsidianCanvas
@@ -370,6 +385,28 @@ fun KinetixStudioApp(
     }
     val timingCardExpandedState = remember { mutableStateOf(false) }
 
+    // TASK-012C: theme + Reduce Motion state hoisted above the Low-RAM early return so both
+    // surfaces honor all 3 themes. Cold-start race guards: an explicit user selection (or
+    // --es kinetix_debug_theme launch intent) is never overwritten by a slower IO load.
+    var themeId by remember { mutableStateOf(StudioThemeId.OBSIDIAN_PRO) }
+    var themeExplicitlySet by remember { mutableStateOf(false) }
+    var reduceMotionOverride by remember { mutableStateOf<Boolean?>(null) }
+    var reduceMotionExplicitlySet by remember { mutableStateOf(false) }
+    var prefsStore by remember { mutableStateOf<StudioPreferencesStore?>(null) }
+    LaunchedEffect(context) {
+        val store =
+            withContext(Dispatchers.IO) {
+                StudioPreferencesStore.create(
+                    context.applicationContext.getSharedPreferences("kinetix", Context.MODE_PRIVATE),
+                )
+            }
+        prefsStore = store
+        val loadedTheme = store.loadThemeId()
+        val loadedReduceMotion = store.loadReduceMotionOverride()
+        if (!themeExplicitlySet) themeId = loadedTheme
+        if (!reduceMotionExplicitlySet) reduceMotionOverride = loadedReduceMotion
+    }
+
     /**
      * TASK-012A: centralized .glb / AI state resync. Always mirrors the clip
      * graph's modelUri + keyer mattePath into holder state and clears a stale
@@ -400,6 +437,12 @@ fun KinetixStudioApp(
         }
     }
 
+    // Ordered BackHandler stack (UX-BLUEPRINT-LOCKED.md §4.3): composed FIRST = dispatched LAST.
+    BackHandler(
+        enabled = !previewFullscreen && holder.viewportOverlayModeState.value != ViewportOverlayMode.NONE,
+    ) {
+        holder.viewportOverlayModeState.value = ViewportOverlayMode.NONE
+    }
     BackHandler(enabled = previewFullscreen) { previewFullscreen = false }
 
     val isPhoneFormFactor =
@@ -547,18 +590,20 @@ fun KinetixStudioApp(
         }
     }
     if (lowRamDirectExportActive) {
-        LowRamExportProgressScreen(
-            exportStateFlow = exportStateFlow,
-            onCancel = {
-                onCancelExport()
-                lowRamDirectExportActive = false
-            },
-            onDone = { lowRamDirectExportActive = false },
-            onOpen = { uri -> export.onOpenExport(uri) },
-            onShare = { uri -> export.onShareExport(uri) },
-            onRetry = { lowRamDirectExportActive = false },
-            projectLabel = "Low-RAM direct export",
-        )
+        KinetixTheme(themeId = themeId, reduceMotionOverride = reduceMotionOverride) {
+            LowRamExportProgressScreen(
+                exportStateFlow = exportStateFlow,
+                onCancel = {
+                    onCancelExport()
+                    lowRamDirectExportActive = false
+                },
+                onDone = { lowRamDirectExportActive = false },
+                onOpen = { uri -> export.onOpenExport(uri) },
+                onShare = { uri -> export.onShareExport(uri) },
+                onRetry = { lowRamDirectExportActive = false },
+                projectLabel = "Low-RAM direct export",
+            )
+        }
         return
     }
 
@@ -1201,18 +1246,202 @@ fun KinetixStudioApp(
         timingCardExpandedState = timingCardExpandedState,
     )
 
-    KinetixTheme {
+    KinetixTheme(themeId = themeId, reduceMotionOverride = reduceMotionOverride) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = ObsidianCanvas,
             contentWindowInsets = WindowInsets.safeDrawing,
         ) { innerPadding ->
+            // TASK-012C PHONE_LANDSCAPE split state, hoisted so Layer B's ancestor-Box gesture
+            // drives the sash without recomposing KinetixStudioApp (values are never read in the
+            // composition body here; PhoneLandscapeSplitLayout and Layer B read them in their own
+            // scopes). studioFormFactorState is updated by SideEffect next to studioLayoutModeState.
+            // MutableFloatState has no default Bundle Saver: save the Float and restore a real
+            // MutableFloatState so PhoneLandscapeSplitLayout always receives a FloatState.
+            val landscapeSplitFractionState =
+                rememberSaveable(
+                    saver =
+                        androidx.compose.runtime.saveable.Saver<androidx.compose.runtime.MutableFloatState, Float>(
+                            save = { it.floatValue },
+                            restore = { mutableFloatStateOf(it) },
+                        ),
+                ) { mutableFloatStateOf(0.56f) }
+            val sashDraggingState = remember { mutableStateOf(false) }
+            val sashClampedState = remember { mutableStateOf(false) }
+            val landscapeSplitNetWidthDpState = remember { mutableFloatStateOf(0f) }
+            val studioFormFactorState =
+                remember {
+                    mutableStateOf(
+                        classifyStudioFormFactor(configuration.screenWidthDp, configuration.screenHeightDp),
+                    )
+                }
+            val landscapeRightSegmentState = rememberSaveable { mutableStateOf(LandscapeRightSegment.TIMELINE) }
+            val onResetSplitFraction: () -> Unit = {
+                // 1-frame snap per UI-MOTION-BLUEPRINT-LOCKED.md §4 (SurfaceView protection:
+                // PhoneLandscapeSplitLayout's left pane hosts KinetixRenderView SurfaceView - never
+                // animate its bounds per frame or trigger an EGLSurface resize storm;
+                // StudioMotion.sashResetSpring() is reserved for non-Viewport BSP splits).
+                landscapeSplitFractionState.floatValue = 0.56f
+            }
+            val currentImeVisibleState = rememberUpdatedState(imeVisible)
+            val haptic = LocalHapticFeedback.current
             Box(
                 modifier =
                     Modifier
                         .fillMaxSize()
                         .background(ObsidianCanvas)
-                        .onGloballyPositioned { rootCoordsHolder[0] = it },
+                        .onGloballyPositioned { rootCoordsHolder[0] = it }
+                        // Layer B: unified PointerEventPass.Final 48.dp corridor drag + 12.dp gutter
+                        // double-tap reset in ONE loop (zero competing Main-pass tap detector in
+                        // Layer A). Mounted here so StudioViewportContainer is a true descendant.
+                        .pointerInput(density) {
+                            val gutterPx = with(density) { 12.dp.toPx() }
+                            val leftOverhangPx = with(density) { 24.dp.toPx() }
+                            val rightOverhangPx = with(density) { 12.dp.toPx() }
+                            val subBarTotalPx = with(density) { (36.dp + 1.dp).toPx() }
+                            var lastTapUpMillis = 0L
+                            var lastTapUpPos = Offset.Zero
+                            awaitEachGesture {
+                                val down =
+                                    awaitFirstDown(
+                                        requireUnconsumed = false,
+                                        pass = PointerEventPass.Final,
+                                    )
+                                if (studioFormFactorState.value != StudioFormFactor.PHONE_LANDSCAPE ||
+                                    holder.previewFullscreenState.value ||
+                                    !holder.previewVisibleState.value ||
+                                    currentImeVisibleState.value ||
+                                    holder.showLandscapeFxDrawerState.value
+                                ) {
+                                    lastTapUpMillis = 0L
+                                    return@awaitEachGesture
+                                }
+                                val previewBounds = holder.previewBoundsState.value
+                                val netWidthDp = landscapeSplitNetWidthDpState.floatValue
+                                if (previewBounds.width <= 0 || previewBounds.height <= 0 || netWidthDp <= 0f) {
+                                    lastTapUpMillis = 0L
+                                    return@awaitEachGesture
+                                }
+                                val bounds = computePhoneLandscapeSplitBounds(netWidthDp)
+                                val netPx = with(density) { netWidthDp.dp.toPx() }.coerceAtLeast(1f)
+                                // previewBounds is already in this ancestor Box's local frame.
+                                val leftPx = previewBounds.right.toFloat()
+                                val corridorStartX =
+                                    (leftPx - leftOverhangPx).coerceAtLeast(previewBounds.left.toFloat())
+                                val corridorEndX = leftPx + gutterPx + rightOverhangPx
+                                val corridorTopY = previewBounds.top.toFloat() + subBarTotalPx
+                                val corridorBottomY = previewBounds.bottom.toFloat()
+                                if (down.position.y !in corridorTopY..corridorBottomY ||
+                                    down.position.x !in corridorStartX..corridorEndX
+                                ) {
+                                    lastTapUpMillis = 0L
+                                    return@awaitEachGesture
+                                }
+                                val inGutter = down.position.x in leftPx..(leftPx + gutterPx)
+                                // Outside the 12.dp gutter, if a Priority-2 Viewport child consumed
+                                // down, yield immediately.
+                                if (!inGutter && down.isConsumed) {
+                                    lastTapUpMillis = 0L
+                                    return@awaitEachGesture
+                                }
+                                val touchSlop = viewConfiguration.touchSlop
+                                var totalDx = 0f
+                                var totalDy = 0f
+                                var dragging = false
+                                var cancelled = false
+                                var pointerConsumed = down.isConsumed
+                                var upTimeMillis = 0L
+                                var upPos = down.position
+                                var dragRatio =
+                                    landscapeSplitFractionState.floatValue.coerceIn(bounds.start, bounds.endInclusive)
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Final)
+                                        // PointerEventType.Cancel was dropped from this Compose
+                                        // version: a vanished pointer id is the cancel signal.
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                        if (change == null) {
+                                            cancelled = true
+                                            break
+                                        }
+                                        if (!change.pressed) {
+                                            if (change.isConsumed) {
+                                                pointerConsumed = true
+                                            }
+                                            upTimeMillis = change.uptimeMillis
+                                            upPos = change.position
+                                            break
+                                        }
+                                        if (change.isConsumed) {
+                                            pointerConsumed = true
+                                            break
+                                        }
+                                        val delta = change.positionChange()
+                                        if (!dragging) {
+                                            totalDx += delta.x
+                                            totalDy += delta.y
+                                            if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx)) {
+                                                lastTapUpMillis = 0L
+                                                break
+                                            }
+                                            if (abs(totalDx) > touchSlop && abs(totalDx) >= abs(totalDy)) {
+                                                dragging = true
+                                                lastTapUpMillis = 0L
+                                                sashDraggingState.value = true
+                                                dragRatio =
+                                                    landscapeSplitFractionState.floatValue.coerceIn(
+                                                        bounds.start,
+                                                        bounds.endInclusive,
+                                                    )
+                                                change.consume()
+                                                val rawRatio = dragRatio + totalDx / netPx
+                                                val isClamped =
+                                                    rawRatio <= bounds.start || rawRatio >= bounds.endInclusive
+                                                if (isClamped && !sashClampedState.value) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                sashClampedState.value = isClamped
+                                                dragRatio = rawRatio.coerceIn(bounds.start, bounds.endInclusive)
+                                                landscapeSplitFractionState.floatValue = dragRatio
+                                            }
+                                        } else if (delta.x != 0f) {
+                                            change.consume()
+                                            val rawRatio = dragRatio + delta.x / netPx
+                                            val isClamped =
+                                                rawRatio <= bounds.start || rawRatio >= bounds.endInclusive
+                                            if (isClamped && !sashClampedState.value) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            sashClampedState.value = isClamped
+                                            dragRatio = rawRatio.coerceIn(bounds.start, bounds.endInclusive)
+                                            landscapeSplitFractionState.floatValue = dragRatio
+                                        }
+                                    }
+                                } finally {
+                                    sashDraggingState.value = false
+                                    sashClampedState.value = false
+                                }
+                                if (cancelled || pointerConsumed || dragging) {
+                                    lastTapUpMillis = 0L
+                                } else if (inGutter && (upPos - down.position).getDistance() <= touchSlop) {
+                                    val elapsed = upTimeMillis - lastTapUpMillis
+                                    val tapDist = (upPos - lastTapUpPos).getDistance()
+                                    if (lastTapUpMillis > 0L &&
+                                        elapsed in 0L..viewConfiguration.doubleTapTimeoutMillis &&
+                                        tapDist <= touchSlop * 2f
+                                    ) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onResetSplitFraction()
+                                        lastTapUpMillis = 0L
+                                    } else {
+                                        lastTapUpMillis = upTimeMillis
+                                        lastTapUpPos = upPos
+                                    }
+                                } else {
+                                    lastTapUpMillis = 0L
+                                }
+                            }
+                        },
             ) {
                 val studioLayoutModeState =
                     remember {
@@ -1225,6 +1454,7 @@ fun KinetixStudioApp(
                         Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
                             .focusRequester(focusRequester)
                             .focusable()
                             .studioKeyboardShortcuts(
@@ -1242,11 +1472,54 @@ fun KinetixStudioApp(
                                 },
                             ),
                 ) {
-                    val studioLayoutMode = classifyStudioLayout(maxWidth.value.toInt(), maxHeight.value.toInt())
+                    val studioFormFactor =
+                        classifyStudioFormFactor(
+                            configuration.screenWidthDp,
+                            configuration.screenHeightDp,
+                            safeHeightDp = maxHeight.value.toInt(),
+                        )
+                    val studioLayoutMode = studioFormFactor.toLegacyLayoutMode()
                     SideEffect { studioLayoutModeState.value = studioLayoutMode }
+                    SideEffect { studioFormFactorState.value = studioFormFactor }
                     val studioMetrics = studioLayoutMetrics(studioLayoutMode, maxHeight.value.toInt())
                     val compactChrome = studioMetrics.compactChrome
-                    val minTouchTarget = studioMetrics.minTouchTarget
+                    val minTouchTarget = studioFormFactor.minTouchTargetDp
+                    // Step 2c BackHandler composed LAST (after Step 3 at the root and Step 4) so
+                    // Compose LIFO dispatch runs 2c -> 3 -> 4.
+                    BackHandler(
+                        enabled =
+                            !previewFullscreen &&
+                                (
+                                    (
+                                        studioFormFactor in
+                                            setOf(
+                                                StudioFormFactor.COMPACT_PORTRAIT,
+                                                StudioFormFactor.STANDARD_PORTRAIT,
+                                            ) &&
+                                            holder.lowerDeckTabState.intValue !=
+                                            LOWER_DECK_TIMELINE
+                                    ) ||
+                                        (
+                                            studioFormFactor == StudioFormFactor.PHONE_LANDSCAPE &&
+                                                landscapeRightSegmentState.value != LandscapeRightSegment.TIMELINE
+                                        )
+                                ),
+                    ) {
+                        if (studioFormFactor == StudioFormFactor.PHONE_LANDSCAPE) {
+                            landscapeRightSegmentState.value = LandscapeRightSegment.TIMELINE
+                        } else {
+                            holder.lowerDeckTabState.intValue = LOWER_DECK_TIMELINE
+                        }
+                    }
+                    // Bridge the existing FX drawer state into the PHONE_LANDSCAPE right pane.
+                    LaunchedEffect(holder.showLandscapeFxDrawerState.value, studioFormFactor) {
+                        if (holder.showLandscapeFxDrawerState.value &&
+                            studioFormFactor == StudioFormFactor.PHONE_LANDSCAPE
+                        ) {
+                            landscapeRightSegmentState.value = LandscapeRightSegment.FX_COLOR
+                            holder.showLandscapeFxDrawerState.value = false
+                        }
+                    }
                     val onToggleFocusMode = {
                         focusMode =
                             when (focusMode) {
@@ -1258,8 +1531,36 @@ fun KinetixStudioApp(
                     }
                     StudioShellRouter(
                         layoutMode = studioLayoutMode,
-                        showLandscapeFxDrawer = holder.showLandscapeFxDrawerState.value,
-                        onShowLandscapeFxDrawerChange = { holder.showLandscapeFxDrawerState.value = it },
+                        formFactor = studioFormFactor,
+                        splitFractionState = landscapeSplitFractionState,
+                        onSplitFractionChange = { landscapeSplitFractionState.floatValue = it },
+                        onResetSplitFraction = onResetSplitFraction,
+                        sashDraggingState = sashDraggingState,
+                        sashClampedState = sashClampedState,
+                        onNetWidthDpChanged = { landscapeSplitNetWidthDpState.floatValue = it },
+                        activeSegment = landscapeRightSegmentState.value,
+                        onSelectSegment = { segment ->
+                            landscapeRightSegmentState.value = segment
+                            if (segment == LandscapeRightSegment.TIMELINE &&
+                                holder.workspaceModeState.value == StudioWorkspaceMode.NODE_STUDIO
+                            ) {
+                                holder.workspaceModeState.value = StudioWorkspaceMode.TIMELINE
+                            }
+                        },
+                        onOpenNodeStudio = {
+                            holder.workspaceModeState.value = StudioWorkspaceMode.NODE_STUDIO
+                            landscapeRightSegmentState.value = LandscapeRightSegment.TIMELINE
+                        },
+                        onOpenCurveEditor = {
+                            holder.sidePanelTabState.intValue = CURVE_TAB
+                            landscapeRightSegmentState.value = LandscapeRightSegment.FX_COLOR
+                        },
+                        onOpen3dGlsl = {
+                            holder.viewportOverlayModeState.value = ViewportOverlayMode.STAGE_3D_CAMERA
+                            holder.sidePanelTabState.intValue = 0
+                            landscapeRightSegmentState.value = LandscapeRightSegment.FX_COLOR
+                        },
+                        onOpenMediaPool = { holder.showMediaState.value = true },
                         heightDp = maxHeight.value.toInt(),
                         focusMode = focusMode,
                         onToggleFocusMode = onToggleFocusMode,
@@ -1334,6 +1635,22 @@ fun KinetixStudioApp(
                                 studioLayoutMode,
                                 minTouchTarget,
                                 thermalStatusFlow = thermalStatusFlow,
+                                isLandscapeFxActive =
+                                    landscapeRightSegmentState.value == LandscapeRightSegment.FX_COLOR,
+                                onToggleLandscapeFx = {
+                                    landscapeRightSegmentState.value =
+                                        if (landscapeRightSegmentState.value == LandscapeRightSegment.FX_COLOR) {
+                                            LandscapeRightSegment.TIMELINE
+                                        } else {
+                                            LandscapeRightSegment.FX_COLOR
+                                        }
+                                },
+                                onSelectWorkspaceMode = { mode ->
+                                    holder.workspaceModeState.value = mode
+                                    if (studioFormFactor == StudioFormFactor.PHONE_LANDSCAPE) {
+                                        landscapeRightSegmentState.value = LandscapeRightSegment.TIMELINE
+                                    }
+                                },
                             )
                         },
                         sidePanelSlot = { mod ->
@@ -1367,14 +1684,72 @@ fun KinetixStudioApp(
                                 timingCardExpandedState = timingCardExpandedState,
                             )
                         },
-                        telemetrySlot = { mod ->
-                            StudioTelemetryBar(
-                                mod,
-                                holder,
-                                originalSourcePathProvider,
-                                activeSourcePathProvider,
-                                minTouchTarget,
-                            )
+                        audioMixerSlot = { mod ->
+                            Column(
+                                modifier = mod.verticalScroll(rememberScrollState()).padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                val compNow = holder.timeline.demoState.activeComposition()
+                                AudioMixerDeck(
+                                    tracks = compNow.tracks.toList(),
+                                    masterAudio = compNow.masterAudio,
+                                    selectedClip =
+                                        holder.selectedClipIdState.value?.let { compNow.clips[it] }
+                                            ?: activeClipProvider()?.let { compNow.clips[it.clipId] }
+                                            ?: compNow.clips.values.firstOrNull { it.sourceOutUs > it.sourceInUs }
+                                            ?: compNow.clips.values.firstOrNull(),
+                                    onTrackMutedChange = { trackId, muted ->
+                                        holder.timeline.applyEdit(
+                                            audioMixerUpdateTrack(
+                                                holder.timeline.demoState,
+                                                trackId,
+                                            ) { it.copy(isMuted = muted) },
+                                        )
+                                    },
+                                    onTrackSoloChange = { trackId, solo ->
+                                        holder.timeline.applyEdit(
+                                            audioMixerUpdateTrack(
+                                                holder.timeline.demoState,
+                                                trackId,
+                                            ) { it.copy(isSolo = solo) },
+                                        )
+                                    },
+                                    onTrackBusChange = { trackId, bus ->
+                                        holder.timeline.applyEdit(
+                                            audioMixerUpdateTrack(
+                                                holder.timeline.demoState,
+                                                trackId,
+                                            ) { it.copy(audioBus = bus) },
+                                        )
+                                    },
+                                    onClipAudioChange = { clipId, spec ->
+                                        holder.timeline.applyEdit(
+                                            audioMixerUpdateClipAudio(holder.timeline.demoState, clipId, spec),
+                                        )
+                                    },
+                                    onMasterChange = { bus ->
+                                        holder.timeline.applyEdit(
+                                            audioMixerUpdateMaster(holder.timeline.demoState, bus),
+                                        )
+                                        holder.eqLowDbState.value = bus.eqLowDb
+                                        holder.eqMidDbState.value = bus.eqMidDb
+                                        holder.eqHighDbState.value = bus.eqHighDb
+                                    },
+                                    vuSnapshot =
+                                        holder.playback.timelineAudioState.value
+                                            ?.vuSnapshot,
+                                    minTouchTarget = minTouchTarget,
+                                    clipDuckingByClipId = holder.timeline.clipDuckingByClipIdState.value,
+                                    onClipDuckingChange = { id, cfg ->
+                                        holder.timeline.setClipAudioDucking(
+                                            id,
+                                            cfg.fadeCurve,
+                                            cfg.duckingRole,
+                                            cfg.duckGainDb,
+                                        )
+                                    },
+                                )
+                            }
                         },
                         bottomSheetSlot = {
                             StudioBottomSheetHost(holder) {
@@ -1691,7 +2066,20 @@ fun KinetixStudioApp(
                                 }
                             }
                         },
-                        bottomDockSlot = { mod -> StudioBottomDock(mod, holder, activeClipProvider) },
+                        bottomDockSlot =
+                            if (studioFormFactor == StudioFormFactor.COMPACT_PORTRAIT && maxHeight < 390.dp) {
+                                // UX-BLUEPRINT-LOCKED.md §5.2 rule #6: omit the 1.dp divider + dock row.
+                                null
+                            } else {
+                                { mod ->
+                                    StudioBottomDock(
+                                        mod,
+                                        holder,
+                                        activeClipProvider,
+                                        minTouchTarget = studioFormFactor.minTouchTargetDp,
+                                    )
+                                }
+                            },
                         mediaPoolSlot = { mod -> StudioMediaPoolSlot(mod, holder, minTouchTarget) },
                     )
                 }
@@ -1700,6 +2088,7 @@ fun KinetixStudioApp(
                     holder = holder,
                     decoderPool = decoderPool,
                     activeSourcePathProvider = activeSourcePathProvider,
+                    originalSourcePathProvider = originalSourcePathProvider,
                     activeCompareNodeId = activeCompareNodeId,
                     effectiveNodeGraph = effectiveNodeGraph,
                     mediaError = mediaError,
@@ -1745,6 +2134,18 @@ fun KinetixStudioApp(
                     onExportProjectArchive = onExportProjectArchive,
                     onImportProjectArchive = onImportProjectArchive,
                     onExportWithFlush = onExportWithFlush,
+                    themeId = themeId,
+                    onSelectTheme = { id ->
+                        themeExplicitlySet = true
+                        themeId = id
+                        scope.launch(Dispatchers.IO) { prefsStore?.setTheme(id) }
+                    },
+                    reduceMotionOverride = reduceMotionOverride,
+                    onSetReduceMotionOverride = { override ->
+                        reduceMotionExplicitlySet = true
+                        reduceMotionOverride = override
+                        scope.launch(Dispatchers.IO) { prefsStore?.setReduceMotionOverride(override) }
+                    },
                 )
 
                 // TASK-007I-E §1: zero-recomposition leaf starter sheet.
