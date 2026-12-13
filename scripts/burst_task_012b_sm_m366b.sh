@@ -758,6 +758,13 @@ wait_for_workflow_event() {
 }
 
 
+ensure_live_preview() {
+  adb -s "$PHONE" shell am force-stop "$PKG" >/dev/null 2>&1 || true
+  adb -s "$PHONE" shell am start -W -n "$ACTIVITY" --grant-read-uri-permission -d "$CLIP_A_URI" -t "video/mp4" --es kinetix_import_uri "$CLIP_A_URI" --ez kinetix_autoplay true >/dev/null
+  wait_for_latched_frames 30 >/dev/null
+}
+
+
 verify_png() {
   local png="$1" exp_w="$2" exp_h="$3" min_luma="${4:-8.0}"
   python3 - "$png" "$exp_w" "$exp_h" "$min_luma" <<'PY'
@@ -1294,10 +1301,8 @@ adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
 verify_multiclip_export_mp4
 
 
-# Post-export preview parks unlatched (pre-existing handoff stall): fresh relaunch to reset render/codec state.
-adb -s "$PHONE" shell am force-stop "$PKG" >/dev/null 2>&1 || true
-adb -s "$PHONE" shell am start -W -n "$ACTIVITY" --grant-read-uri-permission -d "$CLIP_A_URI" -t "video/mp4" --es kinetix_import_uri "$CLIP_A_URI" --ez kinetix_autoplay true >/dev/null
-wait_for_latched_frames 30 >/dev/null
+# Post-export preview parks unlatched (pre-existing handoff stall): generalized fresh relaunch resets render/codec state.
+ensure_live_preview
 
 
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
@@ -1308,6 +1313,7 @@ adb -s "$PHONE" exec-out screencap -p > "$SHOT_DIR/04_d0_reverse_clip.png"
 verify_png "$SHOT_DIR/04_d0_reverse_clip.png" 1080 2340 8.0
 
 
+ensure_live_preview
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
   --ez kinetix_insert_freeze true --el kinetix_seek_us 0 --ez kinetix_autoplay true >/dev/null
 wait_for_workflow_event "event=insert_freeze" 25
@@ -1316,6 +1322,7 @@ adb -s "$PHONE" exec-out screencap -p > "$SHOT_DIR/05_d0_freeze_frame.png"
 verify_png "$SHOT_DIR/05_d0_freeze_frame.png" 1080 2340 8.0
 
 
+ensure_live_preview
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
   --es kinetix_debug_fx "audio_mixer" >/dev/null
 wait_for_workflow_event "event=audio_mixer_open" 25
