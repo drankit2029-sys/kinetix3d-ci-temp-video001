@@ -115,7 +115,9 @@ if [ -n "$chrome_hits" ]; then
   printf '%s\n' "$chrome_hits" >&2
   exit 1
 fi
-glyph_hits="$(grep -rn '[\u25BE\u25B8\u2713\u25C6\u25C7\u25C0\u25B6]' ui-studio/src/main/kotlin/ || true)"
+# PCRE: match the actual codepoints {▾ ▸ ✓ ◆ ◇ ◀ ▶} (GNU grep ERE does not
+# support \uXXXX escapes inside a bracket expression).
+glyph_hits="$(grep -rnP '[\x{25BE}\x{25B8}\x{2713}\x{25C6}\x{25C7}\x{25C0}\x{25B6}]' ui-studio/src/main/kotlin/ || true)"
 if [ -n "$glyph_hits" ]; then
   echo "FAIL: Unicode chrome glyphs remain:" >&2
   printf '%s\n' "$glyph_hits" >&2
