@@ -206,16 +206,6 @@ object StudioShapeTokens {
     val radiusMd = 10.dp
     val radiusLg = 16.dp
     val radiusPill = 999.dp
-
-    // Temporary Wave 1-2 compile bridges (deleted by WS-E in Wave 3).
-    @Deprecated("Use radiusSm (6.dp)")
-    val radiusXs = radiusSm
-
-    @Deprecated("Use radiusMd (10.dp)")
-    val radiusSlider = radiusMd
-
-    @Deprecated("Use radiusLg (16.dp)")
-    val radiusXl = radiusLg
 }
 
 /**
