@@ -1252,21 +1252,3 @@ fun StudioCollapsibleSection(
         }
     }
 }
-
-@Deprecated("Use StudioDialog")
-@Composable
-fun ObsidianDialog(
-    onDismissRequest: () -> Unit,
-    title: @Composable () -> Unit,
-    text: @Composable (() -> Unit)? = null,
-    confirmButton: @Composable () -> Unit,
-    dismissButton: @Composable (() -> Unit)? = null,
-) {
-    StudioDialog(
-        onDismissRequest = onDismissRequest,
-        title = title,
-        text = text,
-        confirmButton = confirmButton,
-        dismissButton = dismissButton,
-    )
-}
