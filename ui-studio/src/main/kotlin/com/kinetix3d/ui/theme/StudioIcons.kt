@@ -791,6 +791,153 @@ object StudioIcons {
             }
         }
     }
+
+    // TASK-012D: hierarchy disclosure + BSP workspace chrome glyphs (24dp viewport).
+    val ArrowRight: ImageVector by lazy {
+        icon("ArrowRight") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(5f, 12f)
+                lineTo(19f, 12f)
+                moveTo(12f, 5f)
+                lineTo(19f, 12f)
+                lineTo(12f, 19f)
+            }
+        }
+    }
+
+    val SplitHorizontal: ImageVector by lazy {
+        icon("SplitHorizontal") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.7f,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 5f)
+                lineTo(20f, 5f)
+                lineTo(20f, 19f)
+                lineTo(4f, 19f)
+                close()
+                moveTo(12f, 5f)
+                lineTo(12f, 19f)
+            }
+        }
+    }
+
+    val SplitVertical: ImageVector by lazy {
+        icon("SplitVertical") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.7f,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 5f)
+                lineTo(20f, 5f)
+                lineTo(20f, 19f)
+                lineTo(4f, 19f)
+                close()
+                moveTo(4f, 12f)
+                lineTo(20f, 12f)
+            }
+        }
+    }
+
+    val JoinPane: ImageVector by lazy {
+        icon("JoinPane") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.7f,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 5f)
+                lineTo(20f, 5f)
+                lineTo(20f, 19f)
+                lineTo(4f, 19f)
+                close()
+                moveTo(12f, 5f)
+                lineTo(12f, 19f)
+            }
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(9.5f, 12f)
+                lineTo(6.5f, 10f)
+                lineTo(6.5f, 14f)
+                close()
+                moveTo(14.5f, 12f)
+                lineTo(17.5f, 10f)
+                lineTo(17.5f, 14f)
+                close()
+            }
+        }
+    }
+
+    val ResetLayout: ImageVector by lazy {
+        icon("ResetLayout") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.7f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 5f)
+                lineTo(20f, 5f)
+                lineTo(20f, 19f)
+                lineTo(4f, 19f)
+                close()
+                moveTo(12f, 5f)
+                lineTo(12f, 12f)
+                moveTo(12f, 12f)
+                lineTo(20f, 12f)
+            }
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.6f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(9f, 16.5f)
+                curveTo(8.2f, 13.8f, 10.4f, 11.8f, 13f, 12.2f)
+                moveTo(13f, 12.2f)
+                lineTo(11.4f, 9.9f)
+                moveTo(13f, 12.2f)
+                lineTo(10.8f, 13.4f)
+            }
+        }
+    }
+
+    val WorkspaceGrid: ImageVector by lazy {
+        icon("WorkspaceGrid") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.7f,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 4f)
+                lineTo(10.5f, 4f)
+                lineTo(10.5f, 10.5f)
+                lineTo(4f, 10.5f)
+                close()
+                moveTo(13.5f, 4f)
+                lineTo(20f, 4f)
+                lineTo(20f, 10.5f)
+                lineTo(13.5f, 10.5f)
+                close()
+                moveTo(4f, 13.5f)
+                lineTo(10.5f, 13.5f)
+                lineTo(10.5f, 20f)
+                lineTo(4f, 20f)
+                close()
+                moveTo(13.5f, 13.5f)
+                lineTo(20f, 13.5f)
+                lineTo(20f, 20f)
+                lineTo(13.5f, 20f)
+                close()
+            }
+        }
+    }
 }
 
 private fun icon(

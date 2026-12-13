@@ -4,6 +4,8 @@ import androidx.compose.ui.graphics.Color
 import com.kinetix3d.ui.theme.CinemaTungstenPalette
 import com.kinetix3d.ui.theme.GraphiteMonoPalette
 import com.kinetix3d.ui.theme.ObsidianProPalette
+import com.kinetix3d.ui.theme.StudioDensityTokens
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.StudioThemeId
 import com.kinetix3d.ui.theme.StudioThemePalette
 import org.junit.Assert.assertEquals
@@ -322,6 +324,57 @@ class StudioThemeContrastTest {
                 contrastRatio(palette.onAccent, palette.semanticDanger) >= 4.5,
             )
         }
+    }
+
+    @Test
+    fun `timeline track colors meet wcag aaa against ink primary`() {
+        var checks = 0
+        themes.forEach { palette ->
+            listOf(
+                "trackVideo" to palette.trackVideo,
+                "track3d" to palette.track3d,
+                "trackFx" to palette.trackFx,
+                "trackAudio" to palette.trackAudio,
+            ).forEach { (label, color) ->
+                val actual = contrastRatio(palette.inkPrimary, color)
+                assertTrue("${palette.id}/$label = $actual below 9.89", actual >= 9.89)
+                checks++
+            }
+        }
+        assertEquals(12, checks)
+    }
+
+    @Test
+    fun `graphite mono track colors are truly achromatic`() {
+        listOf(
+            "trackVideo" to GraphiteMonoPalette.trackVideo,
+            "track3d" to GraphiteMonoPalette.track3d,
+            "trackFx" to GraphiteMonoPalette.trackFx,
+            "trackAudio" to GraphiteMonoPalette.trackAudio,
+        ).forEach { (label, color) ->
+            val channels = listOf(color.red, color.green, color.blue)
+            val delta = (channels.max() - channels.min()) * 255f
+            assertTrue("$label channel delta $delta must be <= 12", delta <= 12f)
+        }
+    }
+
+    @Test
+    fun `shape tokens expose the strict 4 token radius scale`() {
+        assertEquals(6f, StudioShapeTokens.radiusSm.value, 0.01f)
+        assertEquals(10f, StudioShapeTokens.radiusMd.value, 0.01f)
+        assertEquals(16f, StudioShapeTokens.radiusLg.value, 0.01f)
+        assertEquals(999f, StudioShapeTokens.radiusPill.value, 0.01f)
+    }
+
+    @Test
+    fun `density tokens expose compact hierarchy rhythm`() {
+        assertEquals(8f, StudioDensityTokens.sectionGap.value, 0.01f)
+        assertEquals(10f, StudioDensityTokens.groupPaddingH.value, 0.01f)
+        assertEquals(8f, StudioDensityTokens.groupPaddingV.value, 0.01f)
+        assertEquals(6f, StudioDensityTokens.childRowGap.value, 0.01f)
+        assertEquals(12f, StudioDensityTokens.childIndent.value, 0.01f)
+        assertEquals(40f, StudioDensityTokens.parentHeaderMinHeight.value, 0.01f)
+        assertEquals(44f, StudioDensityTokens.paramRowHeight.value, 0.01f)
     }
 
     private companion object {
