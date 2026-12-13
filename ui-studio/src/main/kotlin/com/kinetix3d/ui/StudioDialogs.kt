@@ -999,8 +999,9 @@ internal fun StudioDialogHost(
             onDismissRequest = { holder.showSettingsState.value = false },
             title = { Text("Project settings") },
             text = {
+                // StudioDialog's body already owns the capped vertical scroll;
+                // nesting another verticalScroll here crashes on measure.
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     AppearanceSettingsCard(
