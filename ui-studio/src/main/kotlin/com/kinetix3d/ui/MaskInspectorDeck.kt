@@ -1,7 +1,6 @@
 package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,10 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,6 +30,8 @@ import com.kinetix3d.model.ParametricPolygons
 import com.kinetix3d.model.PolygonShape
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioCapsuleSlider
+import com.kinetix3d.ui.theme.StudioShapeTokens
 
 @Composable
 fun MaskInspectorDeck(
@@ -111,80 +108,30 @@ fun MaskInspectorDeck(
             }
             MaskPresetPill("Pen") { onOpenPen() }
         }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        StudioCapsuleSlider(
+            label = "Feather",
+            value = feather,
+            valueRange = 0f..0.12f,
+            formattedValue = "%.2f".format(feather),
+            onValueChange = {
+                feather = it
+                onFeatherChange(it, false)
+            },
+            onValueChangeFinished = { onFeatherChange(feather, true) },
             modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = "Feather",
-                color = LocalKinetixColors.current.inkSecondary,
-                maxLines = 1,
-                softWrap = false,
-                fontSize = 11.sp,
-            )
-            Box(Modifier.weight(1f)) {
-                var sliderFeather by remember { mutableFloatStateOf(feather) }
-                Slider(
-                    value = sliderFeather,
-                    onValueChange = {
-                        sliderFeather = it
-                        feather = it
-                        onFeatherChange(it, false)
-                    },
-                    onValueChangeFinished = { onFeatherChange(feather, true) },
-                    valueRange = 0f..0.12f,
-                    modifier =
-                        Modifier.semantics {
-                            contentDescription = "Mask Feather Slider"
-                        },
-                )
-            }
-            Text(
-                text = "%.2f".format(feather),
-                color = LocalKinetixColors.current.inkPrimary,
-                maxLines = 1,
-                softWrap = false,
-                fontSize = 11.sp,
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        )
+        StudioCapsuleSlider(
+            label = "Opacity",
+            value = opacity,
+            valueRange = 0f..1f,
+            formattedValue = "%.0f%%".format(opacity * 100f),
+            onValueChange = {
+                opacity = it
+                onOpacityChange(it, false)
+            },
+            onValueChangeFinished = { onOpacityChange(opacity, true) },
             modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = "Opacity",
-                color = LocalKinetixColors.current.inkSecondary,
-                maxLines = 1,
-                softWrap = false,
-                fontSize = 11.sp,
-            )
-            Box(Modifier.weight(1f)) {
-                var sliderOpacity by remember { mutableFloatStateOf(opacity) }
-                Slider(
-                    value = sliderOpacity,
-                    onValueChange = {
-                        sliderOpacity = it
-                        opacity = it
-                        onOpacityChange(it, false)
-                    },
-                    onValueChangeFinished = { onOpacityChange(opacity, true) },
-                    valueRange = 0f..1f,
-                    modifier =
-                        Modifier.semantics {
-                            contentDescription = "Mask Opacity Slider"
-                        },
-                )
-            }
-            Text(
-                text = "%.0f%%".format(opacity * 100f),
-                color = LocalKinetixColors.current.inkPrimary,
-                maxLines = 1,
-                softWrap = false,
-                fontSize = 11.sp,
-            )
-        }
+        )
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -192,7 +139,7 @@ fun MaskInspectorDeck(
         ) {
             Box(
                 Modifier
-                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clickable(role = Role.Button) {
                         invert = !invert
                         onInvertToggle(invert)
@@ -224,13 +171,13 @@ fun MaskInspectorDeck(
                     mode = listOf("mask", "fill", "stroke")[idx]
                     onModeChange(mode)
                 },
-                minTouchTarget = 44.dp,
+                minTouchTarget = 48.dp,
             )
         }
         Box(
             Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 44.dp)
+                .defaultMinSize(minHeight = 48.dp)
                 .clickable(role = Role.Button) {
                     onClearMask()
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -254,9 +201,8 @@ private fun MaskPresetPill(
 ) {
     Box(
         Modifier
-            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
-            .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(StudioShapeTokens.radiusMd))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,

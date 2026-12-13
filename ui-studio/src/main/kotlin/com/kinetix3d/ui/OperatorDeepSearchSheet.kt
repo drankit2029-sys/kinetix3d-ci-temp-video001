@@ -16,7 +16,6 @@
 package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,6 +65,7 @@ import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioIcons
+import com.kinetix3d.ui.theme.StudioShapeTokens
 
 /** Category filter; null = All. */
 data class OperatorCategoryFilter(
@@ -161,10 +162,11 @@ fun OperatorDeepSearchSheet(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 44.dp)
-                        .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(8.dp))
-                        .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .defaultMinSize(minHeight = 48.dp)
+                        .background(
+                            LocalKinetixColors.current.surfaceChrome,
+                            RoundedCornerShape(StudioShapeTokens.radiusMd),
+                        ).padding(horizontal = 10.dp, vertical = 8.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -209,12 +211,14 @@ fun OperatorDeepSearchSheet(
                 selectedIndex = selectedCategoryIndex,
                 onSelect = { index -> categoryFilter = filters[index].category },
                 modifier = Modifier.fillMaxWidth(),
-                minTouchTarget = 44.dp,
+                minTouchTarget = 48.dp,
             )
 
-            // mode-aware results
+            // mode-aware results, capped to the compact sheet body budget
+            val maxResultsHeight =
+                minOf(300.dp, (LocalConfiguration.current.screenHeightDp * 0.38f).dp)
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = maxResultsHeight),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(results, key = { it.schema.id + ":" + (it.matchedModeId ?: "") }) { hit ->
@@ -223,14 +227,35 @@ fun OperatorDeepSearchSheet(
                         onInsert = { onInsertOperator(hit.schema.id, hit.matchedModeId) },
                     )
                 }
-                if (results.isEmpty() && query.isNotBlank()) {
+                if (results.isEmpty()) {
                     item {
-                        Text(
-                            text = "No operators match \"$query\"",
-                            color = LocalKinetixColors.current.inkMuted,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
-                        )
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 16.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = StudioIcons.Search,
+                                contentDescription = null,
+                                tint = LocalKinetixColors.current.inkMuted,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text =
+                                    if (query.isBlank()) {
+                                        "Search effects, color, audio and 3D operators"
+                                    } else {
+                                        "No operators match \"$query\""
+                                    },
+                                color = LocalKinetixColors.current.inkMuted,
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -242,6 +267,7 @@ fun OperatorDeepSearchSheet(
             show = visible,
             onDismiss = ::dismiss,
             title = title,
+            maxHeightFraction = 0.55f,
         ) {
             Box(modifier = modifier) { content() }
         }
@@ -272,7 +298,7 @@ private fun OperatorResultRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 44.dp)
+                .defaultMinSize(minHeight = 48.dp)
                 .clickable(role = Role.Button, onClick = onInsert),
     ) {
         Row(

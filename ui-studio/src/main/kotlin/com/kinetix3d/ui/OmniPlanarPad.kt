@@ -2,7 +2,6 @@ package com.kinetix3d.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,8 +13,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -27,6 +27,7 @@ import com.kinetix3d.model.TransientOverrideMap
 import com.kinetix3d.platform.api.AndroidHapticsAndInputApiManager
 import com.kinetix3d.platform.api.HapticsAndInputApiManager
 import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.StudioShapeTokens
 
 /** Remember a platform [HapticsAndInputApiManager] (falls back to a no-op off-device). */
 @Composable
@@ -140,9 +141,8 @@ fun OmniPlanarPad(
         modifier =
             modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.surfaceElevated, RoundedCornerShape(10.dp))
-                .border(1.5.dp, colors.accentPrimary.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
+                .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .pointerInput(Unit) {
                     val engagePx = OmniTrackpadMath.AXIS_LOCK_ENGAGE_DP * density
                     val breakoutPx = OmniTrackpadMath.AXIS_LOCK_BREAKOUT_DP * density
@@ -354,6 +354,17 @@ fun OmniPlanarPad(
                 style = Stroke(2.dp.toPx()),
             )
             drawCircle(colors.accentPrimary, radius = 4.dp.toPx().coerceAtMost(maxRadius), center = Offset(cx, cy))
+
+            // Tonal OLED pad edge: a soft accent ring drawn in Canvas instead of a
+            // legacy .border(...) modifier so the pad keeps its visual affordance.
+            val ringInset = 1.dp.toPx()
+            drawRoundRect(
+                color = colors.accentPrimary.copy(alpha = 0.35f),
+                topLeft = Offset(ringInset, ringInset),
+                size = Size(size.width - ringInset * 2f, size.height - ringInset * 2f),
+                cornerRadius = CornerRadius(StudioShapeTokens.radiusMd.toPx()),
+                style = Stroke(1.dp.toPx()),
+            )
         }
     }
 }

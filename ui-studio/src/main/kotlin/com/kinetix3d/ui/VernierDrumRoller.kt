@@ -2,7 +2,6 @@ package com.kinetix3d.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +29,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.platform.api.HapticsAndInputApiManager
 import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioTimecodeStyle
 
 /** Drum scroll axis. */
@@ -101,8 +101,7 @@ fun VernierDrumRoller(
         modifier =
             modifier
                 .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
-                .background(LocalKinetixColors.current.canvas, RoundedCornerShape(10.dp))
-                .border(1.dp, LocalKinetixColors.current.dividerHairline, RoundedCornerShape(10.dp))
+                .background(LocalKinetixColors.current.surfaceChrome, RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .pointerInput(Unit) {
                     try {
                         awaitPointerEventScope {
@@ -210,17 +209,17 @@ fun VernierDrumRoller(
             val w = size.width
             val h = size.height
             val vertical = orientation == VernierDrumOrientation.VERTICAL
-            // recessed cylindrical vignette
+            // recessed cylindrical vignette on the tonal OLED drum backing
             val vignette =
                 if (vertical) {
                     Brush.horizontalGradient(
-                        listOf(canvasColors.canvas, canvasColors.surfaceElevated, canvasColors.canvas),
+                        listOf(canvasColors.surfaceControl, canvasColors.surfaceElevated, canvasColors.surfaceControl),
                         startX = 0f,
                         endX = w,
                     )
                 } else {
                     Brush.verticalGradient(
-                        listOf(canvasColors.canvas, canvasColors.surfaceElevated, canvasColors.canvas),
+                        listOf(canvasColors.surfaceControl, canvasColors.surfaceElevated, canvasColors.surfaceControl),
                         startY = 0f,
                         endY = h,
                     )
