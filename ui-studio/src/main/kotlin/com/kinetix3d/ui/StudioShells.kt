@@ -865,8 +865,6 @@ fun BspWorkspaceShell(
     portrait: Boolean = false,
     telemetrySlot: @Composable (Modifier) -> Unit = {},
     contextualClipBarSlot: (@Composable (Modifier) -> Unit)? = null,
-    // Retained defaulted until W3A · WS-4 removes the parameter from BspWorkspaceShell.
-    @Suppress("UNUSED_PARAMETER") bottomDockSlot: (@Composable (Modifier) -> Unit)? = null,
     bottomSheetSlot: @Composable () -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxSize()) {

@@ -32,10 +32,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,7 +46,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,13 +56,11 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -89,7 +84,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
@@ -140,10 +134,8 @@ import com.kinetix3d.ui.state.StudioPreferencesStore
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.KinetixTheme
 import com.kinetix3d.ui.theme.LocalKinetixColors
-import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioIcons
-import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.StudioThemeId
 import com.kinetix3d.ui.workspace.WorkspaceBspRenderer
 import com.kinetix3d.ui.workspace.WorkspacePaneType
@@ -152,6 +144,7 @@ import com.kinetix3d.ui.workspace.classifyWorkspaceFormFactor
 import com.kinetix3d.ui.workspace.findViewportPaneIds
 import com.kinetix3d.ui.workspace.readCustomPresets
 import com.kinetix3d.ui.workspace.readOrDefault
+import com.kinetix3d.ui.workspace.resolveNodeStudioRailWidthDp
 import com.kinetix3d.ui.workspace.writeAtomic
 import com.kinetix3d.ui.workspace.writeCustomPresetsAtomic
 import kotlinx.coroutines.Dispatchers
@@ -1336,7 +1329,6 @@ fun KinetixStudioApp(
                         classifyStudioFormFactor(configuration.screenWidthDp, configuration.screenHeightDp),
                     )
                 }
-            val landscapeRightSegmentState = rememberSaveable { mutableStateOf(LandscapeRightSegment.TIMELINE) }
             Box(
                 modifier =
                     Modifier
@@ -1412,22 +1404,6 @@ fun KinetixStudioApp(
                                 studioLayoutMode,
                                 minTouchTarget,
                                 thermalStatusFlow = thermalStatusFlow,
-                                isLandscapeFxActive =
-                                    landscapeRightSegmentState.value == LandscapeRightSegment.FX_COLOR,
-                                onToggleLandscapeFx = {
-                                    landscapeRightSegmentState.value =
-                                        if (landscapeRightSegmentState.value == LandscapeRightSegment.FX_COLOR) {
-                                            LandscapeRightSegment.TIMELINE
-                                        } else {
-                                            LandscapeRightSegment.FX_COLOR
-                                        }
-                                },
-                                onSelectWorkspaceMode = { mode ->
-                                    holder.workspaceModeState.value = mode
-                                    if (studioFormFactor == StudioFormFactor.PHONE_LANDSCAPE) {
-                                        landscapeRightSegmentState.value = LandscapeRightSegment.TIMELINE
-                                    }
-                                },
                             )
                         },
                         bspContentSlot = { mod ->
@@ -1591,6 +1567,7 @@ fun KinetixStudioApp(
                                             platformApi = platformApi,
                                             onExportWithFlush = onExportWithFlush,
                                             timingCardExpandedState = timingCardExpandedState,
+                                            onGraphChanged = { persistNodeStudioGraph() },
                                         )
                                     },
                                     mediaPoolSlot = { mod -> StudioMediaPoolSlot(mod, holder, minTouchTarget) },
@@ -1687,6 +1664,52 @@ fun KinetixStudioApp(
                                                         holder.precisionPillActiveState.value = it
                                                     },
                                                 )
+                                            }
+
+                                            @Composable
+                                            fun NodeStudioRailFor(
+                                                railNode: com.kinetix3d.model.GraphNode,
+                                                railWidthDp: Float,
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    horizontalArrangement = Arrangement.End,
+                                                ) {
+                                                    Column(
+                                                        modifier =
+                                                            Modifier
+                                                                .width(railWidthDp.dp)
+                                                                .fillMaxHeight()
+                                                                .background(
+                                                                    LocalKinetixColors.current.surfaceChrome,
+                                                                ).padding(8.dp),
+                                                    ) {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            Text(
+                                                                text = "Inspector",
+                                                                color = LocalKinetixColors.current.inkPrimary,
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 1,
+                                                                modifier = Modifier.weight(1f),
+                                                            )
+                                                            com.kinetix3d.ui.theme.ObsidianIconButton(
+                                                                icon = com.kinetix3d.ui.theme.StudioIcons.Close,
+                                                                contentDescription = "Close inspector",
+                                                                onClick = { selectedNodeStudioId = null },
+                                                                minTouchTarget = 44.dp,
+                                                            )
+                                                        }
+                                                        Column(
+                                                            modifier =
+                                                                Modifier
+                                                                    .weight(1f)
+                                                                    .verticalScroll(rememberScrollState()),
+                                                        ) {
+                                                            NodeInspectorPanelFor(railNode)
+                                                        }
+                                                    }
+                                                }
                                             }
                                             NodeStudioCanvas(
                                                 graph = effectiveNodeGraph,
@@ -1826,50 +1849,26 @@ fun KinetixStudioApp(
                                                                 com.kinetix3d.model.NodeSchemaIds.GROUP_OUTPUT
                                                         }
                                                 if (railNode != null) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxSize(),
-                                                        horizontalArrangement = Arrangement.End,
-                                                    ) {
-                                                        Column(
-                                                            modifier =
-                                                                Modifier
-                                                                    .width(
-                                                                        if (
-                                                                            studioLayoutMode ==
-                                                                            StudioLayoutMode.MEDIUM_FOLDABLE
-                                                                        ) {
-                                                                            248.dp
-                                                                        } else {
-                                                                            300.dp
-                                                                        },
-                                                                    ).fillMaxHeight()
-                                                                    .background(
-                                                                        LocalKinetixColors.current.surfaceChrome,
-                                                                    ).padding(8.dp),
-                                                        ) {
-                                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                                Text(
-                                                                    text = "Inspector",
-                                                                    color = LocalKinetixColors.current.inkPrimary,
-                                                                    fontSize = 13.sp,
-                                                                    fontWeight = FontWeight.SemiBold,
-                                                                    maxLines = 1,
-                                                                    modifier = Modifier.weight(1f),
-                                                                )
-                                                                com.kinetix3d.ui.theme.ObsidianIconButton(
-                                                                    icon = com.kinetix3d.ui.theme.StudioIcons.Close,
-                                                                    contentDescription = "Close inspector",
-                                                                    onClick = { selectedNodeStudioId = null },
-                                                                    minTouchTarget = 44.dp,
-                                                                )
-                                                            }
-                                                            Column(
-                                                                modifier =
-                                                                    Modifier
-                                                                        .weight(1f)
-                                                                        .verticalScroll(rememberScrollState()),
+                                                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                                        val railWidthDp = resolveNodeStudioRailWidthDp(maxWidth.value)
+                                                        if (railWidthDp != null) {
+                                                            NodeStudioRailFor(railNode, railWidthDp)
+                                                        } else {
+                                                            StudioBottomSheet(
+                                                                show = true,
+                                                                onDismiss = { selectedNodeStudioId = null },
+                                                                title = "Node Inspector",
+                                                                sheetGesturesEnabled = false,
+                                                                maxHeightFraction = 0.55f,
                                                             ) {
-                                                                NodeInspectorPanelFor(railNode)
+                                                                Column(
+                                                                    modifier =
+                                                                        Modifier
+                                                                            .fillMaxWidth()
+                                                                            .verticalScroll(rememberScrollState()),
+                                                                ) {
+                                                                    NodeInspectorPanelFor(railNode)
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -1952,15 +1951,8 @@ fun KinetixStudioApp(
                                                     )
                                                 },
                                             )
+                                            AudioEqStrip(holder)
                                         }
-                                    },
-                                    stage3dGlslSlot = { m ->
-                                        Stage3dGlslWorkspacePane(
-                                            modifier = m,
-                                            holder = holder,
-                                            effectiveNodeGraph = effectiveNodeGraph,
-                                            onGraphChanged = { persistNodeStudioGraph() },
-                                        )
                                     },
                                 )
                             }
@@ -1970,22 +1962,6 @@ fun KinetixStudioApp(
                                 { m -> StudioContextualClipBar(m, holder, minTouchTarget) }
                             } else {
                                 null
-                            },
-                        bottomDockSlot =
-                            if (studioFormFactor == StudioFormFactor.COMPACT_PORTRAIT &&
-                                maxHeight < 390.dp
-                            ) {
-                                // UX-BLUEPRINT-LOCKED.md §5.2 rule #6: omit the 1.dp divider + dock row.
-                                null
-                            } else {
-                                { mod ->
-                                    StudioBottomDock(
-                                        mod,
-                                        holder,
-                                        activeClipProvider,
-                                        minTouchTarget = studioFormFactor.minTouchTargetDp,
-                                    )
-                                }
                             },
                         bottomSheetSlot = {
                             StudioBottomSheetHost(holder) {
@@ -2016,6 +1992,7 @@ fun KinetixStudioApp(
                                     platformApi = platformApi,
                                     onExportWithFlush = onExportWithFlush,
                                     timingCardExpandedState = timingCardExpandedState,
+                                    onGraphChanged = { persistNodeStudioGraph() },
                                 )
                             }
                         },
@@ -2128,18 +2105,7 @@ fun KinetixStudioApp(
                             .align(Alignment.BottomCenter)
                             .padding(innerPadding)
                             .padding(horizontal = 16.dp)
-                            .padding(
-                                bottom =
-                                    if (classifyStudioLayout(
-                                            configuration.screenWidthDp,
-                                            configuration.screenHeightDp,
-                                        ) == StudioLayoutMode.COMPACT_PORTRAIT
-                                    ) {
-                                        64.dp
-                                    } else {
-                                        12.dp
-                                    },
-                            ),
+                            .padding(bottom = 12.dp),
                 )
             }
         }
@@ -2225,217 +2191,9 @@ private fun BspBackHandlerLeaf(holder: StudioStateHolder) {
     BackHandler(enabled = controller.maximizedPaneIdState.value != null) {
         controller.maximizedPaneIdState.value = null
     }
-}
-
-/**
- * TASK-012D: 3D Stage & GLSL BSP pane. A compact 3-tab segmented bar hosts the
- * Stage 3D inspector, the particles/physics inspector and an inline GLSL recipe
- * selector that keeps the live GLSL editor one tap away.
- */
-@Composable
-private fun Stage3dGlslWorkspacePane(
-    modifier: Modifier,
-    holder: StudioStateHolder,
-    effectiveNodeGraph: NodeGraph,
-    onGraphChanged: () -> Unit,
-) {
-    val isTier3 = false
-    var tabIndex by rememberSaveable { mutableIntStateOf(0) }
-    val stage3dInitial =
-        remember(effectiveNodeGraph) { Stage3DAndParticlesGraphBinding.readStage3DState(effectiveNodeGraph) }
-    val particles3dInitial =
-        remember(effectiveNodeGraph) { Stage3DAndParticlesGraphBinding.readParticles3DState(effectiveNodeGraph) }
-    Column(
-        modifier = modifier.fillMaxSize().padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        ObsidianSegmentedBar(
-            items = listOf("3D Stage", "Particles", "GLSL"),
-            selectedIndex = clampStage3dGlslTab(tabIndex),
-            onSelect = { tabIndex = clampStage3dGlslTab(it) },
-            modifier = Modifier.fillMaxWidth(),
-            minTouchTarget = 36.dp,
-            equalWeight = true,
-        )
-        when (clampStage3dGlslTab(tabIndex)) {
-            0 -> {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                    Stage3DInspectorPanel(
-                        initial = stage3dInitial,
-                        isTier3 = isTier3,
-                        onStateChange = { next ->
-                            val upserted =
-                                Stage3DAndParticlesGraphBinding.upsertStage3DNode(effectiveNodeGraph, next, isTier3)
-                            holder.nodeGraph.mutateGraph(effectiveNodeGraph) { upserted }
-                            val nodeId = Stage3DAndParticlesGraphBinding.findStage3DNodeId(upserted)
-                            holder.nodeGraph.transientMutationManager.setBatch(
-                                Stage3DAndParticlesGraphBinding.buildStage3DOverrides(nodeId, next, isTier3),
-                            )
-                            holder.renderViewState.value?.setTransientOverrides(
-                                holder.nodeGraph.transientMutationManager.snapshot(),
-                            )
-                        },
-                        onStateCommit = { next ->
-                            val updated =
-                                Stage3DAndParticlesGraphBinding.upsertStage3DNode(effectiveNodeGraph, next, isTier3)
-                            holder.commitClipNodeGraph(
-                                holder.selectedClipIdState.value,
-                                effectiveNodeGraph,
-                                "3D Stage updated",
-                            ) { updated }
-                            holder.nodeGraph.transientMutationManager.clearAll()
-                            holder.renderViewState.value?.setTransientOverrides(
-                                com.kinetix3d.model.TransientOverrideMap.EMPTY,
-                            )
-                            onGraphChanged()
-                        },
-                    )
-                }
-            }
-
-            1 -> {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                    Particles3DPhysicsPanel(
-                        initial = particles3dInitial,
-                        isTier3 = isTier3,
-                        onStateChange = { next ->
-                            val upserted =
-                                Stage3DAndParticlesGraphBinding.upsertParticles3DNode(
-                                    effectiveNodeGraph,
-                                    next,
-                                    isTier3,
-                                )
-                            holder.nodeGraph.mutateGraph(effectiveNodeGraph) { upserted }
-                            val nodeId = Stage3DAndParticlesGraphBinding.findParticles3DNodeId(upserted)
-                            holder.nodeGraph.transientMutationManager.setBatch(
-                                Stage3DAndParticlesGraphBinding.buildParticles3DOverrides(nodeId, next, isTier3),
-                            )
-                            holder.renderViewState.value?.setTransientOverrides(
-                                holder.nodeGraph.transientMutationManager.snapshot(),
-                            )
-                        },
-                        onStateCommit = { next ->
-                            val updated =
-                                Stage3DAndParticlesGraphBinding.upsertParticles3DNode(
-                                    effectiveNodeGraph,
-                                    next,
-                                    isTier3,
-                                )
-                            holder.commitClipNodeGraph(
-                                holder.selectedClipIdState.value,
-                                effectiveNodeGraph,
-                                "Particles updated",
-                            ) { updated }
-                            holder.nodeGraph.transientMutationManager.clearAll()
-                            holder.renderViewState.value?.setTransientOverrides(
-                                com.kinetix3d.model.TransientOverrideMap.EMPTY,
-                            )
-                            onGraphChanged()
-                        },
-                    )
-                }
-            }
-
-            else -> {
-                GlslRecipePane(holder, effectiveNodeGraph, onGraphChanged)
-            }
-        }
-    }
-}
-
-private data class GlslRecipe(
-    val name: String,
-    val source: String,
-)
-
-private val InlineGlslRecipes: List<GlslRecipe> =
-    listOf(
-        GlslRecipe("Passthrough", "vec4 kinetix(vec4 c) { return c; }"),
-        GlslRecipe("Invert", "vec4 kinetix(vec4 c) { return vec4(1.0 - c.rgb, c.a); }"),
-        GlslRecipe(
-            "Vignette",
-            "vec4 kinetix(vec4 c) { vec2 p = c.xy - 0.5; return c * smoothstep(0.75, 0.2, length(p)); }",
-        ),
-    )
-
-@Composable
-private fun GlslRecipePane(
-    holder: StudioStateHolder,
-    effectiveNodeGraph: NodeGraph,
-    onGraphChanged: () -> Unit,
-) {
-    val colors = LocalKinetixColors.current
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = "GLSL RECIPES",
-            color = colors.inkSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        InlineGlslRecipes.forEach { recipe ->
-            val selected = holder.nodeGraph.glslDraftState.value == recipe.source
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .background(
-                            if (selected) colors.surfaceControl else colors.surfaceChrome,
-                            RoundedCornerShape(StudioShapeTokens.radiusSm),
-                        ).clickable(role = Role.Button) {
-                            holder.nodeGraph.glslDraftState.value = recipe.source
-                        }.padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = recipe.name,
-                    color = if (selected) colors.accentPrimary else colors.inkPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.weight(1f))
-                if (selected) {
-                    Icon(
-                        imageVector = StudioIcons.Check,
-                        contentDescription = "Selected",
-                        tint = colors.accentPrimary,
-                        modifier = Modifier.width(16.dp).height(16.dp),
-                    )
-                }
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "Apply to Graph",
-                color = colors.accentPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier =
-                    Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusSm))
-                        .clickable(role = Role.Button) {
-                            holder.nodeGraph.applyGlslSource(effectiveNodeGraph, holder.nodeGraph.glslDraftState.value)
-                            onGraphChanged()
-                        }.padding(horizontal = 12.dp, vertical = 10.dp),
-            )
-            Text(
-                text = "Open Live GLSL Editor",
-                color = colors.inkPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier =
-                    Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusSm))
-                        .clickable(role = Role.Button) {
-                            holder.nodeGraph.showGlslEditorState.value = true
-                        }.padding(horizontal = 12.dp, vertical = 10.dp),
-            )
-        }
+    // Registered LAST so LIFO precedence exits Split Mode before restoring
+    // maximize, swapping panes, or deselecting clips.
+    BackHandler(enabled = controller.splitModeActiveState.value) {
+        controller.exitSplitMode()
     }
 }
