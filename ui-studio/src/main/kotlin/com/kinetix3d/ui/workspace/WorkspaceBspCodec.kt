@@ -223,7 +223,10 @@ private fun decodePresetEntry(
 private fun parseFormFactor(name: String): WorkspaceFormFactor? =
     WorkspaceFormFactor.entries.firstOrNull { it.name == name }
 
-private fun parsePaneType(name: String): WorkspacePaneType? = WorkspacePaneType.entries.firstOrNull { it.name == name }
+private fun parsePaneType(name: String): WorkspacePaneType? {
+    if (name == "STAGE_3D_GLSL") return WorkspacePaneType.INSPECTOR_FX
+    return WorkspacePaneType.entries.firstOrNull { it.name == name }
+}
 
 private fun parseAxis(name: String): BspSplitAxis? = BspSplitAxis.entries.firstOrNull { it.name == name }
 

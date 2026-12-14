@@ -3,7 +3,7 @@ package com.kinetix3d.ui.workspace
 import java.util.Locale
 
 /**
- * The eight canonical workspaces that can occupy a BSP leaf.
+ * The seven canonical workspaces that can occupy a BSP leaf.
  *
  * Pure JVM data: this file must never import `android.*`, `androidx.*` or `org.json.*`
  * so the whole BSP engine runs on a standard JVM without Robolectric.
@@ -19,7 +19,6 @@ enum class WorkspacePaneType(
     NODE_STUDIO("Nodes", "Node Studio"),
     CURVE_EDITOR("Curves", "Curve Editor"),
     AUDIO_MIXER("Audio", "Audio Mixer"),
-    STAGE_3D_GLSL("3D/GLSL", "3D Stage & GLSL"),
 }
 
 /** Orientation of a split: [HORIZONTAL] places panes side by side, [VERTICAL] stacks them. */
@@ -49,6 +48,14 @@ const val BSP_SASH_VISUAL_PILL_THICKNESS_DP = 4f
 const val BSP_SASH_VISUAL_PILL_LENGTH_DP = 32f
 const val BSP_MAX_CUSTOM_PRESETS_PER_FORM_FACTOR = 12
 const val BSP_PRESET_NAME_MAX_CHARS = 32
+const val BSP_SLIDE_MERGE_LOW_THRESHOLD = 0.14f
+const val BSP_SLIDE_MERGE_HIGH_THRESHOLD = 0.86f
+const val BSP_LIVE_DRAG_MIN_RATIO = 0.08f
+const val BSP_LIVE_DRAG_MAX_RATIO = 0.92f
+const val BSP_SPLIT_MODE_MIN_DRAG_PX = 24f
+const val NODE_STUDIO_RAIL_SHEET_THRESHOLD_DP = 440f
+const val NODE_STUDIO_RAIL_MAX_WIDTH_DP = 300f
+const val NODE_STUDIO_RAIL_WIDTH_FRACTION = 0.55f
 
 /**
  * Immutable BSP workspace tree. A [Leaf] hosts exactly one [WorkspacePaneType]; a
@@ -311,6 +318,133 @@ fun WorkspaceBspNode.clampRatioForBounds(
         return ((lowerBound + upperBound) / 2f).coerceIn(BSP_MIN_RATIO, BSP_MAX_RATIO)
     }
     return safeRequested.coerceIn(lowerBound, upperBound)
+}
+
+/** Live preview of a slide-to-merge collapse when a sash crosses the merge threshold. */
+data class BspMergePreviewTarget(
+    val splitId: String,
+    val collapseFirst: Boolean,
+)
+
+/** Resolved axis and clamped ratio from a thumb drag inside Darkened Split Mode. */
+data class BspSplitModeCut(
+    val axis: BspSplitAxis,
+    val ratio: Float,
+)
+
+/**
+ * Clamps live drag visual ratio to [0.08f..0.92f] so thumb tracking glides 1:1 into the
+ * <= 0.14f / >= 0.86f "Release to Merge" zone on Portrait and Landscape without freezing
+ * at the resting min-pane clamp (applied strictly on pointer-up commit).
+ */
+fun clampLiveSashDragRatio(requestedRatio: Float): Float =
+    if (requestedRatio.isFinite()) {
+        requestedRatio.coerceIn(BSP_LIVE_DRAG_MIN_RATIO, BSP_LIVE_DRAG_MAX_RATIO)
+    } else {
+        0.5f
+    }
+
+/**
+ * Pure 1:1 root-coordinate sash ratio calculation. Anchoring drag deltas in root coordinates
+ * eliminates the moving-sash local-coordinate feedback loop and divides by the split's own
+ * measured [availablePx] (never the sash thickness or root container size).
+ */
+fun computeRootCoordSashRatio(
+    startRatio: Float,
+    totalRootDeltaPx: Float,
+    splitAxisPx: Float,
+    sashTouchPx: Float,
+): Float {
+    val safeStart = if (startRatio.isFinite()) startRatio.coerceIn(BSP_MIN_RATIO, BSP_MAX_RATIO) else 0.5f
+    if (!totalRootDeltaPx.isFinite() || !splitAxisPx.isFinite() || !sashTouchPx.isFinite()) return safeStart
+    val availablePx = (splitAxisPx - sashTouchPx.coerceAtLeast(0f)).coerceAtLeast(1f)
+    return safeStart + (totalRootDeltaPx / availablePx)
+}
+
+/** Returns a [BspMergePreviewTarget] when [rawRatio] crosses <= 0.14f or >= 0.86f, else null. */
+fun resolveSlideToMergeTarget(
+    splitId: String,
+    rawRatio: Float,
+): BspMergePreviewTarget? {
+    if (!rawRatio.isFinite()) return null
+    return when {
+        rawRatio <= BSP_SLIDE_MERGE_LOW_THRESHOLD -> BspMergePreviewTarget(splitId, collapseFirst = true)
+        rawRatio >= BSP_SLIDE_MERGE_HIGH_THRESHOLD -> BspMergePreviewTarget(splitId, collapseFirst = false)
+        else -> null
+    }
+}
+
+/**
+ * Smart tap-pill Merge target: if [split.second] contains a [WorkspacePaneType.VIEWPORT]
+ * leaf and [split.first] does not, return `false` (keep `second`) so tapping Merge never
+ * accidentally destroys the Live Viewport; otherwise return `true` (keep `first`).
+ */
+fun resolvePreferredMergeKeepFirst(split: WorkspaceBspNode.Split): Boolean {
+    val firstHasViewport = split.first.allLeaves().any { it.type == WorkspacePaneType.VIEWPORT }
+    val secondHasViewport = split.second.allLeaves().any { it.type == WorkspacePaneType.VIEWPORT }
+    return !(secondHasViewport && !firstHasViewport)
+}
+
+/**
+ * Resolves a Darkened Split Mode drag inside a leaf of size ([leafWidthPx], [leafHeightPx]).
+ * Dragging predominantly horizontally draws a vertical cut line (side-by-side [BspSplitAxis.HORIZONTAL]);
+ * dragging predominantly vertically draws a horizontal cut line (stacked [BspSplitAxis.VERTICAL]).
+ */
+fun resolveSplitModeCut(
+    startX: Float,
+    startY: Float,
+    currentX: Float,
+    currentY: Float,
+    leafWidthPx: Float,
+    leafHeightPx: Float,
+    minDragPx: Float = BSP_SPLIT_MODE_MIN_DRAG_PX,
+): BspSplitModeCut? {
+    if (!startX.isFinite() || !startY.isFinite() || !currentX.isFinite() || !currentY.isFinite()) return null
+    if (!leafWidthPx.isFinite() || !leafHeightPx.isFinite() || leafWidthPx <= 1f || leafHeightPx <= 1f) return null
+    val dx = currentX - startX
+    val dy = currentY - startY
+    val distSq = dx * dx + dy * dy
+    if (distSq < minDragPx * minDragPx) return null
+    val horizontalSplit = kotlin.math.abs(dx) >= kotlin.math.abs(dy)
+    return if (horizontalSplit) {
+        val raw = (currentX / leafWidthPx).coerceIn(BSP_MIN_RATIO, BSP_MAX_RATIO)
+        BspSplitModeCut(BspSplitAxis.HORIZONTAL, raw)
+    } else {
+        val raw = (currentY / leafHeightPx).coerceIn(BSP_MIN_RATIO, BSP_MAX_RATIO)
+        BspSplitModeCut(BspSplitAxis.VERTICAL, raw)
+    }
+}
+
+/**
+ * Collapses the split identified by [splitId] directly into either its [first] child
+ * (`keepFirst = true`) or its [second] child (`keepFirst = false`), even when the doomed
+ * branch is itself a nested subtree.
+ */
+fun WorkspaceBspNode.collapseSplit(
+    splitId: String,
+    keepFirst: Boolean,
+): WorkspaceBspNode =
+    when (this) {
+        is WorkspaceBspNode.Leaf -> this
+        is WorkspaceBspNode.Split -> {
+            if (this.splitId == splitId) {
+                if (keepFirst) first else second
+            } else {
+                copy(
+                    first = first.collapseSplit(splitId, keepFirst),
+                    second = second.collapseSplit(splitId, keepFirst),
+                )
+            }
+        }
+    }
+
+/**
+ * Responsive Node Studio inspector rail width: returns `null` when [paneWidthDp] < 440.dp
+ * (signaling bottom-sheet presentation), otherwise clamps cleanly to `minOf(300f, paneWidthDp * 0.55f)`.
+ */
+fun resolveNodeStudioRailWidthDp(paneWidthDp: Float): Float? {
+    if (!paneWidthDp.isFinite() || paneWidthDp < NODE_STUDIO_RAIL_SHEET_THRESHOLD_DP) return null
+    return minOf(NODE_STUDIO_RAIL_MAX_WIDTH_DP, paneWidthDp * NODE_STUDIO_RAIL_WIDTH_FRACTION)
 }
 
 /** True when [paneId] exists and the tree still has room for another leaf. */
