@@ -2,8 +2,10 @@ package com.kinetix3d.model
 
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.toPersistentList
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ProjectEditorMultiTrackTest {
@@ -210,5 +212,75 @@ class ProjectEditorMultiTrackTest {
         assertEquals(beforeSecond, reverted)
         assertTrue(reverted.activeComposition().tracks.none { it.trackId == "V2" })
         assertEquals(1, reverted.activeComposition().clips.size)
+    }
+
+    @Test
+    fun deleteTrackRemovesEmptyTrackAndKeepsRemainingTracks() {
+        val updated = ProjectEditor.deleteTrack(state(), "A1")
+        assertEquals(listOf("V1"), updated.activeComposition().tracks.map { it.trackId })
+        assertTrue(updated.activeComposition().clips.isEmpty())
+        // The source state is immutable and untouched.
+        assertEquals(listOf("V1", "A1"), state().activeComposition().tracks.map { it.trackId })
+    }
+
+    @Test
+    fun deleteTrackCleansClipsTransitionsAndOrphanedLinkGroup() {
+        val video = ClipNode("v1", "V1", 0L, 2_000_000L, linkGroupId = "lg")
+        val video2 = ClipNode("v2", "V1", 2_000_000L, 4_000_000L)
+        val audio = ClipNode("a1", "A1", 0L, 2_000_000L, payload = AudioClipPayload, linkGroupId = "lg")
+        val composition =
+            CompositionGraph(
+                compositionId = "main",
+                name = "Main",
+                settings = settings,
+                clips = persistentMapOf("v1" to video, "v2" to video2, "a1" to audio),
+                tracks = persistentListOf(TrackNode("V1", TrackType.VIDEO), TrackNode("A1", TrackType.AUDIO)),
+                transitions = persistentListOf(CutTransition("tr1", "v1", "v2", 100_000L)),
+            )
+        val before =
+            ProjectState(
+                projectId = "demo",
+                settings = settings,
+                compositions = persistentMapOf("main" to composition),
+                activeCompId = "main",
+            )
+        assertTrue(before.activeComposition().validateIntegrity().isEmpty())
+        val updated = ProjectEditor.deleteTrack(before, "V1")
+        val after = updated.activeComposition()
+        assertEquals(listOf("A1"), after.tracks.map { it.trackId })
+        assertEquals(setOf("a1"), after.clips.keys)
+        assertNull(after.clips["a1"]?.linkGroupId, "lone survivor must lose the orphaned link group")
+        assertTrue(after.transitions.isEmpty())
+        assertTrue(after.validateIntegrity().isEmpty())
+    }
+
+    @Test
+    fun deleteTrackRefusesLockedTrack() {
+        val locked =
+            state().let { source ->
+                val comp = source.activeComposition()
+                val tracks =
+                    comp.tracks
+                        .map { if (it.trackId == "V1") it.copy(isLocked = true) else it }
+                        .toPersistentList()
+                source.copy(compositions = source.compositions.putting(comp.compositionId, comp.copy(tracks = tracks)))
+            }
+        assertEquals(locked, ProjectEditor.deleteTrack(locked, "V1"))
+    }
+
+    @Test
+    fun deleteTrackRefusesLastRemainingTrack() {
+        val single =
+            state().let { source ->
+                val comp = source.activeComposition()
+                source.copy(
+                    compositions =
+                        source.compositions.putting(
+                            comp.compositionId,
+                            comp.copy(tracks = persistentListOf(TrackNode("V1", TrackType.VIDEO))),
+                        ),
+                )
+            }
+        assertEquals(single, ProjectEditor.deleteTrack(single, "V1"))
     }
 }

@@ -55,7 +55,8 @@ object ExtractedAudioProjectHelper {
                 it.trackId == trackId && it.timelineInUs < endUs && it.timelineOutUs > startUs
             }
 
-        val audioTracks = comp.tracks.filter { it.type == TrackType.AUDIO }
+        // TASK-013C D-07: locked audio tracks are never a destination.
+        val audioTracks = comp.tracks.filter { it.type == TrackType.AUDIO && !it.isLocked }
         // "A1" first if present, then the remaining audio tracks in declaration order.
         val orderedTracks = audioTracks.filter { it.trackId == "A1" } + audioTracks.filter { it.trackId != "A1" }
         val freeTrack = orderedTracks.firstOrNull { !hasOverlap(it.trackId) }
