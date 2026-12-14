@@ -551,7 +551,6 @@ internal fun StudioDialogHost(
                 title = { Text("Keyboard shortcuts") },
                 text = {
                     Column(
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         listOf(
@@ -629,7 +628,6 @@ internal fun StudioDialogHost(
             title = { Text("Media pool") },
             text = {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (timeline.demoState.mediaPool.isEmpty()) {
@@ -828,7 +826,6 @@ internal fun StudioDialogHost(
             title = { Text("Projects") },
             text = {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
