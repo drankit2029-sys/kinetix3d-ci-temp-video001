@@ -349,7 +349,11 @@ sleep 2
 pid="$(adb -s "$SERIAL" shell pidof -s "$PKG" | tr -d '\r')"
 test -n "$pid" || { echo "FAIL: $PKG not running for steady-state playback" >&2; exit 1; }
 AVD_LATCHED_OK=0
-for _ in $(seq 1 20); do
+# 60 iterations: during autoplay on a swiftshader/software-decoder AVD the first
+# frame latch only lands when playback pauses at clip EOF (~20s fixture) because
+# late frames are dropped as stale while the clock outruns the decoder. 20 polls
+# (~1s sleep + adb overhead each) raced that EOF latch and timed out on loaded VMs.
+for _ in $(seq 1 60); do
   if adb -s "$SERIAL" logcat -d --pid="$pid" | grep -qE 'KinetixRenderStats.*latched=true'; then
     AVD_LATCHED_OK=1
     break
