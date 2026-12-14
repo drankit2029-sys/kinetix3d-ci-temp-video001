@@ -64,6 +64,18 @@ fi
 ./gradlew :app:installDebug --no-daemon
 
 
+# Test isolation: a cold launch restores the previous project snapshot plus the
+# persisted source_path, so each step opens several concurrent MediaCodecSources.
+# On the swiftshader AVD only one decoder instance makes progress: the extra ones
+# never latch (KinetixRenderStats latched=false forever) and the autoplay latch
+# confirmation times out. Wipe app data before every step so each launch starts
+# from exactly one source. Assertions are unchanged.
+reset_avd_state() {
+  adb -s "$SERIAL" shell am force-stop "$PKG" >/dev/null 2>&1 || true
+  adb -s "$SERIAL" shell pm clear "$PKG" >/dev/null 2>&1 || true
+}
+
+
 # Stage deterministic 20s test MP4 via proven MediaStore import path (zero reliance on autoload-park)
 adb -s "$SERIAL" shell mkdir -p "$FIXTURE_MEDIA_DIR"
 adb -s "$SERIAL" shell rm -f "$FIXTURE_REMOTE" >/dev/null 2>&1 || true
@@ -108,7 +120,7 @@ echo "FIXTURE_READY uri=$FIXTURE_URI"
 
 
 # 1. Portrait timeline: selected clip uses StudioContextualClipBar (no duplicate inline bar), tap-empty deselects
-adb -s "$SERIAL" shell am force-stop "$PKG"
+reset_avd_state
 adb -s "$SERIAL" logcat -c
 adb -s "$SERIAL" shell am start -W -n "$ACTIVITY" \
   --grant-read-uri-permission -d "$FIXTURE_URI" -t "video/mp4" \
@@ -170,7 +182,7 @@ grep -qE 'event=clip_select.*selectedClipId=null' <<< "$step1_log" || { echo "FA
 
 
 # 2. Verify viewport gizmo drag causes visual displacement, positive posX transform_commit, and Undo restores baseline
-adb -s "$SERIAL" shell am force-stop "$PKG"
+reset_avd_state
 adb -s "$SERIAL" logcat -c
 adb -s "$SERIAL" shell am start -W -n "$ACTIVITY" \
   --grant-read-uri-permission -d "$FIXTURE_URI" -t "video/mp4" \
@@ -319,7 +331,7 @@ PYEOF
 # 3. Verify fontScale=1.3x timeline & viewport legibility
 FONT_SCALE_DIRTY=1
 adb -s "$SERIAL" shell settings put system font_scale 1.3
-adb -s "$SERIAL" shell am force-stop "$PKG"
+reset_avd_state
 adb -s "$SERIAL" shell am start -W -n "$ACTIVITY" \
   --grant-read-uri-permission -d "$FIXTURE_URI" -t "video/mp4" \
   --es kinetix_import_uri "$FIXTURE_URI" \
@@ -336,7 +348,7 @@ FONT_SCALE_DIRTY=0
 
 
 # 4. Steady-state playback: wait for playback/latch confirmation, then verify KinetixRecomp == 0 over 3s window
-adb -s "$SERIAL" shell am force-stop "$PKG"
+reset_avd_state
 adb -s "$SERIAL" logcat -c
 adb -s "$SERIAL" shell am start -W -n "$ACTIVITY" \
   --grant-read-uri-permission -d "$FIXTURE_URI" -t "video/mp4" \
