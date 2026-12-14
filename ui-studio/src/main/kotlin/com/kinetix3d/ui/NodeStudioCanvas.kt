@@ -31,9 +31,11 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -67,6 +69,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -252,6 +255,8 @@ fun NodeStudioCanvas(
     },
     onInspectNode: (String) -> Unit = {},
     onOpenLiveGlsl: () -> Unit = {},
+    hasSelectedClip: Boolean = true,
+    onOpenAddFx: () -> Unit = {},
 ) {
     val density = LocalDensity.current
     val densityPx = density.density
@@ -347,7 +352,7 @@ fun NodeStudioCanvas(
             )
         }
 
-    BoxWithConstraints(modifier = modifier) {
+    BoxWithConstraints(modifier = modifier.testTag("node_studio_canvas")) {
         val canvasWidthDp = maxWidth
         val nodeGeomColors = LocalKinetixColors.current
         Box(
@@ -1008,8 +1013,53 @@ fun NodeStudioCanvas(
                     )
                 }
             }
-
+            // ------------------------------ Empty-state CTA (centered) ------------------------------
+            val effectNodeCount = graph.nodes.count { it.key != graph.outputNodeId }
+            if (effectNodeCount == 0) {
+                Box(modifier = Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
+                    if (hasSelectedClip) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
+                                    .background(LocalKinetixColors.current.surfaceControl)
+                                    .clickable(role = Role.Button) { onOpenAddFx() }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    .testTag("node_studio_add_effect_cta"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = StudioIcons.Add,
+                                contentDescription = null,
+                                tint = LocalKinetixColors.current.accentPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Add Effect",
+                                color = LocalKinetixColors.current.accentPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Select Clip",
+                            color = LocalKinetixColors.current.inkSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
             // ------------------------------ 48.dp + Add Node FAB (BottomEnd) ------------------------------
+            val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
+            val fabNavPadding = if (navBarBottomPx > 0) with(density) { navBarBottomPx.toDp() } else 0.dp
             ObsidianIconButton(
                 icon = StudioIcons.Add,
                 contentDescription = "Add Node",
@@ -1031,7 +1081,7 @@ fun NodeStudioCanvas(
                 modifier =
                     Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(16.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + fabNavPadding)
                         .size(NODE_STUDIO_ADD_FAB_SIZE)
                         .background(
                             LocalKinetixColors.current.accentPrimary,
@@ -1398,8 +1448,7 @@ private fun DrawScope.drawSocket(
         color = colors.canvas,
         topLeft = badgeOffset,
         size = Size(badgeSize, badgeSize),
-        cornerRadius =
-            CornerRadius(3f * densityPx, 3f * densityPx),
+        cornerRadius = CornerRadius(3f * densityPx, 3f * densityPx),
     )
     textCache.socketBadges[badge.letter to badge.argb]?.let { badgeLayout ->
         drawText(

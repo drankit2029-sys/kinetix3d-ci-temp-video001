@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,11 +41,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.Color4f
+import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.ParamChannel
 import com.kinetix3d.model.TextAlignment
+import com.kinetix3d.model.TextClipHelper
 import com.kinetix3d.model.TextRangeMode
 import com.kinetix3d.model.TextSource
 import com.kinetix3d.model.Vec2
+import com.kinetix3d.ui.inspector.InspectorParamSlider
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
@@ -66,7 +70,16 @@ fun TextInspectorPanel(
     var textFocused by remember(clipId) { mutableStateOf(false) }
 
     fun commit(transform: (TextSource) -> TextSource) {
+        if (holder.timeline.isClipOnLockedTrack(clipId)) {
+            holder.postStatusBanner("Unlock track to edit")
+            return
+        }
         commitTextSource(holder, clipId, transform)
+    }
+
+    // Focus cleanup: never leave the global text-input flag latched on dispose.
+    DisposableEffect(clipId) {
+        onDispose { holder.textInputFocusedRawState.value = false }
     }
 
     // Debounced backstop commit for typed text (focus-loss commits immediately).
@@ -185,6 +198,8 @@ fun TextInspectorPanel(
             max = 240f,
             valueText = OperatorInspectorModel.formatParamValue(source.fontSizeSp, null),
             onCommit = { v -> commit { it.copy(fontSizeSp = v) } },
+            onPreview = { v -> previewTextOverride(holder, clipId, "fontSize", v) },
+            onReset = { commit { it.copy(fontSizeSp = DEFAULT_TEXT_FONT_SIZE_SP) } },
         )
         TextSlider(
             tagKey = "text_tracking",
@@ -492,7 +507,6 @@ fun TextInspectorPanel(
                         TextColorField.BACKGROUND -> src.copy(backgroundColor = picked)
                     }
                 })
-                pickerField = null
             },
             onTextInputOrModalActiveChange = { holder.textInputFocusedRawState.value = it },
         )
@@ -589,6 +603,8 @@ private fun TextSlider(
     max: Float,
     valueText: String,
     onCommit: (Float) -> Unit,
+    onPreview: (Float) -> Unit = {},
+    onReset: (() -> Unit)? = null,
 ) {
     InspectorParamSlider(
         pointerKey = tagKey,
@@ -601,9 +617,9 @@ private fun TextSlider(
         isInt = false,
         keyframeTint = 0,
         showKeyframe = false,
-        onPreview = {},
+        onPreview = onPreview,
         onCommit = onCommit,
-        onReset = { onCommit(value) },
+        onReset = onReset ?: { onCommit(value) },
         onToggleKeyframe = {},
         onTextInputOrModalActiveChange = {},
     )
@@ -617,6 +633,8 @@ private fun TextNodeSlider(
     min: Float,
     max: Float,
     onCommit: (Float) -> Unit,
+    onPreview: (Float) -> Unit = {},
+    onReset: (() -> Unit)? = null,
 ) {
     InspectorParamSlider(
         pointerKey = tagKey,
@@ -629,10 +647,31 @@ private fun TextNodeSlider(
         isInt = false,
         keyframeTint = 0,
         showKeyframe = false,
-        onPreview = {},
+        onPreview = onPreview,
         onCommit = onCommit,
-        onReset = { onCommit(value) },
+        onReset = onReset ?: { onCommit(value) },
         onToggleKeyframe = {},
         onTextInputOrModalActiveChange = {},
     )
+}
+
+/** Schema default for the text font size (reset target). */
+internal const val DEFAULT_TEXT_FONT_SIZE_SP: Float = 48f
+
+/** Pushes a transient text2d channel value to the renderer (no graph mutation). */
+internal fun previewTextOverride(
+    holder: StudioStateHolder,
+    clipId: String,
+    channel: String,
+    value: Float,
+) {
+    val clip =
+        holder.timeline.demoState
+            .activeComposition()
+            .clips[clipId] ?: return
+    val textNode =
+        clip.nodeGraph.nodes.values
+            .firstOrNull { it.schemaId == TextClipHelper.TEXT2D_SCHEMA_ID } ?: return
+    holder.nodeGraph.transientMutationManager.setBatch(mapOf(OverrideKey(textNode.nodeId, channel) to value))
+    holder.renderViewState.value?.setTransientOverrides(holder.nodeGraph.transientMutationManager.snapshot())
 }

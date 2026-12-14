@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +59,8 @@ import com.kinetix3d.model.ParamChannel
 import com.kinetix3d.model.ParamSpec
 import com.kinetix3d.model.Stage3DAndSimSchemas
 import com.kinetix3d.model.UnitType
+import com.kinetix3d.ui.inspector.InspectorParamSlider
+import com.kinetix3d.ui.inspector.contrastInkFor
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
@@ -67,7 +71,7 @@ import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private const val KEYFRAME_TINT_NONE = 0
+internal const val KEYFRAME_TINT_NONE = 0
 private const val KEYFRAME_TINT_AMBER = 1
 private const val KEYFRAME_TINT_CYAN = 2
 
@@ -138,7 +142,11 @@ fun OperatorInspectorPanel(
                         onClick = { menuOpen = true },
                         minTouchTarget = 48.dp,
                     )
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        modifier = Modifier.semantics { testTagsAsResourceId = true },
+                    ) {
                         DropdownMenuItem(
                             text = { Text("Move Up", maxLines = 1) },
                             onClick = {
@@ -249,7 +257,7 @@ fun OperatorInspectorPanel(
         }
 
         if (node.schemaId == "kinetix.color-suite" && activeModeId == "cdl") {
-            ColorWheelsSection(
+            ColorSuiteWheels(
                 node = node,
                 onPreviewOverrides = onPreviewOverrides,
                 onCommitChannels = onCommitChannels,
@@ -276,476 +284,7 @@ fun OperatorInspectorPanel(
 }
 
 @Composable
-private fun InspectorControl(
-    node: GraphNode,
-    schema: KinetixOperatorSchema,
-    control: InspectorControlSpec,
-    playheadUsProvider: () -> Long,
-    onSelectNode: (String) -> Unit,
-    onSplineAction: () -> Unit,
-    onPreviewOverrides: (Map<OverrideKey, Float>) -> Unit,
-    onCommitChannels: (String, Map<String, ParamChannel>) -> Unit,
-    onToggleKeyframe: (String, String, Float) -> Unit,
-    onColorPickRequest: (Color4f, (Color4f) -> Unit, (Color4f) -> Unit) -> Unit,
-    onTextInputOrModalActiveChange: (Boolean) -> Unit,
-) {
-    when (control) {
-        is InspectorControlSpec.SliderControl -> {
-            val spec = specByKey(schema, control.key)
-            val current = node.params[control.key]?.value ?: control.default
-            InspectorParamSlider(
-                pointerKey = node.nodeId to control.key,
-                tagKey = control.key,
-                label = control.label,
-                valueText = OperatorInspectorModel.formatParamValue(current, control.unit),
-                min = control.min,
-                max = control.max,
-                currentValue = current,
-                isInt = false,
-                keyframeTint = keyframeTint(node, control.key, playheadUsProvider),
-                showKeyframe = true,
-                onPreview = { v ->
-                    onPreviewOverrides(mapOf(OverrideKey(node.nodeId, control.key) to v))
-                },
-                onCommit = { v ->
-                    onCommitChannels(node.nodeId, mapOf(control.key to ParamChannel.constant(v)))
-                },
-                onReset = {
-                    onCommitChannels(
-                        node.nodeId,
-                        mapOf(
-                            control.key to
-                                ParamChannel.constant(
-                                    spec?.let { OperatorInspectorModel.defaultValue(it) } ?: control.default,
-                                ),
-                        ),
-                    )
-                },
-                onToggleKeyframe = { onToggleKeyframe(node.nodeId, control.key, current) },
-                onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-            )
-        }
-
-        is InspectorControlSpec.IntSliderControl -> {
-            val current = node.params[control.key]?.value ?: control.default.toFloat()
-            InspectorParamSlider(
-                pointerKey = node.nodeId to control.key,
-                tagKey = control.key,
-                label = control.label,
-                valueText = OperatorInspectorModel.formatParamValue(current, null, isInt = true),
-                min = control.min.toFloat(),
-                max = control.max.toFloat(),
-                currentValue = current,
-                isInt = true,
-                keyframeTint = keyframeTint(node, control.key, playheadUsProvider),
-                showKeyframe = true,
-                onPreview = { v ->
-                    onPreviewOverrides(mapOf(OverrideKey(node.nodeId, control.key) to v.roundToInt().toFloat()))
-                },
-                onCommit = { v ->
-                    onCommitChannels(
-                        node.nodeId,
-                        mapOf(control.key to ParamChannel.constant(v.roundToInt().toFloat())),
-                    )
-                },
-                onReset = {
-                    onCommitChannels(
-                        node.nodeId,
-                        mapOf(control.key to ParamChannel.constant(control.default.toFloat())),
-                    )
-                },
-                onToggleKeyframe = { onToggleKeyframe(node.nodeId, control.key, current) },
-                onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-            )
-        }
-
-        is InspectorControlSpec.DiscreteChoiceControl -> {
-            val current =
-                (node.params[control.key]?.value ?: control.default.toFloat())
-                    .roundToInt()
-                    .coerceIn(control.min, control.max)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = control.label,
-                        color = LocalKinetixColors.current.inkPrimary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = control.labels.getOrElse(current - control.min) { "$current" },
-                        color = LocalKinetixColors.current.accentPrimary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-                if (control.labels.size <= 3) {
-                    ObsidianSegmentedBar(
-                        items = control.labels,
-                        selectedIndex = (current - control.min).coerceIn(0, control.labels.lastIndex),
-                        onSelect = { idx ->
-                            onCommitChannels(
-                                node.nodeId,
-                                mapOf(control.key to ParamChannel.constant((control.min + idx).toFloat())),
-                            )
-                        },
-                        minTouchTarget = 48.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        control.labels.forEachIndexed { idx, label ->
-                            val value = control.min + idx
-                            val selected = value == current
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
-                                        .background(
-                                            if (selected) {
-                                                LocalKinetixColors.current.accentPrimary
-                                            } else {
-                                                LocalKinetixColors.current.surfaceControl
-                                            },
-                                            RoundedCornerShape(StudioShapeTokens.radiusSm),
-                                        ).clickable(role = Role.Button) {
-                                            onCommitChannels(
-                                                node.nodeId,
-                                                mapOf(control.key to ParamChannel.constant(value.toFloat())),
-                                            )
-                                        }.padding(horizontal = 12.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = label,
-                                    color =
-                                        if (selected) {
-                                            LocalKinetixColors.current.onAccent
-                                        } else {
-                                            LocalKinetixColors.current.inkSecondary
-                                        },
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        is InspectorControlSpec.ToggleControl -> {
-            val current = (node.params[control.key]?.value ?: if (control.default) 1f else 0f) != 0f
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 44.dp)
-                        .clickable(role = Role.Switch) {
-                            onCommitChannels(
-                                node.nodeId,
-                                mapOf(control.key to ParamChannel.constant(if (current) 0f else 1f)),
-                            )
-                        },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = control.label,
-                    color = LocalKinetixColors.current.inkPrimary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = if (current) "On" else "Off",
-                    color =
-                        if (current) {
-                            LocalKinetixColors.current.accentPrimary
-                        } else {
-                            LocalKinetixColors.current.inkSecondary
-                        },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        }
-
-        is InspectorControlSpec.ColorSwatchControl -> {
-            val color = readColor(node, control)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = control.label,
-                    color = LocalKinetixColors.current.inkPrimary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Box(
-                    modifier =
-                        Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
-                            .background(
-                                Color(
-                                    color.r.coerceIn(0f, 1f),
-                                    color.g.coerceIn(0f, 1f),
-                                    color.b.coerceIn(0f, 1f),
-                                    color.a.coerceIn(0f, 1f),
-                                ),
-                                RoundedCornerShape(StudioShapeTokens.radiusSm),
-                            ).clickable(role = Role.Button) {
-                                onColorPickRequest(
-                                    color,
-                                    { picked ->
-                                        onPreviewOverrides(
-                                            OperatorInspectorModel.colorOverrideValues(
-                                                node.nodeId,
-                                                control.key,
-                                                picked.r,
-                                                picked.g,
-                                                picked.b,
-                                                picked.a,
-                                            ),
-                                        )
-                                    },
-                                ) { picked ->
-                                    onCommitChannels(
-                                        node.nodeId,
-                                        OperatorInspectorModel.colorChannels(
-                                            control.key,
-                                            picked.r,
-                                            picked.g,
-                                            picked.b,
-                                            picked.a,
-                                        ),
-                                    )
-                                }
-                            }.padding(horizontal = 10.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text =
-                            "#%02X%02X%02X".format(
-                                (color.r.coerceIn(0f, 1f) * 255).roundToInt(),
-                                (color.g.coerceIn(0f, 1f) * 255).roundToInt(),
-                                (color.b.coerceIn(0f, 1f) * 255).roundToInt(),
-                            ),
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-        }
-
-        is InspectorControlSpec.Vec2Control -> {
-            val channel = node.params[control.key]
-            val x = channel?.value ?: control.defaultX
-            val y = channel?.valueY ?: control.defaultY
-            Column(verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap)) {
-                Text(
-                    text = control.label,
-                    color = LocalKinetixColors.current.inkSecondary,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(start = StudioDensityTokens.childIndent),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    InspectorParamSlider(
-                        pointerKey = node.nodeId to "${control.key}.x",
-                        tagKey = control.key,
-                        label = "${control.label}.x",
-                        valueText = OperatorInspectorModel.formatParamValue(x, control.unit),
-                        min = minOf(control.defaultX, x) - 1f,
-                        max = maxOf(control.defaultX, x) + 1f,
-                        currentValue = x,
-                        isInt = false,
-                        keyframeTint = KEYFRAME_TINT_NONE,
-                        showKeyframe = false,
-                        onPreview = { v -> onPreviewOverrides(mapOf(OverrideKey(node.nodeId, control.key) to v)) },
-                        onCommit = { v ->
-                            onCommitChannels(node.nodeId, mapOf(control.key to ParamChannel.constant(v, y)))
-                        },
-                        onReset = {
-                            onCommitChannels(
-                                node.nodeId,
-                                mapOf(control.key to ParamChannel.constant(control.defaultX, y)),
-                            )
-                        },
-                        onToggleKeyframe = {},
-                        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-                    )
-                    InspectorParamSlider(
-                        pointerKey = node.nodeId to "${control.key}.y",
-                        tagKey = "${control.key}.y",
-                        label = "${control.label}.y",
-                        valueText = OperatorInspectorModel.formatParamValue(y, control.unit),
-                        min = minOf(control.defaultY, y) - 1f,
-                        max = maxOf(control.defaultY, y) + 1f,
-                        currentValue = y,
-                        isInt = false,
-                        keyframeTint = KEYFRAME_TINT_NONE,
-                        showKeyframe = false,
-                        onPreview = { v ->
-                            onPreviewOverrides(mapOf(OverrideKey(node.nodeId, "${control.key}.y") to v))
-                        },
-                        onCommit = { v ->
-                            onCommitChannels(node.nodeId, mapOf(control.key to ParamChannel.constant(x, v)))
-                        },
-                        onReset = {
-                            onCommitChannels(
-                                node.nodeId,
-                                mapOf(control.key to ParamChannel.constant(x, control.defaultY)),
-                            )
-                        },
-                        onToggleKeyframe = {},
-                        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-                    )
-                }
-            }
-        }
-
-        is InspectorControlSpec.Vec3Control -> {
-            val channel = node.params[control.key]
-            val x = channel?.value ?: control.defaultX
-            val y = channel?.valueY ?: control.defaultY
-            val z = node.params["${control.key}.z"]?.value ?: control.defaultZ
-            Column(verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap)) {
-                Text(
-                    text = control.label,
-                    color = LocalKinetixColors.current.inkSecondary,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(start = StudioDensityTokens.childIndent),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    VecComponentSlider(
-                        nodeId = node.nodeId,
-                        tagKey = control.key,
-                        label = "${control.label}.x",
-                        value = x,
-                        unit = control.unit,
-                        onPreviewOverrides = onPreviewOverrides,
-                        onCommitChannels = onCommitChannels,
-                        channelsFor = { v -> mapOf(control.key to ParamChannel.constant(v, y)) },
-                        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-                    )
-                    VecComponentSlider(
-                        nodeId = node.nodeId,
-                        tagKey = "${control.key}.y",
-                        label = "${control.label}.y",
-                        value = y,
-                        unit = control.unit,
-                        overrideKey = "${control.key}.y",
-                        onPreviewOverrides = onPreviewOverrides,
-                        onCommitChannels = onCommitChannels,
-                        channelsFor = { v -> mapOf(control.key to ParamChannel.constant(x, v)) },
-                        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-                    )
-                    VecComponentSlider(
-                        nodeId = node.nodeId,
-                        tagKey = "${control.key}.z",
-                        label = "${control.label}.z",
-                        value = z,
-                        unit = control.unit,
-                        overrideKey = "${control.key}.z",
-                        onPreviewOverrides = onPreviewOverrides,
-                        onCommitChannels = onCommitChannels,
-                        channelsFor = { v -> mapOf("${control.key}.z" to ParamChannel.constant(v)) },
-                        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-                    )
-                }
-            }
-        }
-
-        is InspectorControlSpec.EulerAnglesControl -> {
-            Column(verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap)) {
-                Text(
-                    text = control.label,
-                    color = LocalKinetixColors.current.inkSecondary,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(start = StudioDensityTokens.childIndent),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    for (axis in listOf("x", "y", "z")) {
-                        val v = node.params["${control.key}.$axis"]?.value ?: 0f
-                        VecComponentSlider(
-                            nodeId = node.nodeId,
-                            tagKey = "${control.key}.$axis",
-                            label = "${control.label}.$axis",
-                            value = v,
-                            unit = UnitType.DEGREES,
-                            overrideKey = "${control.key}.$axis",
-                            onPreviewOverrides = onPreviewOverrides,
-                            onCommitChannels = onCommitChannels,
-                            channelsFor = { nv -> mapOf("${control.key}.$axis" to ParamChannel.constant(nv)) },
-                            onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-                        )
-                    }
-                }
-            }
-        }
-
-        is InspectorControlSpec.SplineActionControl -> {
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
-                        .background(
-                            LocalKinetixColors.current.surfaceControl,
-                            RoundedCornerShape(StudioShapeTokens.radiusMd),
-                        ).clickable(role = Role.Button) {
-                            onSelectNode(node.nodeId)
-                            onSplineAction()
-                        }.padding(horizontal = 12.dp, vertical = 10.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Text(
-                    text = "Edit ${control.label.lowercase()} path",
-                    color = LocalKinetixColors.current.accentPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun VecComponentSlider(
+internal fun VecComponentSlider(
     nodeId: String,
     tagKey: String,
     label: String,
@@ -757,31 +296,31 @@ private fun VecComponentSlider(
     channelsFor: (Float) -> Map<String, ParamChannel>,
     onTextInputOrModalActiveChange: (Boolean) -> Unit,
 ) {
-    InspectorParamSlider(
+    // Euler angles span the full -180..180 range; other vectors keep the local +/-1 window.
+    val eulerRange = eulerSliderRange(value, unit)
+    val rangeMin = eulerRange.start
+    val rangeMax = eulerRange.endInclusive
+    com.kinetix3d.ui.inspector.VecComponentSlider(
         pointerKey = nodeId to tagKey,
         tagKey = tagKey,
         label = label,
-        valueText = OperatorInspectorModel.formatParamValue(value, unit),
-        min = value - 1f,
-        max = value + 1f,
-        currentValue = value,
-        isInt = false,
-        keyframeTint = KEYFRAME_TINT_NONE,
-        showKeyframe = false,
+        value = value,
+        min = rangeMin,
+        max = rangeMax,
+        unit = unit,
         onPreview = { v -> onPreviewOverrides(mapOf(OverrideKey(nodeId, overrideKey) to v)) },
         onCommit = { v -> onCommitChannels(nodeId, channelsFor(v)) },
         onReset = { onCommitChannels(nodeId, channelsFor(value)) },
-        onToggleKeyframe = {},
         onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
     )
 }
 
-private fun specByKey(
+internal fun specByKey(
     schema: KinetixOperatorSchema,
     key: String,
 ): ParamSpec? = schema.params.firstOrNull { it.key == key }
 
-private fun readColor(
+internal fun readColor(
     node: GraphNode,
     control: InspectorControlSpec.ColorSwatchControl,
 ): Color4f =
@@ -793,7 +332,7 @@ private fun readColor(
     )
 
 @Composable
-private fun keyframeTint(
+internal fun keyframeTint(
     node: GraphNode,
     key: String,
     playheadUsProvider: () -> Long,
@@ -806,269 +345,46 @@ private fun keyframeTint(
     return if (near) KEYFRAME_TINT_CYAN else KEYFRAME_TINT_AMBER
 }
 
-/**
- * Pointer-stable parameter slider: single-row 44.dp [StudioCapsuleSlider] with the embedded
- * label + tabular value readout, plus an optional trailing keyframe diamond (>= 48.dp target).
- * Drags preview transiently; pointer release commits exactly once.
- */
+/** Binds the shared ColorWheelsSection to ColorSuite's lift/gamma/gain channels. */
 @Composable
-internal fun InspectorParamSlider(
-    pointerKey: Any,
-    tagKey: String,
-    label: String,
-    valueText: String,
-    min: Float,
-    max: Float,
-    currentValue: Float,
-    isInt: Boolean,
-    keyframeTint: Int,
-    showKeyframe: Boolean,
-    onPreview: (Float) -> Unit,
-    onCommit: (Float) -> Unit,
-    onReset: () -> Unit,
-    onToggleKeyframe: () -> Unit,
-    onTextInputOrModalActiveChange: (Boolean) -> Unit,
-) {
-    var draft by remember(pointerKey) { mutableFloatStateOf(currentValue) }
-    var dragging by remember(pointerKey) { mutableStateOf(false) }
-    LaunchedEffect(currentValue, min, max) {
-        if (!dragging) draft = currentValue
-    }
-    val livePreview by rememberUpdatedState(onPreview)
-    val liveCommit by rememberUpdatedState(onCommit)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        StudioCapsuleSlider(
-            label = label,
-            value = draft,
-            valueRange = min..max,
-            formattedValue = valueText,
-            onValueChange = { raw ->
-                dragging = true
-                val normalized = if (isInt) raw.roundToInt().toFloat() else raw
-                draft = normalized
-                livePreview(normalized)
-            },
-            onValueChangeFinished = {
-                dragging = false
-                liveCommit(draft)
-            },
-            modifier = Modifier.weight(1f).testTag("inspector_slider_$tagKey"),
-        )
-        if (showKeyframe) {
-            val tint =
-                when (keyframeTint) {
-                    KEYFRAME_TINT_CYAN -> LocalKinetixColors.current.accentPrimary
-                    KEYFRAME_TINT_AMBER -> LocalKinetixColors.current.semanticWarn
-                    else -> LocalKinetixColors.current.inkSecondary
-                }
-            ObsidianIconButton(
-                icon = StudioIcons.KeyframeDiamond,
-                contentDescription = "Toggle keyframe for $label",
-                onClick = onToggleKeyframe,
-                minTouchTarget = 48.dp,
-                tint = tint,
-            )
-        }
-    }
-}
-
-/** Inline Lift/Gamma/Gain chromatic wheels for ColorSuite CDL mode. */
-@Composable
-private fun ColorWheelsSection(
+private fun ColorSuiteWheels(
     node: GraphNode,
     onPreviewOverrides: (Map<OverrideKey, Float>) -> Unit,
     onCommitChannels: (String, Map<String, ParamChannel>) -> Unit,
 ) {
-    var wheelIndex by remember(node.nodeId) { mutableStateOf(1) } // 0 Lift, 1 Gamma, 2 Gain
-    val wheelKeys = listOf("lift", "gamma", "gain")
-    val wheelKey = wheelKeys[wheelIndex]
-    val defaults =
-        when (wheelKey) {
-            "lift" -> Triple(0f, 0f, 0f)
-            "gamma" -> Triple(0.5f, 0.5f, 0.5f)
-            else -> Triple(1f, 1f, 1f)
-        }
-    val range = if (wheelKey == "gain") 1.2f else 0.8f
-    val curR = node.params["$wheelKey.r"]?.value ?: defaults.first
-    val curG = node.params["$wheelKey.g"]?.value ?: defaults.second
-    val curB = node.params["$wheelKey.b"]?.value ?: defaults.third
-    val curA = node.params["$wheelKey.a"]?.value ?: 1f
-
-    fun rgbFor(
-        fx: Float,
-        fy: Float,
-    ): Triple<Float, Float, Float> {
-        val dx = (fx - 0.5f) * range
-        val dy = (fy - 0.5f) * range
-        return Triple(
-            (defaults.first + dx).coerceIn(0f, 2f),
-            (defaults.second - (dx + dy) * 0.5f).coerceIn(0f, 2f),
-            (defaults.third + dy).coerceIn(0f, 2f),
-        )
-    }
-
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
-                .background(LocalKinetixColors.current.surfaceControl)
-                .padding(StudioDensityTokens.groupPaddingH),
-        verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap),
-    ) {
-        ObsidianSegmentedBar(
-            items = listOf("Lift", "Gamma", "Gain"),
-            selectedIndex = wheelIndex,
-            onSelect = { wheelIndex = it },
-            minTouchTarget = 48.dp,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        val previewState by rememberUpdatedState(onPreviewOverrides)
-        val commitState by rememberUpdatedState(onCommitChannels)
-        Box(
-            modifier =
-                Modifier
-                    .size(136.dp)
-                    .align(Alignment.CenterHorizontally)
-                    .testTag("color_wheel_$wheelKey")
-                    .pointerInput(node.nodeId, wheelKey) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            down.consume()
-
-                            fun applyAt(pos: Offset) {
-                                val fx = (pos.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                val fy = (pos.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                val (r, g, b) = rgbFor(fx, fy)
-                                previewState(
-                                    OperatorInspectorModel.colorOverrideValues(
-                                        node.nodeId,
-                                        wheelKey,
-                                        r,
-                                        g,
-                                        b,
-                                        curA,
-                                    ),
-                                )
-                            }
-                            applyAt(down.position)
-                            var last = down.position
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.pressed } ?: break
-                                last = change.position
-                                applyAt(last)
-                                change.consume()
-                            }
-                            val fx = (last.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            val fy = (last.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            val (r, g, b) = rgbFor(fx, fy)
-                            commitState(
-                                node.nodeId,
-                                OperatorInspectorModel.colorChannels(wheelKey, r, g, b, curA),
-                            )
-                        }
-                    },
-        ) {
-            val knobFx = ((curR - defaults.first) / range + 0.5f).coerceIn(0f, 1f)
-            val knobFy = ((curB - defaults.third) / range + 0.5f).coerceIn(0f, 1f)
-            val inspectorWheelColors = LocalKinetixColors.current
-            Canvas(Modifier.matchParentSize()) {
-                drawCircle(
-                    color = inspectorWheelColors.surfaceControl,
-                    radius = size.minDimension / 2f,
-                    center = center,
-                )
-                drawCircle(
-                    color = inspectorWheelColors.accentPrimary,
-                    radius = size.minDimension / 2f,
-                    center = center,
-                    style =
-                        androidx.compose.ui.graphics.drawscope
-                            .Stroke(width = 2f),
-                )
-                drawLine(
-                    color = inspectorWheelColors.dividerHairline,
-                    start = Offset(center.x, 0f),
-                    end = Offset(center.x, size.height),
-                    strokeWidth = 1.5f,
-                )
-                drawLine(
-                    color = inspectorWheelColors.dividerHairline,
-                    start = Offset(0f, center.y),
-                    end = Offset(size.width, center.y),
-                    strokeWidth = 1.5f,
-                )
-                drawCircle(
-                    color = inspectorWheelColors.accentPrimary,
-                    radius = 9f,
-                    center = Offset(knobFx * size.width, knobFy * size.height),
-                )
-                drawCircle(
-                    color = inspectorWheelColors.onAccent,
-                    radius = 4f,
-                    center = Offset(knobFx * size.width, knobFy * size.height),
-                )
-            }
-        }
-        // Master level slider (green channel anchor; shifts RGB together).
-        var masterStart by remember(node.nodeId, wheelKey) { mutableStateOf(Triple(curR, curG, curB)) }
-        InspectorParamSlider(
-            pointerKey = node.nodeId to "$wheelKey.master",
-            tagKey = "$wheelKey.master",
-            label = "${wheelKey.replaceFirstChar { it.uppercase() }} Master",
-            valueText = OperatorInspectorModel.formatParamValue(curG, null),
-            min = defaults.second - range,
-            max = defaults.second + range,
-            currentValue = curG,
-            isInt = false,
-            keyframeTint = KEYFRAME_TINT_NONE,
-            showKeyframe = false,
-            onPreview = { v ->
-                val delta = v - masterStart.second
-                onPreviewOverrides(
-                    OperatorInspectorModel.colorOverrideValues(
-                        node.nodeId,
-                        wheelKey,
-                        (masterStart.first + delta).coerceIn(0f, 2f),
-                        v.coerceIn(0f, 2f),
-                        (masterStart.third + delta).coerceIn(0f, 2f),
-                        curA,
-                    ),
-                )
-            },
-            onCommit = { v ->
-                val delta = v - masterStart.second
-                onCommitChannels(
-                    node.nodeId,
-                    OperatorInspectorModel.colorChannels(
-                        wheelKey,
-                        (masterStart.first + delta).coerceIn(0f, 2f),
-                        v.coerceIn(0f, 2f),
-                        (masterStart.third + delta).coerceIn(0f, 2f),
-                        curA,
-                    ),
-                )
-                masterStart = Triple(curR + delta, v, curB + delta)
-            },
-            onReset = {
-                onCommitChannels(
-                    node.nodeId,
-                    OperatorInspectorModel.colorChannels(
-                        wheelKey,
-                        defaults.first,
-                        defaults.second,
-                        defaults.third,
-                        curA,
-                    ),
-                )
-            },
-            onToggleKeyframe = {},
-            onTextInputOrModalActiveChange = {},
-        )
-    }
+    com.kinetix3d.ui.inspector.ColorWheelsSection(
+        nodeId = node.nodeId,
+        wheels = colorWheelSpecsFor(node),
+        onPreview = { wheelKey, rgb ->
+            onPreviewOverrides(
+                OperatorInspectorModel.colorOverrideValues(node.nodeId, wheelKey, rgb.r, rgb.g, rgb.b, rgb.a),
+            )
+        },
+        onCommit = { wheelKey, rgb ->
+            onCommitChannels(node.nodeId, OperatorInspectorModel.colorChannels(wheelKey, rgb.r, rgb.g, rgb.b, rgb.a))
+        },
+    )
 }
+
+private fun colorWheelSpecsFor(node: GraphNode): List<com.kinetix3d.ui.inspector.ColorWheelSpec> =
+    listOf(
+        com.kinetix3d.ui.inspector.ColorWheelDefaults.lift,
+        com.kinetix3d.ui.inspector.ColorWheelDefaults.gamma,
+        com.kinetix3d.ui.inspector.ColorWheelDefaults.gain,
+    ).map { spec ->
+        spec.copy(
+            value =
+                com.kinetix3d.ui.inspector.ColorWheelRgb(
+                    r = node.params["${spec.key}.r"]?.value ?: spec.default.r,
+                    g = node.params["${spec.key}.g"]?.value ?: spec.default.g,
+                    b = node.params["${spec.key}.b"]?.value ?: spec.default.b,
+                    a = node.params["${spec.key}.a"]?.value ?: 1f,
+                ),
+        )
+    }
+
+/** Explicit slider window: full -180..180 for Euler degrees, local +/-1 otherwise. */
+internal fun eulerSliderRange(
+    value: Float,
+    unit: UnitType?,
+): ClosedFloatingPointRange<Float> = if (unit == UnitType.DEGREES) -180f..180f else (value - 1f)..(value + 1f)

@@ -48,12 +48,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.Color4f
 import com.kinetix3d.model.OklabColor
+import com.kinetix3d.ui.inspector.contrastInkFor
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
@@ -207,6 +210,7 @@ fun ObsidianColorPickerSheet(
     val previewState = rememberUpdatedState(onPreview)
     LaunchedEffect(current) {
         previewState.value(current)
+        hexText = color4fToHex(current)
     }
 
     fun dismiss() {
@@ -221,7 +225,7 @@ fun ObsidianColorPickerSheet(
         sheetGesturesEnabled = false,
         maxHeightFraction = 0.50f,
     ) {
-        Column(modifier = modifier.fillMaxWidth()) {
+        Column(modifier = modifier.fillMaxWidth().semantics { testTagsAsResourceId = true }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ObsidianIconButton(
                     icon = StudioIcons.Close,
@@ -425,7 +429,7 @@ fun ObsidianColorPickerSheet(
                                 ) {
                                     Text(
                                         text = name.take(1),
-                                        color = Color.White,
+                                        color = contrastInkFor(preset.r, preset.g, preset.b),
                                         fontSize = 10.sp,
                                         maxLines = 1,
                                     )

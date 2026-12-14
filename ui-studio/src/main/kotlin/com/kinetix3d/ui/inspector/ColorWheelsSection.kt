@@ -1,0 +1,357 @@
+/*
+ * Kinetix3D Studio — :ui-studio
+ * Chromatic HSV Lift/Gamma/Gain color wheels for the shared inspector:
+ * hue-saturation radial gradient canvas, live drag puck motion, numeric
+ * readout, master-level resync and the read-only locked-track guard.
+ */
+
+package com.kinetix3d.ui.inspector
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.ObsidianSegmentedBar
+import com.kinetix3d.ui.theme.StudioDensityTokens
+import com.kinetix3d.ui.theme.StudioShapeTokens
+
+/** One RGB(A) color wheel value in the 0f..2f working range used by CDL grading. */
+internal data class ColorWheelRgb(
+    val r: Float = 0f,
+    val g: Float = 0f,
+    val b: Float = 0f,
+    val a: Float = 1f,
+)
+
+/** One wheel row: identity, live value, neutral default and the balance range. */
+internal data class ColorWheelSpec(
+    val key: String,
+    val label: String,
+    val value: ColorWheelRgb = ColorWheelRgb(),
+    val default: ColorWheelRgb = ColorWheelRgb(),
+    val range: Float = 0.8f,
+)
+
+/** Canonical Lift/Gamma/Gain neutrals (Lift 0, Gamma 0.5, Gain 1.0). */
+internal object ColorWheelDefaults {
+    val lift = ColorWheelSpec("lift", "Lift", default = ColorWheelRgb(0f, 0f, 0f), range = 0.8f)
+    val gamma = ColorWheelSpec("gamma", "Gamma", default = ColorWheelRgb(0.5f, 0.5f, 0.5f), range = 0.8f)
+    val gain = ColorWheelSpec("gain", "Gain", default = ColorWheelRgb(1f, 1f, 1f), range = 1.2f)
+}
+
+/** Maps a normalized wheel puck position (0f..1f) to a balanced RGB offset. */
+internal fun colorWheelRgbFor(
+    fx: Float,
+    fy: Float,
+    default: ColorWheelRgb,
+    range: Float,
+): ColorWheelRgb {
+    val safeRange = range.coerceAtLeast(0.01f)
+    val dx = (fx.coerceIn(0f, 1f) - 0.5f) * safeRange
+    val dy = (fy.coerceIn(0f, 1f) - 0.5f) * safeRange
+    return ColorWheelRgb(
+        r = (default.r + dx).coerceIn(0f, 2f),
+        g = (default.g - (dx + dy) * 0.5f).coerceIn(0f, 2f),
+        b = (default.b + dy).coerceIn(0f, 2f),
+        a = default.a,
+    )
+}
+
+/** Inverse of [colorWheelRgbFor]: the normalized puck position for a live RGB value. */
+internal fun colorWheelPuckFor(
+    value: ColorWheelRgb,
+    default: ColorWheelRgb,
+    range: Float,
+): Pair<Float, Float> {
+    val safeRange = range.coerceAtLeast(0.01f)
+    val fx = ((value.r - default.r) / safeRange + 0.5f).coerceIn(0f, 1f)
+    val fy = ((value.b - default.b) / safeRange + 0.5f).coerceIn(0f, 1f)
+    return fx to fy
+}
+
+/** Full hue ring for the chromatic wheel (computed HSV, never hardcoded hex). */
+private fun hueRing(steps: Int = 24): List<Color> =
+    (0..steps).map { index -> Color.hsv((index * 360f / steps) % 360f, 1f, 1f) }
+
+/**
+ * Lift/Gamma/Gain color wheel section: 3-way switcher, chromatic HSV wheel,
+ * live R/G/B readout and master level, all guarded read-only when locked.
+ */
+@Composable
+internal fun ColorWheelsSection(
+    nodeId: String,
+    wheels: List<ColorWheelSpec>,
+    modifier: Modifier = Modifier,
+    initialWheelIndex: Int = 1,
+    isLocked: Boolean = false,
+    onPreview: (wheelKey: String, value: ColorWheelRgb) -> Unit = { _, _ -> },
+    onCommit: (wheelKey: String, value: ColorWheelRgb) -> Unit = { _, _ -> },
+    onLockedAttempt: () -> Unit = {},
+) {
+    if (wheels.isEmpty()) return
+    val colors = LocalKinetixColors.current
+    var wheelIndex by remember(nodeId) { mutableIntStateOf(initialWheelIndex.coerceIn(0, wheels.lastIndex)) }
+    val safeIndex = wheelIndex.coerceIn(0, wheels.lastIndex)
+    val wheel = wheels[safeIndex]
+    val defaults = wheel.default
+    val range = wheel.range.coerceAtLeast(0.01f)
+    val current = wheel.value
+    var dragFx by remember(nodeId, wheel.key) { mutableFloatStateOf(Float.NaN) }
+    var dragFy by remember(nodeId, wheel.key) { mutableFloatStateOf(Float.NaN) }
+    val dragging = !dragFx.isNaN() && !dragFy.isNaN()
+    val derivedPuck = colorWheelPuckFor(current, defaults, range)
+    val puckFx = if (dragging) dragFx else derivedPuck.first
+    val puckFy = if (dragging) dragFy else derivedPuck.second
+    val previewState by rememberUpdatedState(onPreview)
+    val commitState by rememberUpdatedState(onCommit)
+    val lockedAttemptState by rememberUpdatedState(onLockedAttempt)
+
+    // Master level resync: never fight the finger while the master slider is active.
+    var masterStart by remember(nodeId, wheel.key) { mutableStateOf(Triple(current.r, current.g, current.b)) }
+    var masterDragging by remember(nodeId, wheel.key) { mutableStateOf(false) }
+    LaunchedEffect(nodeId, wheel.key, current.r, current.g, current.b) {
+        if (!masterDragging) masterStart = Triple(current.r, current.g, current.b)
+    }
+
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
+                .background(colors.surfaceControl)
+                .padding(StudioDensityTokens.groupPaddingH),
+        verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap),
+    ) {
+        ObsidianSegmentedBar(
+            items = wheels.map { it.label },
+            selectedIndex = safeIndex,
+            onSelect = { index ->
+                wheelIndex = index
+                dragFx = Float.NaN
+                dragFy = Float.NaN
+            },
+            minTouchTarget = 44.dp,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        ColorWheelCanvas(
+            wheelKey = wheel.key,
+            puckFx = puckFx,
+            puckFy = puckFy,
+            enabled = !isLocked,
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+            onDrag = { fx, fy ->
+                dragFx = fx
+                dragFy = fy
+                previewState(wheel.key, colorWheelRgbFor(fx, fy, defaults, range))
+            },
+            onDragEnd = {
+                if (!dragFx.isNaN() && !dragFy.isNaN()) {
+                    commitState(wheel.key, colorWheelRgbFor(dragFx, dragFy, defaults, range))
+                }
+                dragFx = Float.NaN
+                dragFy = Float.NaN
+            },
+            onLockedAttempt = { lockedAttemptState() },
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().testTag("color_wheel_readout_${wheel.key}"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ColorWheelReadoutCell("R", current.r, Modifier.weight(1f))
+            ColorWheelReadoutCell("G", current.g, Modifier.weight(1f))
+            ColorWheelReadoutCell("B", current.b, Modifier.weight(1f))
+        }
+        if (isLocked) {
+            InspectorLockedTrackBanner()
+        }
+        InspectorParamSlider(
+            pointerKey = nodeId to "${wheel.key}.master",
+            tagKey = "${wheel.key}.master",
+            label = "${wheel.label} Master",
+            valueText = formatInspectorValue(current.g, isInt = false),
+            min = defaults.g - range,
+            max = defaults.g + range,
+            currentValue = current.g,
+            isInt = false,
+            enabled = !isLocked,
+            showReset = true,
+            onPreview = { value ->
+                masterDragging = true
+                val delta = value - masterStart.second
+                previewState(
+                    wheel.key,
+                    ColorWheelRgb(
+                        r = (masterStart.first + delta).coerceIn(0f, 2f),
+                        g = value.coerceIn(0f, 2f),
+                        b = (masterStart.third + delta).coerceIn(0f, 2f),
+                        a = current.a,
+                    ),
+                )
+            },
+            onCommit = { value ->
+                val delta = value - masterStart.second
+                commitState(
+                    wheel.key,
+                    ColorWheelRgb(
+                        r = (masterStart.first + delta).coerceIn(0f, 2f),
+                        g = value.coerceIn(0f, 2f),
+                        b = (masterStart.third + delta).coerceIn(0f, 2f),
+                        a = current.a,
+                    ),
+                )
+                masterStart = Triple(current.r + delta, value, current.b + delta)
+                masterDragging = false
+            },
+            onReset = {
+                masterDragging = false
+                commitState(wheel.key, defaults.copy(a = current.a))
+            },
+        )
+    }
+}
+
+@Composable
+private fun ColorWheelReadoutCell(
+    channel: String,
+    value: Float,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalKinetixColors.current
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = channel,
+            color = colors.inkMuted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Text(
+            text = formatInspectorValue(value, isInt = false),
+            color = colors.inkPrimary,
+            fontSize = 11.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+        )
+    }
+}
+
+@Composable
+private fun ColorWheelCanvas(
+    wheelKey: String,
+    puckFx: Float,
+    puckFy: Float,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onDrag: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onLockedAttempt: () -> Unit,
+) {
+    val colors = LocalKinetixColors.current
+    val dragState by rememberUpdatedState(onDrag)
+    val dragEndState by rememberUpdatedState(onDragEnd)
+    val lockedState by rememberUpdatedState(onLockedAttempt)
+    Box(
+        modifier =
+            modifier
+                .size(136.dp)
+                .testTag("color_wheel_$wheelKey")
+                .pointerInput(wheelKey, enabled) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        if (!enabled) {
+                            lockedState()
+                            return@awaitEachGesture
+                        }
+
+                        fun applyAt(position: Offset) {
+                            val fx = (position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            val fy = (position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            dragState(fx, fy)
+                        }
+                        applyAt(down.position)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.pressed } ?: break
+                            applyAt(change.position)
+                            change.consume()
+                        }
+                        dragEndState()
+                    }
+                },
+    ) {
+        Canvas(Modifier.matchParentSize()) {
+            val radius = size.minDimension / 2f
+            drawCircle(brush = Brush.sweepGradient(hueRing(), center = center), radius = radius, center = center)
+            drawCircle(
+                brush =
+                    Brush.radialGradient(
+                        colors = listOf(Color(1f, 1f, 1f), Color(1f, 1f, 1f, 0f)),
+                        center = center,
+                        radius = radius,
+                    ),
+                radius = radius,
+                center = center,
+            )
+            drawCircle(
+                color = colors.surfaceChrome,
+                radius = radius,
+                center = center,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+            drawLine(
+                color = colors.dividerHairline,
+                start = Offset(center.x, 0f),
+                end = Offset(center.x, size.height),
+                strokeWidth = 1f,
+            )
+            drawLine(
+                color = colors.dividerHairline,
+                start = Offset(0f, center.y),
+                end = Offset(size.width, center.y),
+                strokeWidth = 1f,
+            )
+            val puck = Offset(puckFx * size.width, puckFy * size.height)
+            drawCircle(color = colors.accentPrimary, radius = 9f, center = puck)
+            drawCircle(color = colors.onAccent, radius = 4f, center = puck)
+        }
+    }
+}

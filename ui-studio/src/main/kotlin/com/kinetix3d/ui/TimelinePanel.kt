@@ -21,6 +21,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -344,6 +348,8 @@ fun TimelinePanel(
     onSplitAll: () -> Unit = {},
     onImportMedia: () -> Unit = {},
     onOpenFx: (() -> Unit)? = null,
+    onOpenColor: () -> Unit = {},
+    onOpenNodeStudio: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalKinetixColors.current
@@ -515,12 +521,17 @@ fun TimelinePanel(
 
         @Composable
         fun TracksArea(modifier: Modifier) {
+            val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
+            val navBarClearance = if (navBarBottomPx > 0) with(density) { navBarBottomPx.toDp() } else 0.dp
             Row(
                 modifier =
-                    modifier.fillMaxWidth().testTag("timeline_tracks_row").semantics {
-                        testTagsAsResourceId = true
-                        contentDescription = "timeline_tracks_row"
-                    },
+                    modifier
+                        .fillMaxWidth()
+                        .padding(bottom = navBarClearance)
+                        .testTag("timeline_tracks_row").semantics {
+                            testTagsAsResourceId = true
+                            contentDescription = "timeline_tracks_row"
+                        },
             ) {
                 Box(modifier = Modifier.width(headerWidth).fillMaxHeight().clipToBounds()) {
                     TimelineTrackHeaderRail(
@@ -606,6 +617,7 @@ fun TimelinePanel(
                                 onDragMetric?.invoke("clip_move", 0, undoStackDepthProvider() - before)
                             },
                             onMoveToTrackCommit = onMoveToTrackCommit,
+                            onOpenNodeStudio = onOpenNodeStudio,
                         )
                         if (showBeatMarkers && beatMarkersUs.isNotEmpty()) {
                             BeatMarkersOverlay(
@@ -642,6 +654,7 @@ fun TimelinePanel(
                 onCycleClipSpeed = { onCycleClipSpeed(clip.id) },
                 onDelete = { onDeleteClip(clip.id) }, onClose = { onSelectClip(null) },
                 onOpenTransform = onOpenTransform, onOpenMask = onOpenMask,
+                onOpenColor = onOpenColor, onOpenNodeStudio = onOpenNodeStudio,
                 onExtractAudio = onExtractAudio?.let { extract -> { extract(clip.id) } },
                 onDetachAudio = { onDetachAudio(clip.id) },
                 isExtractingAudio = isExtractingAudio, canExtractAudio = canExtractAudio,

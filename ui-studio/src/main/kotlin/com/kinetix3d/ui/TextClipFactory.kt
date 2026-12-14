@@ -39,6 +39,10 @@ internal fun commitTextSource(
     transform: (TextSource) -> TextSource,
     status: String = "Text updated",
 ) {
+    if (holder.timeline.isClipOnLockedTrack(clipId)) {
+        holder.postStatusBanner("Unlock track to edit")
+        return
+    }
     val updated = TextClipHelper.updateTextSource(holder.timeline.demoState, clipId, transform)
     holder.timeline.applyEdit(updated)
     holder.timeline.onPersist(updated, status)
@@ -52,6 +56,10 @@ internal fun commitTextNodeChannels(
     channels: Map<String, ParamChannel>,
     status: String = "Text updated",
 ) {
+    if (holder.timeline.isClipOnLockedTrack(clipId)) {
+        holder.postStatusBanner("Unlock track to edit")
+        return
+    }
     val clip =
         holder.timeline.demoState
             .activeComposition()

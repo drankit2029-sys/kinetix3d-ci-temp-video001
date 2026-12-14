@@ -26,12 +26,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kinetix3d.media.ScheduledClip
+import com.kinetix3d.model.NodeGraph
+import com.kinetix3d.model.NodeInput
 import com.kinetix3d.model.ParametricPolygons
 import com.kinetix3d.model.PolygonShape
+import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import com.kinetix3d.ui.workspace.WorkspacePaneType
 
 @Composable
 fun MaskInspectorDeck(
@@ -40,6 +45,9 @@ fun MaskInspectorDeck(
     currentShape: PolygonShape? = null,
     currentMode: String = "mask",
     currentInvert: Boolean = false,
+    enableScroll: Boolean = true,
+    isLocked: Boolean = false,
+    onLockedAttempt: (() -> Unit)? = null,
     onPreset: (PolygonShape, String, Float, Boolean) -> Unit = { _, _, _, _ -> },
     onFeatherChange: (Float, Boolean) -> Unit = { _, _ -> },
     onOpacityChange: (Float, Boolean) -> Unit = { _, _ -> },
@@ -54,16 +62,27 @@ fun MaskInspectorDeck(
     var opacity by remember(currentShape?.polygonId, currentShape?.opacity) {
         mutableFloatStateOf(currentShape?.opacity ?: 1f)
     }
-    var invert by remember(currentShape?.polygonId) { mutableStateOf(currentInvert) }
-    var mode by remember(currentShape?.polygonId) { mutableStateOf(currentMode) }
+    var invert by remember(currentShape?.polygonId, currentInvert) { mutableStateOf(currentInvert) }
+    var mode by remember(currentShape?.polygonId, currentMode) { mutableStateOf(currentMode) }
     val id = currentShape?.polygonId ?: "mask-1"
+    val guardedPreset: (PolygonShape, String, Float, Boolean) -> Unit = { shape, modeId, f, inv ->
+        if (isLocked) onLockedAttempt?.invoke() else onPreset(shape, modeId, f, inv)
+    }
+    val guardedFeather: (Float, Boolean) -> Unit = { f, commit ->
+        if (isLocked) onLockedAttempt?.invoke() else onFeatherChange(f, commit)
+    }
+    val guardedOpacity: (Float, Boolean) -> Unit = { o, commit ->
+        if (isLocked) onLockedAttempt?.invoke() else onOpacityChange(o, commit)
+    }
+    val guardedInvert: (Boolean) -> Unit = { inv -> if (isLocked) onLockedAttempt?.invoke() else onInvertToggle(inv) }
+    val guardedMode: (String) -> Unit = { m -> if (isLocked) onLockedAttempt?.invoke() else onModeChange(m) }
+    val guardedClear: () -> Unit = { if (isLocked) onLockedAttempt?.invoke() else onClearMask() }
     Column(
         modifier =
             modifier
                 .fillMaxWidth()
-                .verticalScroll(
-                    rememberScrollState(),
-                ).padding(horizontal = 8.dp, vertical = 6.dp),
+                .then(if (enableScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
@@ -79,18 +98,18 @@ fun MaskInspectorDeck(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MaskPresetPill("Rect") {
-                onPreset(
+                guardedPreset(
                     ParametricPolygons.roundedRect(id, 0.2f, 0.2f, 0.8f, 0.8f, cornerRadius = 0f),
-                    "mask",
+                    mode,
                     feather,
                     invert,
                 )
             }
-            MaskPresetPill("Ellipse") { onPreset(ParametricPolygons.ellipse(id), "mask", feather, invert) }
+            MaskPresetPill("Ellipse") { guardedPreset(ParametricPolygons.ellipse(id), mode, feather, invert) }
             MaskPresetPill("Rounded") {
-                onPreset(ParametricPolygons.roundedRect(id, cornerRadius = 0.06f), "mask", feather, invert)
+                guardedPreset(ParametricPolygons.roundedRect(id, cornerRadius = 0.06f), mode, feather, invert)
             }
-            MaskPresetPill("Star") { onPreset(ParametricPolygons.star(id), "mask", feather, invert) }
+            MaskPresetPill("Star") { guardedPreset(ParametricPolygons.star(id), mode, feather, invert) }
             MaskPresetPill("Split") {
                 val split =
                     PolygonShape(
@@ -104,7 +123,7 @@ fun MaskInspectorDeck(
                             ),
                         closed = true,
                     )
-                onPreset(split, "mask", feather, invert)
+                guardedPreset(split, mode, feather, invert)
             }
             MaskPresetPill("Pen") { onOpenPen() }
         }
@@ -115,9 +134,9 @@ fun MaskInspectorDeck(
             formattedValue = "%.2f".format(feather),
             onValueChange = {
                 feather = it
-                onFeatherChange(it, false)
+                guardedFeather(it, false)
             },
-            onValueChangeFinished = { onFeatherChange(feather, true) },
+            onValueChangeFinished = { guardedFeather(feather, true) },
             modifier = Modifier.fillMaxWidth(),
         )
         StudioCapsuleSlider(
@@ -127,9 +146,9 @@ fun MaskInspectorDeck(
             formattedValue = "%.0f%%".format(opacity * 100f),
             onValueChange = {
                 opacity = it
-                onOpacityChange(it, false)
+                guardedOpacity(it, false)
             },
-            onValueChangeFinished = { onOpacityChange(opacity, true) },
+            onValueChangeFinished = { guardedOpacity(opacity, true) },
             modifier = Modifier.fillMaxWidth(),
         )
         Row(
@@ -142,7 +161,7 @@ fun MaskInspectorDeck(
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clickable(role = Role.Button) {
                         invert = !invert
-                        onInvertToggle(invert)
+                        guardedInvert(invert)
                     }.padding(horizontal = 8.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -169,9 +188,11 @@ fun MaskInspectorDeck(
                     },
                 onSelect = { idx ->
                     mode = listOf("mask", "fill", "stroke")[idx]
-                    onModeChange(mode)
+                    guardedMode(mode)
                 },
                 minTouchTarget = 48.dp,
+                modifier = Modifier.weight(1f),
+                equalWeight = true,
             )
         }
         Box(
@@ -179,7 +200,7 @@ fun MaskInspectorDeck(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 48.dp)
                 .clickable(role = Role.Button) {
-                    onClearMask()
+                    guardedClear()
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -216,4 +237,112 @@ private fun MaskPresetPill(
             fontSize = 11.sp,
         )
     }
+}
+
+@Composable
+internal fun MaskInspectorHost(
+    modifier: Modifier,
+    holder: StudioStateHolder,
+    effectiveNodeGraph: NodeGraph,
+    activeClipProvider: () -> ScheduledClip?,
+    layoutMode: StudioLayoutMode = StudioLayoutMode.COMPACT_PORTRAIT,
+    enableScroll: Boolean = true,
+) {
+    val clipId = holder.selectedClipIdState.value ?: activeClipProvider()?.clipId ?: ""
+    val comp = holder.timeline.demoState.activeComposition()
+    val clipNode = comp.clips[clipId]
+    val graph = clipNode?.nodeGraph ?: effectiveNodeGraph
+    val polygonNode = graph.nodes.values.firstOrNull { it.schemaId == "kinetix.polygon" }
+    val shape =
+        (polygonNode?.inputs?.get("targetPolygonId") as? NodeInput.Literal)?.value?.let { comp.polygons[it] }
+            ?: comp.polygons.values.firstOrNull()
+    val mode = polygonNode?.modeId ?: "mask"
+    val invert = (polygonNode?.params?.get("invert")?.value ?: 0f) >= 0.5f
+
+    fun afterMaskCommit() {
+        holder.renderViewState.value?.setPolygons(emptyMap())
+        val updatedClip =
+            holder.timeline.demoState
+                .activeComposition()
+                .clips[clipId]
+        if (updatedClip != null && clipId == holder.selectedClipIdState.value) {
+            syncNodeGraphFromClip(holder.nodeGraph, updatedClip.nodeGraph)
+        }
+    }
+    MaskInspectorDeck(
+        modifier = modifier,
+        clipId = clipId,
+        enableScroll = enableScroll,
+        currentShape = shape,
+        currentMode = mode,
+        currentInvert = invert,
+        onPreset = { preset, modeId, feather, inv ->
+            if (clipId.isNotEmpty()) {
+                holder.timeline.applyClipMaskPreset(clipId, preset, modeId, feather, inv)
+                afterMaskCommit()
+            }
+        },
+        onFeatherChange = { feather, commit ->
+            val current = shape
+            if (current != null) {
+                if (commit) {
+                    if (clipId.isNotEmpty()) {
+                        holder.timeline.applyClipMaskPreset(clipId, current, mode, feather, invert)
+                        afterMaskCommit()
+                    }
+                } else {
+                    holder.renderViewState.value?.setPolygons(
+                        mapOf(current.polygonId to current.copy(feather = feather.coerceAtLeast(0f))),
+                    )
+                }
+            }
+        },
+        onOpacityChange = { opacity, commit ->
+            val current = shape
+            if (current != null && clipId.isNotEmpty()) {
+                if (commit) {
+                    holder.timeline.applyClipMaskPreset(
+                        clipId,
+                        current.copy(opacity = opacity.coerceIn(0f, 1f)),
+                        mode,
+                        current.feather,
+                        invert,
+                    )
+                    afterMaskCommit()
+                } else {
+                    holder.renderViewState.value?.setPolygons(
+                        mapOf(current.polygonId to current.copy(opacity = opacity.coerceIn(0f, 1f))),
+                    )
+                }
+            }
+        },
+        onInvertToggle = { inv ->
+            val current =
+                shape ?: com.kinetix3d.model.ParametricPolygons
+                    .ellipse("mask-1")
+            if (clipId.isNotEmpty()) {
+                holder.timeline.applyClipMaskPreset(clipId, current, mode, current.feather, inv)
+                afterMaskCommit()
+            }
+        },
+        onModeChange = { newMode ->
+            val current =
+                shape ?: com.kinetix3d.model.ParametricPolygons
+                    .ellipse("mask-1")
+            if (clipId.isNotEmpty()) {
+                holder.timeline.applyClipMaskPreset(clipId, current, newMode, current.feather, invert)
+                afterMaskCommit()
+            }
+        },
+        onClearMask = {
+            if (clipId.isNotEmpty()) {
+                holder.timeline.clearClipMask(clipId)
+                afterMaskCommit()
+            }
+        },
+        onOpenPen = {
+            holder.showLandscapeFxDrawerState.value = false
+            holder.viewportOverlayModeState.value = ViewportOverlayMode.POLYGON_PEN
+        },
+    )
 }

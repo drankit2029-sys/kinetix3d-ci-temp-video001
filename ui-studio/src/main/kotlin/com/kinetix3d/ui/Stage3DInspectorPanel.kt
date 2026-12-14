@@ -84,6 +84,8 @@ fun Stage3DInspectorPanel(
     modifier: Modifier = Modifier,
     initial: Stage3DInspectorState = Stage3DInspectorState(),
     isTier3: Boolean = false,
+    isLocked: Boolean = false,
+    onLockedAttempt: (() -> Unit)? = null,
     layoutMode: StudioLayoutMode = StudioLayoutMode.COMPACT_PORTRAIT,
     onStateChange: (Stage3DInspectorState) -> Unit = {},
     onStateCommit: (Stage3DInspectorState) -> Unit = {},
@@ -114,13 +116,32 @@ fun Stage3DInspectorPanel(
     // never capture stale pre-tap state (fast tap-and-release included).
     latestState[0] = state
     val currentOnStateCommit by rememberUpdatedState(onStateCommit)
+    val currentOnLockedAttempt by rememberUpdatedState(onLockedAttempt)
 
     fun update(next: Stage3DInspectorState) {
+        if (isLocked) {
+            currentOnLockedAttempt?.invoke()
+            return
+        }
         state = next
         latestState[0] = next
         onStateChange(next)
     }
-    val onSliderFinished: () -> Unit = { currentOnStateCommit(latestState[0]) }
+    val onSliderFinished: () -> Unit = {
+        if (isLocked) currentOnLockedAttempt?.invoke() else currentOnStateCommit(latestState[0])
+    }
+    val guardedImportGlb: () -> Unit = {
+        if (isLocked) currentOnLockedAttempt?.invoke() else onImportGlb()
+    }
+    val guardedRemoveGlb: (() -> Unit)? =
+        onRemoveGlb?.let { remove ->
+            {
+                if (isLocked) currentOnLockedAttempt?.invoke() else remove()
+            }
+        }
+    val guardedKeyCamera: () -> Unit = {
+        if (isLocked) currentOnLockedAttempt?.invoke() else onKeyCamera()
+    }
     val effectiveWboit = state.wboitEnabled && !isTier3
     val colors = LocalKinetixColors.current
 
@@ -165,7 +186,7 @@ fun Stage3DInspectorPanel(
                                 .studioSurfaceClickable(
                                     shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                                     role = Role.Button,
-                                    onClick = onImportGlb,
+                                    onClick = guardedImportGlb,
                                 ).padding(horizontal = 10.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -191,7 +212,7 @@ fun Stage3DInspectorPanel(
                                     .studioSurfaceClickable(
                                         shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                                         role = Role.Button,
-                                        onClick = onRemoveGlb,
+                                        onClick = { guardedRemoveGlb?.invoke() },
                                     ).padding(horizontal = 10.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -220,7 +241,7 @@ fun Stage3DInspectorPanel(
                             .studioSurfaceClickable(
                                 shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                                 role = Role.Button,
-                                onClick = onImportGlb,
+                                onClick = guardedImportGlb,
                             ).padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -299,10 +320,23 @@ fun Stage3DInspectorPanel(
                             shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                             role = Role.Button,
                         ) {
-                            val defaults = Stage3DInspectorState()
-                            update(defaults)
-                            currentOnStateCommit(defaults)
-                            onResetCamera()
+                            if (isLocked) {
+                                currentOnLockedAttempt?.invoke()
+                            } else {
+                                // Reset ONLY camera fields; persistence is delegated
+                                // strictly to onResetCamera() so PBR lights / IBL / WBOIT
+                                // are preserved and exactly one Undo entry is recorded.
+                                val reset =
+                                    latestState[0].copy(
+                                        fovDeg = 45f,
+                                        nearPlane = 0.1f,
+                                        farPlane = 100f,
+                                        aperture = 2.8f,
+                                    )
+                                state = reset
+                                latestState[0] = reset
+                                onResetCamera()
+                            }
                         }.padding(horizontal = 10.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -330,7 +364,7 @@ fun Stage3DInspectorPanel(
                         .studioSurfaceClickable(
                             shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                             role = Role.Button,
-                            onClick = onKeyCamera,
+                            onClick = guardedKeyCamera,
                         ).semantics {
                             contentDescription = "Insert 3D camera keyframe"
                             stateDescription = if (hasCameraKeyframes) "Keyframed" else "Not keyframed"

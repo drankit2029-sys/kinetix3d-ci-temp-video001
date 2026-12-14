@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,9 +42,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.theme.LocalKinetixColors
@@ -59,6 +62,8 @@ import kotlin.math.roundToInt
 fun WorkspaceBspRenderer(
     controller: WorkspaceBspController,
     modifier: Modifier = Modifier,
+    headerActions: (@Composable RowScope.(WorkspaceBspNode.Leaf) -> Unit)? = null,
+    hoistViewportSwitcher: Boolean = false,
     paneContent: @Composable (WorkspaceBspNode.Leaf, Modifier) -> Unit,
 ) {
     val root = controller.rootState.value
@@ -88,6 +93,8 @@ fun WorkspaceBspRenderer(
                     controller = controller,
                     containerSizeDp = containerSizeDp,
                     paneContent = paneContent,
+                    headerActions = headerActions,
+                    hoistViewportSwitcher = hoistViewportSwitcher,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -97,6 +104,8 @@ fun WorkspaceBspRenderer(
                     formFactor = formFactor,
                     containerSizeDp = containerSizeDp,
                     paneContent = paneContent,
+                    headerActions = headerActions,
+                    hoistViewportSwitcher = hoistViewportSwitcher,
                 )
             }
         }
@@ -117,6 +126,8 @@ private fun BspNode(
     formFactor: WorkspaceFormFactor,
     containerSizeDp: BspSizeDp,
     paneContent: @Composable (WorkspaceBspNode.Leaf, Modifier) -> Unit,
+    headerActions: (@Composable RowScope.(WorkspaceBspNode.Leaf) -> Unit)? = null,
+    hoistViewportSwitcher: Boolean = false,
 ) {
     when (node) {
         is WorkspaceBspNode.Leaf -> {
@@ -125,6 +136,8 @@ private fun BspNode(
                 controller = controller,
                 containerSizeDp = containerSizeDp,
                 paneContent = paneContent,
+                headerActions = headerActions,
+                hoistViewportSwitcher = hoistViewportSwitcher,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -138,7 +151,15 @@ private fun BspNode(
                 modifier = Modifier.fillMaxSize(),
                 first = {
                     Box(Modifier.fillMaxSize()) {
-                        BspNode(node.first, controller, formFactor, containerSizeDp, paneContent)
+                        BspNode(
+                            node.first,
+                            controller,
+                            formFactor,
+                            containerSizeDp,
+                            paneContent,
+                            headerActions,
+                            hoistViewportSwitcher,
+                        )
                         BspMergeAbsorptionScrim(
                             visible =
                                 controller.mergePreviewTargetState.value?.let {
@@ -159,7 +180,15 @@ private fun BspNode(
                 },
                 second = {
                     Box(Modifier.fillMaxSize()) {
-                        BspNode(node.second, controller, formFactor, containerSizeDp, paneContent)
+                        BspNode(
+                            node.second,
+                            controller,
+                            formFactor,
+                            containerSizeDp,
+                            paneContent,
+                            headerActions,
+                            hoistViewportSwitcher,
+                        )
                         BspMergeAbsorptionScrim(
                             visible =
                                 controller.mergePreviewTargetState.value?.let {
@@ -252,6 +281,8 @@ private fun BspLeaf(
     containerSizeDp: BspSizeDp,
     paneContent: @Composable (WorkspaceBspNode.Leaf, Modifier) -> Unit,
     modifier: Modifier = Modifier,
+    headerActions: (@Composable RowScope.(WorkspaceBspNode.Leaf) -> Unit)? = null,
+    hoistViewportSwitcher: Boolean = false,
 ) {
     val colors = LocalKinetixColors.current
     Column(
@@ -260,7 +291,11 @@ private fun BspLeaf(
                 .background(colors.canvas)
                 .semantics(mergeDescendants = false) { contentDescription = leaf.type.displayTitle },
     ) {
-        BspPaneHeader(leaf = leaf, controller = controller)
+        // VIEWPORT with a hoisted switcher renders no internal header row at all:
+        // StudioViewportContainer mounts BspPaneSwitcherChip above KinetixRenderView.
+        if (!(leaf.type == WorkspacePaneType.VIEWPORT && hoistViewportSwitcher)) {
+            BspPaneHeader(leaf = leaf, controller = controller, headerActions = headerActions)
+        }
         Box(Modifier.fillMaxWidth().weight(1f)) {
             paneContent(leaf, Modifier.fillMaxSize())
         }
@@ -271,12 +306,17 @@ private fun BspLeaf(
 private fun BspPaneHeader(
     leaf: WorkspaceBspNode.Leaf,
     controller: WorkspaceBspController,
+    headerActions: (@Composable RowScope.(WorkspaceBspNode.Leaf) -> Unit)? = null,
 ) {
     val colors = LocalKinetixColors.current
     val headerHeight =
         when (controller.formFactorState.value) {
-            WorkspaceFormFactor.PHONE_LANDSCAPE -> 36.dp
+            // 44.dp guarantees the switcher chip and inline header actions are never
+            // vertically clipped on PHONE_LANDSCAPE.
+            WorkspaceFormFactor.PHONE_LANDSCAPE -> 44.dp
+
             WorkspaceFormFactor.COMPACT_PORTRAIT -> 44.dp
+
             else -> 48.dp
         }
     Box(
@@ -286,59 +326,78 @@ private fun BspPaneHeader(
                 .height(headerHeight)
                 .background(colors.surfaceChrome),
     ) {
-        var switcherOpen by remember { mutableStateOf(false) }
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box {
-                Row(
-                    modifier =
-                        Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = headerHeight)
-                            .background(
-                                colors.surfaceControl,
-                                RoundedCornerShape(StudioShapeTokens.radiusSm),
-                            ).clickable { switcherOpen = true }
-                            .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = StudioIcons.WorkspaceGrid,
-                        contentDescription = null,
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.width(14.dp).height(14.dp),
-                    )
-                    Text(
-                        text = leaf.type.shortLabel,
-                        color = colors.inkPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Icon(
-                        imageVector = StudioIcons.ChevronDown,
-                        contentDescription = "Switch pane",
-                        tint = colors.inkMuted,
-                        modifier = Modifier.width(14.dp).height(14.dp),
-                    )
+            BspPaneSwitcherChip(leaf = leaf, controller = controller, headerHeight = headerHeight)
+            if (headerActions != null) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    headerActions(leaf)
                 }
-                DropdownMenu(expanded = switcherOpen, onDismissRequest = { switcherOpen = false }) {
-                    WorkspacePaneType.entries.forEach { type ->
-                        DropdownMenuItem(
-                            text = { Text(type.displayTitle) },
-                            onClick = {
-                                switcherOpen = false
-                                controller.swapPaneType(leaf.paneId, type)
-                            },
-                        )
-                    }
-                }
+            } else {
+                Spacer(Modifier.weight(1f))
             }
-            Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+/** Reusable compact pane switcher: 28.dp visual pill inside a >= 44.dp touch wrapper. */
+@Composable
+internal fun BspPaneSwitcherChip(
+    leaf: WorkspaceBspNode.Leaf,
+    controller: WorkspaceBspController,
+    headerHeight: Dp,
+) {
+    val colors = LocalKinetixColors.current
+    var switcherOpen by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            modifier =
+                Modifier
+                    .defaultMinSize(minWidth = 44.dp, minHeight = headerHeight)
+                    .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusSm))
+                    .clickable { switcherOpen = true }
+                    .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = StudioIcons.WorkspaceGrid,
+                contentDescription = null,
+                tint = colors.inkSecondary,
+                modifier = Modifier.width(14.dp).height(14.dp),
+            )
+            Text(
+                text = leaf.type.shortLabel,
+                color = colors.inkPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(
+                imageVector = StudioIcons.ChevronDown,
+                contentDescription = "Switch pane",
+                tint = colors.inkMuted,
+                modifier = Modifier.width(14.dp).height(14.dp),
+            )
+        }
+        DropdownMenu(
+            expanded = switcherOpen,
+            onDismissRequest = { switcherOpen = false },
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
+        ) {
+            WorkspacePaneType.entries.forEach { type ->
+                DropdownMenuItem(
+                    text = { Text(type.displayTitle) },
+                    onClick = {
+                        switcherOpen = false
+                        controller.swapPaneType(leaf.paneId, type)
+                    },
+                )
+            }
         }
     }
 }

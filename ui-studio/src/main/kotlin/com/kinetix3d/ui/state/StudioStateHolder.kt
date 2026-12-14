@@ -126,6 +126,20 @@ class StudioStateHolder(
     val showPermissionsHubState = mutableStateOf(false)
     val showOssLicensesState = mutableStateOf(false)
 
+    // ---- TASK-013D inspector half-sheet / Add FX / pin ----
+
+    /** Non-modal Portrait inspector sheet visibility (zero scrim). */
+    val showInspectorHalfSheetState = mutableStateOf(false)
+
+    /** Active half-sheet pill: 0 = FX, 1 = Transform, 2 = Color / Mask, 3 = 3D / GLSL. */
+    val inspectorHalfSheetTabState = mutableIntStateOf(0)
+
+    /** + Add FX browser sheet visibility. */
+    val showAddFxSheetState = mutableStateOf(false)
+
+    /** True while the inspector is docked in the BSP instead of floating. */
+    val isInspectorPinnedState = mutableStateOf(false)
+
     // ---- Timeline range ----
     val inPointUsState = mutableLongStateOf(0L)
     val outPointUsState = mutableLongStateOf(0L)
@@ -235,17 +249,20 @@ class StudioStateHolder(
         matteGenJob = null
         isTrackingMotionState.value = false
         trackingProgressState.floatValue = 0f
+        trackingStatusMessageState.value = null
         isGeneratingMatteState.value = false
+        matteStatusMessageState.value = null
     }
 
     /**
      * TASK-012A: single atomic multi-mutator commit. When [clipId] is non-null
      * but no longer present in the active composition (deleted while an AI job
      * ran), returns [baseGraph] immediately without mutating the studio graph
-     * or the timeline. Otherwise computes the transform, always syncs the
-     * Node Studio graph via [nodeGraph.mutateGraph], and — for a real clip —
-     * records exactly one timeline undo/persist entry. A null [clipId]
-     * (empty project) mutates only the active graph.
+     * or the timeline. A locked track rejects the commit with "Unlock track to
+     * edit" feedback and zero graph/Undo mutation. Otherwise computes the
+     * transform, always syncs the Node Studio graph via [nodeGraph.mutateGraph],
+     * and — for a real clip — records exactly one timeline undo/persist entry.
+     * A null [clipId] (empty project) mutates only the active graph.
      */
     fun commitClipNodeGraph(
         clipId: String?,
@@ -255,6 +272,10 @@ class StudioStateHolder(
     ): NodeGraph {
         val clips = timeline.demoState.activeComposition().clips
         if (clipId != null && clipId !in clips) return baseGraph
+        if (clipId != null && timeline.isClipOnLockedTrack(clipId)) {
+            postStatusBanner("Unlock track to edit")
+            return baseGraph
+        }
         val updated = transform(baseGraph)
         nodeGraph.mutateGraph(baseGraph) { updated }
         if (clipId != null) {

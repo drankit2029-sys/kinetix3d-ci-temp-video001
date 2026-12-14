@@ -32,11 +32,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,6 +89,16 @@ fun ClipFxStackPanel(
             activeClipProvider(),
         )
 
+    val isLocked = targetClipId()?.let { holder.timeline.isClipOnLockedTrack(it) } == true
+
+    fun guardedMutation(block: () -> Unit) {
+        if (isLocked) {
+            holder.postStatusBanner("Unlock track to edit")
+        } else {
+            block()
+        }
+    }
+
     fun persistUpdatedGraph(status: String = "FX updated") {
         val updated = holder.nodeGraph.nodeStudioGraphState.value ?: effectiveNodeGraph
         targetClipId()?.let { clipId ->
@@ -112,6 +125,14 @@ fun ClipFxStackPanel(
     fun pasteFx() {
         val targetId = targetClipId()
         val copied = holder.copiedFxStackState.value
+        if (copied == null) {
+            holder.postStatusBanner("Nothing to paste")
+            return
+        }
+        if (targetId == null) {
+            holder.postStatusBanner("Select a clip first")
+            return
+        }
         if (targetId != null && copied != null) {
             if (holder.timeline.pasteFxToClip(targetId, copied)) {
                 val clip =
@@ -173,7 +194,9 @@ fun ClipFxStackPanel(
                             minTouchH = 48.dp,
                             role = Role.Button,
                             innerH = 10.dp,
-                        ) { onAddEffectClick() }
+                        ) {
+                            if (isLocked) holder.postStatusBanner("Unlock track to edit") else onAddEffectClick()
+                        }.alpha(if (isLocked) 0.38f else 1f)
                         .semantics { contentDescription = "+ Add Effect" },
                 contentAlignment = Alignment.Center,
             ) {
@@ -239,6 +262,7 @@ fun ClipFxStackPanel(
                 }
             StudioCollapsibleSection(
                 title = KinetixOperatorCatalog.byId(node.schemaId)?.displayName ?: node.schemaId,
+                modifier = Modifier.testTag("fx_stack_card_${node.nodeId}"),
                 initiallyExpanded = defaultExpanded,
                 statusText = if (!node.enabled) "BYPASSED" else null,
                 active = node.nodeId == selectedNodeId,
@@ -252,8 +276,10 @@ fun ClipFxStackPanel(
                                 "Enable ${KinetixOperatorCatalog.byId(node.schemaId)?.displayName ?: node.schemaId}"
                             },
                         onClick = {
-                            holder.nodeGraph.toggleBypass(effectiveNodeGraph, node.nodeId)
-                            persistUpdatedGraph("FX updated")
+                            guardedMutation {
+                                holder.nodeGraph.toggleBypass(effectiveNodeGraph, node.nodeId)
+                                persistUpdatedGraph("FX updated")
+                            }
                         },
                         minTouchTarget = 48.dp,
                         tint = if (node.enabled) colors.accentPrimary else colors.inkSecondary,
@@ -268,21 +294,26 @@ fun ClipFxStackPanel(
                         DropdownMenu(
                             expanded = moreMenuNodeId == node.nodeId,
                             onDismissRequest = { moreMenuNodeId = null },
+                            modifier = Modifier.semantics { testTagsAsResourceId = true },
                         ) {
                             DropdownMenuItem(
                                 text = { Text("Move Up", maxLines = 1) },
                                 onClick = {
                                     moreMenuNodeId = null
-                                    holder.nodeGraph.reorderEffect(effectiveNodeGraph, node.nodeId, -1)
-                                    persistUpdatedGraph("FX reordered")
+                                    guardedMutation {
+                                        holder.nodeGraph.reorderEffect(effectiveNodeGraph, node.nodeId, -1)
+                                        persistUpdatedGraph("FX reordered")
+                                    }
                                 },
                             )
                             DropdownMenuItem(
                                 text = { Text("Move Down", maxLines = 1) },
                                 onClick = {
                                     moreMenuNodeId = null
-                                    holder.nodeGraph.reorderEffect(effectiveNodeGraph, node.nodeId, 1)
-                                    persistUpdatedGraph("FX reordered")
+                                    guardedMutation {
+                                        holder.nodeGraph.reorderEffect(effectiveNodeGraph, node.nodeId, 1)
+                                        persistUpdatedGraph("FX reordered")
+                                    }
                                 },
                             )
                             DropdownMenuItem(
@@ -296,8 +327,10 @@ fun ClipFxStackPanel(
                                 text = { Text("Reset Defaults", maxLines = 1) },
                                 onClick = {
                                     moreMenuNodeId = null
-                                    holder.nodeGraph.resetNodeParams(effectiveNodeGraph, node.nodeId)
-                                    persistUpdatedGraph("FX reset")
+                                    guardedMutation {
+                                        holder.nodeGraph.resetNodeParams(effectiveNodeGraph, node.nodeId)
+                                        persistUpdatedGraph("FX reset")
+                                    }
                                 },
                             )
                             if (node.schemaId == Stage3DAndSimSchemas.GLSL_SANDBOX_ID) {
@@ -319,8 +352,10 @@ fun ClipFxStackPanel(
                                 },
                                 onClick = {
                                     moreMenuNodeId = null
-                                    holder.nodeGraph.deleteNodeRewiring(effectiveNodeGraph, node.nodeId)
-                                    persistUpdatedGraph("FX deleted")
+                                    guardedMutation {
+                                        holder.nodeGraph.deleteNodeRewiring(effectiveNodeGraph, node.nodeId)
+                                        persistUpdatedGraph("FX deleted")
+                                    }
                                 },
                             )
                         }
@@ -329,28 +364,38 @@ fun ClipFxStackPanel(
             ) {
                 OperatorInspectorPanel(
                     node = node,
-                    playheadUsProvider = { holder.playheadUsState.longValue },
+                    playheadUsProvider = { clipLocalTimeUsFor(holder, targetClipId().orEmpty()) },
                     onSelectNode = { holder.nodeGraph.selectedNodeStudioIdState.value = it },
                     onToggleBypass = { id ->
-                        holder.nodeGraph.toggleBypass(effectiveNodeGraph, id)
-                        persistUpdatedGraph("FX updated")
+                        guardedMutation {
+                            holder.nodeGraph.toggleBypass(effectiveNodeGraph, id)
+                            persistUpdatedGraph("FX updated")
+                        }
                     },
                     onDeleteNode = { id ->
-                        holder.nodeGraph.deleteNodeRewiring(effectiveNodeGraph, id)
-                        persistUpdatedGraph("FX deleted")
+                        guardedMutation {
+                            holder.nodeGraph.deleteNodeRewiring(effectiveNodeGraph, id)
+                            persistUpdatedGraph("FX deleted")
+                        }
                     },
                     onMoveNode = { id, delta ->
-                        holder.nodeGraph.reorderEffect(effectiveNodeGraph, id, delta)
-                        persistUpdatedGraph("FX reordered")
+                        guardedMutation {
+                            holder.nodeGraph.reorderEffect(effectiveNodeGraph, id, delta)
+                            persistUpdatedGraph("FX reordered")
+                        }
                     },
                     onCopyFx = { copyFx() },
                     onResetParams = { id ->
-                        holder.nodeGraph.resetNodeParams(effectiveNodeGraph, id)
-                        persistUpdatedGraph("FX reset")
+                        guardedMutation {
+                            holder.nodeGraph.resetNodeParams(effectiveNodeGraph, id)
+                            persistUpdatedGraph("FX reset")
+                        }
                     },
                     onModeChanged = { id, modeId ->
-                        holder.nodeGraph.updateNodeMode(effectiveNodeGraph, id, modeId)
-                        persistUpdatedGraph("FX updated")
+                        guardedMutation {
+                            holder.nodeGraph.updateNodeMode(effectiveNodeGraph, id, modeId)
+                            persistUpdatedGraph("FX updated")
+                        }
                     },
                     onOpenGlslEditor = {
                         holder.nodeGraph.showGlslEditorState.value = true
@@ -365,19 +410,23 @@ fun ClipFxStackPanel(
                         )
                     },
                     onCommitChannels = { nodeId, channels: Map<String, ParamChannel> ->
-                        holder.nodeGraph.updateNodeParams(effectiveNodeGraph, nodeId, channels)
-                        persistUpdatedGraph("FX updated")
-                        clearTransient()
+                        guardedMutation {
+                            holder.nodeGraph.updateNodeParams(effectiveNodeGraph, nodeId, channels)
+                            persistUpdatedGraph("FX updated")
+                            clearTransient()
+                        }
                     },
                     onToggleKeyframe = { nodeId, key, value ->
-                        holder.nodeGraph.toggleKeyframe(
-                            effectiveNodeGraph,
-                            nodeId,
-                            key,
-                            holder.playheadUsState.longValue,
-                            value,
-                        )
-                        persistUpdatedGraph("Keyframe updated")
+                        guardedMutation {
+                            holder.nodeGraph.toggleKeyframe(
+                                effectiveNodeGraph,
+                                nodeId,
+                                key,
+                                clipLocalTimeUsFor(holder, targetClipId().orEmpty()),
+                                value,
+                            )
+                            persistUpdatedGraph("Keyframe updated")
+                        }
                     },
                     onColorPickRequest = { initial, onPreview, onCommit ->
                         pickerInitial = initial
@@ -452,11 +501,7 @@ fun ClipFxStackPanel(
                 pickerPreview = null
                 clearTransient()
             },
-            onApply = { picked ->
-                commitCb(picked)
-                pickerCommit = null
-                pickerPreview = null
-            },
+            onApply = { picked -> commitCb(picked) },
             onPreview = { picked -> pickerPreview?.invoke(picked) },
             onTextInputOrModalActiveChange = { holder.textInputFocusedRawState.value = it },
         )

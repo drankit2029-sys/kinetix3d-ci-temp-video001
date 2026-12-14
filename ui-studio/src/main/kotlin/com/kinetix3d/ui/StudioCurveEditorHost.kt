@@ -85,7 +85,10 @@ internal fun StudioCurveEditorHost(
 ) {
     val mode = holder.graphEditorModeState.value
     val clipId = holder.selectedClipIdState.value ?: activeClipProvider()?.clipId ?: ""
-    val clip = holder.timeline.demoState.activeComposition().clips[clipId]
+    val clip =
+        holder.timeline.demoState
+            .activeComposition()
+            .clips[clipId]
     val clipDurationUs = clip?.durationUs ?: 1_000_000L
     // Audio clips only surface audio/clip channels, never borrowed video FX ones.
     val curveNodeGraph = if (clip?.payload is AudioClipPayload) null else effectiveNodeGraph
@@ -102,12 +105,21 @@ internal fun StudioCurveEditorHost(
     val validSelectedParam =
         selectedParam?.takeIf { param ->
             when (param.kind) {
-                CurveTargetKind.TRANSFORM_CHANNEL ->
+                CurveTargetKind.TRANSFORM_CHANNEL -> {
                     clip != null && param.nodeId == clip.clipId &&
-                        holder.timeline.demoState.activeComposition().clips.containsKey(param.nodeId)
-                CurveTargetKind.NODE_PARAM ->
+                        holder.timeline.demoState
+                            .activeComposition()
+                            .clips
+                            .containsKey(param.nodeId)
+                }
+
+                CurveTargetKind.NODE_PARAM -> {
                     curveNodeGraph != null && curveNodeGraph.nodes.containsKey(param.nodeId)
-                CurveTargetKind.AUDIO_CHANNEL, CurveTargetKind.SPEED_CHANNEL -> clip != null
+                }
+
+                CurveTargetKind.AUDIO_CHANNEL, CurveTargetKind.SPEED_CHANNEL -> {
+                    clip != null
+                }
             }
         }
     // Auto-select only on clip switch / stale target; never key on selectedParam so a
@@ -159,32 +171,42 @@ internal fun StudioCurveEditorHost(
             )
     val resolvedValueCurve =
         when (effectiveSelectedParam?.kind) {
-            CurveTargetKind.TRANSFORM_CHANNEL ->
+            CurveTargetKind.TRANSFORM_CHANNEL -> {
                 CurveGraphBinding.resolveTransformCurve(
                     transform = clip?.transform ?: TransformBlock(),
                     channelKey = effectiveSelectedParam.paramKey,
                     clipDurationUs = clipDurationUs,
                 )
-            CurveTargetKind.NODE_PARAM ->
+            }
+
+            CurveTargetKind.NODE_PARAM -> {
                 CurveGraphBinding.resolveValueCurve(
                     curveNodeGraph ?: effectiveNodeGraph,
                     effectiveSelectedParam,
                     clipDurationUs,
                 )
-            CurveTargetKind.AUDIO_CHANNEL ->
+            }
+
+            CurveTargetKind.AUDIO_CHANNEL -> {
                 CurveGraphBinding.resolveAudioCurve(
                     clip?.audio ?: ClipAudioSpec(),
                     effectiveSelectedParam.paramKey,
                     clipDurationUs,
                 )
-            CurveTargetKind.SPEED_CHANNEL -> clip?.let { CurveGraphBinding.resolveSpeedCurve(it) } ?: resolvedSpeedCurve
-            null ->
+            }
+
+            CurveTargetKind.SPEED_CHANNEL -> {
+                clip?.let { CurveGraphBinding.resolveSpeedCurve(it) } ?: resolvedSpeedCurve
+            }
+
+            null -> {
                 KeyframeCurve(
                     listOf(
                         Keyframe(0L, 0f, com.kinetix3d.model.Easing.Linear),
                         Keyframe(clipDurationUs.coerceAtLeast(1_000_000L), 0f, com.kinetix3d.model.Easing.Linear),
                     ),
                 )
+            }
         }
     val selectedParamIdentity = effectiveSelectedParam?.let { Triple(it.kind, it.nodeId, it.paramKey) }
     var selectedSegmentIndex by remember(selectedParamIdentity, clip?.clipId, mode) { mutableIntStateOf(0) }
@@ -237,16 +259,23 @@ internal fun StudioCurveEditorHost(
             return false
         }
         when (param.kind) {
-            CurveTargetKind.TRANSFORM_CHANNEL ->
+            CurveTargetKind.TRANSFORM_CHANNEL -> {
                 holder.timeline.updateClipTransformCurve(param.nodeId, param.paramKey, finalCurve)
+            }
+
             CurveTargetKind.NODE_PARAM -> {
                 val updatedGraph = CurveGraphBinding.commitValueCurve(effectiveNodeGraph, param, finalCurve)
                 holder.nodeGraph.applyPreset(updatedGraph)
                 holder.timeline.updateClipNodeGraph(targetId, updatedGraph, "Value curve saved")
             }
-            CurveTargetKind.AUDIO_CHANNEL ->
+
+            CurveTargetKind.AUDIO_CHANNEL -> {
                 holder.timeline.updateClipAudioCurve(param.nodeId, param.paramKey, finalCurve)
-            CurveTargetKind.SPEED_CHANNEL -> holder.timeline.updateClipSpeedCurve(param.nodeId, finalCurve)
+            }
+
+            CurveTargetKind.SPEED_CHANNEL -> {
+                holder.timeline.updateClipSpeedCurve(param.nodeId, finalCurve)
+            }
         }
         runCatching {
             Log.i(
@@ -500,8 +529,10 @@ internal fun StudioCurveEditorHost(
         canCopyCurve = canCopyCurve,
         canPasteCurve = canPasteCurve,
         onResetSpeedToConstant =
-            if ((mode == GraphEditorMode.VELOCITY ||
-                    (effectiveSelectedParam?.kind == CurveTargetKind.SPEED_CHANNEL && !isFilteredEmpty)) &&
+            if ((
+                    mode == GraphEditorMode.VELOCITY ||
+                        (effectiveSelectedParam?.kind == CurveTargetKind.SPEED_CHANNEL && !isFilteredEmpty)
+                ) &&
                 clip != null
             ) {
                 {
@@ -522,18 +553,23 @@ internal fun StudioCurveEditorHost(
                 isFilteredEmpty && allParamOptions.isNotEmpty() -> {
                     "No keyframes on this clip yet. Switch to All Keyframes to select a channel and add keyframes."
                 }
+
                 mode == GraphEditorMode.VALUE && paramOptions.isEmpty() -> {
                     "Add an FX to animate value curves."
                 }
+
                 mode == GraphEditorMode.VALUE && effectiveSelectedParam == null -> {
                     "Select a parameter to edit its curve."
                 }
+
                 mode == GraphEditorMode.VELOCITY && clip == null -> {
                     "Select a clip to edit its speed curve."
                 }
+
                 displayCurve.keyframes.isEmpty() -> {
                     "No keyframes on this curve yet. Tap + Key to add one."
                 }
+
                 else -> {
                     null
                 }
@@ -644,6 +680,16 @@ internal fun StudioTimelinePanel(
 ) {
     val timeline = holder.timeline
     val context = LocalContext.current
+    val portraitInspector =
+        formFactor == StudioFormFactor.COMPACT_PORTRAIT || formFactor == StudioFormFactor.STANDARD_PORTRAIT
+    val openInspectorPill: (Int) -> Unit = { pill ->
+        holder.inspectorHalfSheetTabState.intValue = pill
+        if (portraitInspector) {
+            holder.showInspectorHalfSheetState.value = true
+        } else {
+            holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.INSPECTOR_FX)
+        }
+    }
     val selectedNode =
         holder.selectedClipIdState.value?.let {
             timeline.demoState.activeComposition().clips[it]
@@ -784,21 +830,15 @@ internal fun StudioTimelinePanel(
         filmstripCache = filmstripCache,
         filmstripRevisionProvider = filmstripRevisionProvider,
         clipSourcePaths = clipSourcePaths,
-        onOpenTransform = {
-            holder.showTrackpadSheetState.value = true
-        },
+        onOpenTransform = { openInspectorPill(1) },
         onOpenCurve = {
             holder.sidePanelTabState.intValue = CURVE_TAB
             holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.CURVE_EDITOR)
         },
-        onOpenMask = {
-            holder.sidePanelTabState.intValue = MASK_TAB
-            holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.INSPECTOR_FX)
-        },
-        onOpenFx = {
-            holder.sidePanelTabState.intValue = 0
-            holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.INSPECTOR_FX)
-        },
+        onOpenMask = { openInspectorPill(2) },
+        onOpenFx = { openInspectorPill(0) },
+        onOpenColor = { openInspectorPill(2) },
+        onOpenNodeStudio = { holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.NODE_STUDIO) },
         onImportMedia = { holder.showMediaState.value = true },
         onAddTrack = { timeline.addTrack(it) },
         rippleMode = holder.rippleModeState.value,
@@ -852,11 +892,22 @@ internal fun StudioTimelinePanel(
         },
         onDeleteTrack = { trackId ->
             when {
-                timeline.isTrackLocked(trackId) -> holder.postStatusBanner("Unlock track to delete")
-                timeline.demoState.activeComposition().tracks.size <= 1 ->
+                timeline.isTrackLocked(trackId) -> {
+                    holder.postStatusBanner("Unlock track to delete")
+                }
+
+                timeline.demoState
+                    .activeComposition()
+                    .tracks.size <= 1 -> {
                     holder.postStatusBanner("Cannot delete the last track")
+                }
+
                 timeline.deleteTrack(trackId) -> {
-                    val maxUs = timeline.demoState.activeComposition().durationUs().coerceAtLeast(0L)
+                    val maxUs =
+                        timeline.demoState
+                            .activeComposition()
+                            .durationUs()
+                            .coerceAtLeast(0L)
                     if (holder.playheadUsState.longValue > maxUs) {
                         holder.playback.onPlayheadChange(maxUs)
                     }
