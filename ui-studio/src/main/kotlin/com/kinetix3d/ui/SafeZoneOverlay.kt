@@ -86,7 +86,13 @@ object SafeZoneMath {
                     preset = preset,
                     primarySafeRect = primary,
                     bottomBlockedRect = NormalizedRect(left = 0.0f, top = primary.bottom, right = 1.0f, bottom = 1.0f),
-                    rightBlockedRect = NormalizedRect(left = primary.right, top = 0.0f, right = 1.0f, bottom = 1.0f),
+                    rightBlockedRect =
+                        NormalizedRect(
+                            left = primary.right,
+                            top = 0.0f,
+                            right = 1.0f,
+                            bottom = primary.bottom,
+                        ),
                 )
             }
 
@@ -96,7 +102,13 @@ object SafeZoneMath {
                     preset = preset,
                     primarySafeRect = primary,
                     bottomBlockedRect = NormalizedRect(left = 0.0f, top = primary.bottom, right = 1.0f, bottom = 1.0f),
-                    rightBlockedRect = NormalizedRect(left = primary.right, top = 0.0f, right = 1.0f, bottom = 1.0f),
+                    rightBlockedRect =
+                        NormalizedRect(
+                            left = primary.right,
+                            top = 0.0f,
+                            right = 1.0f,
+                            bottom = primary.bottom,
+                        ),
                 )
             }
 
@@ -149,11 +161,6 @@ fun SafeZoneOverlay(
         if (hasRect) {
             val rect = compositionRect!!
             val offsetPx = with(density) { IntOffset(rect.left.toInt(), rect.top.toInt()) }
-            val sizePx =
-                with(density) {
-                    androidx.compose.ui.unit
-                        .IntSize(rect.width.toInt(), rect.height.toInt())
-                }
             Box(
                 modifier =
                     Modifier

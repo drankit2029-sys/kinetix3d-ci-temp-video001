@@ -2,6 +2,10 @@ package com.kinetix3d.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import com.kinetix3d.model.OverrideKey
+import com.kinetix3d.model.TransformBlock
+import com.kinetix3d.model.TransientOverrideMap
+import com.kinetix3d.model.Vec3
 import com.kinetix3d.render.ClipTransformMath
 import com.kinetix3d.render.ResolvedClipTransform
 import kotlin.math.abs
@@ -128,5 +132,157 @@ class ViewportGizmoMathTest {
         val ok = holder.timeline.commitPolygonContour(clipId, shape)
         assertTrue(!ok)
         assertEquals(beforeUndo, holder.timeline.undoStack.size)
+    }
+
+    // ---------------- TASK-013A WS-2 §2.1 pure-JVM math ----------------
+
+    @Test
+    fun computeGizmoBaseScale_nonCompoundingWithNonUnitScaleZ() {
+        val targetId = "gizmo-clip"
+        // Clip has base.scale.z = 2, so resolveTransform already reports scaleX = 2 * baseX.
+        val base = TransformBlock(scale = Vec3(1f, 1f, 2f))
+        val nsx = computeGizmoBaseScale(resolvedScale = 2f, scaleZ = 2f, factor = 1f)
+        val nsy = computeGizmoBaseScale(resolvedScale = 2f, scaleZ = 2f, factor = 1f)
+        assertEquals(1f, nsx, 1e-4f)
+        assertEquals(1f, nsy, 1e-4f)
+        val overrides =
+            TransientOverrideMap.of(
+                mapOf(
+                    OverrideKey(targetId, ClipTransformMath.PROP_SCALE_X) to nsx,
+                    OverrideKey(targetId, ClipTransformMath.PROP_SCALE_Y) to nsy,
+                ),
+            )
+        val resolved = ClipTransformMath.resolveTransform(base, overrides, targetId)
+        assertEquals(2f, resolved.scaleX, 1e-4f) // 1 * scaleZ 2, never 4 (compounded)
+        assertEquals(2f, resolved.scaleY, 1e-4f)
+        val committed = ClipTransformMath.applyCommittedOverrides(base, overrides, targetId)
+        assertEquals(Vec3(1f, 1f, 2f), committed.scale)
+
+        // factor 1.5: base 1 -> 1.5, effective 3.0, scale.z preserved at 2.
+        val nsx15 = computeGizmoBaseScale(resolvedScale = 2f, scaleZ = 2f, factor = 1.5f)
+        assertEquals(1.5f, nsx15, 1e-4f)
+        val overrides15 =
+            TransientOverrideMap.of(
+                mapOf(
+                    OverrideKey(targetId, ClipTransformMath.PROP_SCALE_X) to nsx15,
+                    OverrideKey(targetId, ClipTransformMath.PROP_SCALE_Y) to nsx15,
+                ),
+            )
+        val resolved15 = ClipTransformMath.resolveTransform(base, overrides15, targetId)
+        assertEquals(3f, resolved15.scaleX, 1e-4f)
+        val committed15 = ClipTransformMath.applyCommittedOverrides(base, overrides15, targetId)
+        assertEquals(Vec3(1.5f, 1.5f, 2f), committed15.scale)
+        // degenerate inputs stay safe
+        assertEquals(1f, computeGizmoBaseScale(Float.NaN, Float.NaN, Float.NaN), 1e-4f)
+    }
+
+    @Test
+    fun screenRotationDelta_clockwiseScreenDragYieldsNegativeGlAngle() {
+        // Compose screen space is Y-down: an increasing atan2 angle is a clockwise drag,
+        // which must map to a negative GL (Y-up, CCW-positive) rotation delta.
+        val delta = computeScreenRotationDeltaDeg(0f, (Math.PI / 4).toFloat())
+        assertEquals(-45f, delta, 1e-3f)
+        assertTrue(delta < 0f)
+    }
+
+    @Test
+    fun screenRotationDelta_counterClockwiseScreenDragYieldsPositiveGlAngle() {
+        val delta = computeScreenRotationDeltaDeg(0f, (-Math.PI / 4).toFloat())
+        assertEquals(45f, delta, 1e-3f)
+        assertTrue(delta > 0f)
+    }
+
+    @Test
+    fun screenRotationDelta_wrapsSmoothlyAcrossPiSeam() {
+        val start = (Math.PI - 0.05).toFloat()
+        val now = (-Math.PI + 0.05).toFloat()
+        val wrapped = computeScreenRotationDeltaDeg(start, now)
+        val reference = computeScreenRotationDeltaDeg(0f, 0.1f)
+        assertEquals(reference, wrapped, 1e-3f)
+        assertTrue(abs(wrapped) < 180f, "seam delta stays short-way: $wrapped")
+        val justBefore = computeScreenRotationDeltaDeg(start, (-Math.PI + 0.06).toFloat())
+        val justAfter = computeScreenRotationDeltaDeg(start, (-Math.PI + 0.04).toFloat())
+        assertTrue(abs(justBefore - justAfter) < 1.5f, "continuous across seam")
+    }
+
+    @Test
+    fun screenRotationDelta_nonFiniteAnglesReturnZero() {
+        val nonFinite = listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)
+        for (bad in nonFinite) {
+            assertEquals(0f, computeScreenRotationDeltaDeg(bad, 0f))
+            assertEquals(0f, computeScreenRotationDeltaDeg(0f, bad))
+            assertEquals(0f, computeScreenRotationDeltaDeg(bad, bad))
+        }
+    }
+
+    @Test
+    fun cumulativePositionSnap_snapsWithinRadiusAndEmitsAxisLock() {
+        val (x, y, lock) =
+            applyCumulativePositionSnap(
+                startPosX = 0.01f,
+                startPosY = 0.2f,
+                totalDxPx = 0f,
+                totalDyPx = 0f,
+                compWidthPx = 1000f,
+                compHeightPx = 1000f,
+            )
+        assertEquals(0f, x, 1e-4f)
+        assertEquals(0.2f, y, 1e-4f)
+        assertEquals(AxisLock.LOCKED_Y, lock)
+        // Center-only condition: a rule-of-thirds snap (±1/6) never raises the axis guide.
+        val (thirdX, _, thirdLock) =
+            applyCumulativePositionSnap(
+                startPosX = 1f / 6f,
+                startPosY = 0.2f,
+                totalDxPx = 0f,
+                totalDyPx = 0f,
+                compWidthPx = 1000f,
+                compHeightPx = 1000f,
+            )
+        assertEquals(1f / 6f, thirdX, 1e-4f)
+        assertEquals(AxisLock.NONE, thirdLock)
+        // Locked X when only posY is centered.
+        val (_, _, lockX) =
+            applyCumulativePositionSnap(
+                startPosX = 0.2f,
+                startPosY = -0.02f,
+                totalDxPx = 0f,
+                totalDyPx = 0f,
+                compWidthPx = 1000f,
+                compHeightPx = 1000f,
+            )
+        assertEquals(AxisLock.LOCKED_X, lockX)
+    }
+
+    @Test
+    fun cumulativePositionSnap_escapesSnapLineOnContinuedSmallIncrements() {
+        // Each 4px increment is 0.004 normalized: individually inside the 0.025 snap
+        // radius, so reading back the snapped position would never escape.
+        var totalDx = 0f
+        repeat(6) {
+            totalDx += 4f
+            val (_, _, lock) = applyCumulativePositionSnap(0f, 0.2f, totalDx, 0f, 1000f, 1000f)
+            assertEquals(AxisLock.LOCKED_Y, lock, "still snapped at ${totalDx}px")
+        }
+        totalDx += 4f // 28px total = 0.028 > 0.025
+        val (x, _, lock) = applyCumulativePositionSnap(0f, 0.2f, totalDx, 0f, 1000f, 1000f)
+        assertEquals(0.028f, x, 1e-4f)
+        assertEquals(AxisLock.NONE, lock)
+    }
+
+    @Test
+    fun cumulativePositionSnap_zeroCompRectReturnsStartUnchanged() {
+        val (x, y, lock) =
+            applyCumulativePositionSnap(
+                startPosX = 0.3f,
+                startPosY = -0.4f,
+                totalDxPx = 250f,
+                totalDyPx = -250f,
+                compWidthPx = 0f,
+                compHeightPx = 0f,
+            )
+        assertEquals(0.3f, x, 1e-4f)
+        assertEquals(-0.4f, y, 1e-4f)
+        assertEquals(AxisLock.NONE, lock)
     }
 }

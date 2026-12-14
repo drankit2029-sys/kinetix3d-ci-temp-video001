@@ -18,11 +18,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateRotation
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,6 +101,8 @@ import com.kinetix3d.model.TransformBlock
 import com.kinetix3d.model.TransientOverrideMap
 import com.kinetix3d.model.displayName
 import com.kinetix3d.platform.api.ThermalStatus
+import com.kinetix3d.render.ClipTimeRemapEvaluator
+import com.kinetix3d.render.ClipTransformMath
 import com.kinetix3d.render.KinetixRenderView
 import com.kinetix3d.render.LoupeSpec
 import com.kinetix3d.render.OnionSkinConfig
@@ -211,7 +209,6 @@ internal fun StudioViewportContainer(
     val loupeActive = holder.loupeActiveState.value
     val loupeAnchorPx = holder.loupeAnchorPxState.value
     val loupeContainerSize = holder.loupeContainerSizeState.value
-    val previewAxisLock = holder.previewAxisLockState.value
     val transientMutationManager = holder.nodeGraph.transientMutationManager
     val density = androidx.compose.ui.platform.LocalDensity.current.density
     val viewportWidth = (previewBounds.width / density).dp
@@ -439,7 +436,7 @@ internal fun StudioViewportContainer(
         // Layer-1 matchParentSize overlays above AndroidView (Layer 2 reserved for FullscreenExitOverlay)
         if (previewVisibleState.value) {
             MagneticAxisGuide(
-                axisLock = previewAxisLock,
+                axisLockProvider = { holder.previewAxisLockState.value },
                 modifier = Modifier.matchParentSize(),
                 compositionRect = compositionRect,
             )
@@ -710,6 +707,10 @@ internal fun StudioViewportContainer(
         if (viewerSplitVisible) {
             ViewerSplitOverlay(
                 modifier = Modifier.matchParentSize(),
+                initialFraction =
+                    remember(viewerSplitVisible) {
+                        Snapshot.withoutReadObservation { holder.splitFractionState.floatValue }
+                    },
                 onSplitFractionChanged = { fraction ->
                     holder.splitFractionState.floatValue = fraction
                     // imperative forward; KinetixRecomp==0
@@ -751,6 +752,10 @@ internal fun StudioViewportContainer(
                         }
                     },
                     allowAnchorDrag = holder.activeTrackpadModeState.value == OmniTrackpadMode.PIVOT,
+                    onTransientOverridesChanged = { overrides ->
+                        holder.renderViewState.value?.setTransientOverrides(overrides)
+                    },
+                    onAxisLockChanged = { lock -> holder.previewAxisLockState.value = lock },
                     rightEdgeSashExclusionPx =
                         if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE) {
                             with(LocalDensity.current) { 24.dp.toPx() }
@@ -779,7 +784,23 @@ internal fun StudioViewportContainer(
                                 )
                             holder.timeline.applyEdit(updatedState)
                             holder.timeline.onPersist(updatedState, "clip transform saved")
-                            runCatching { Log.i("KinetixWorkflow", "event=transform_commit clipId=$gizmoClipId") }
+                            val resolvedCommitted =
+                                ClipTransformMath.resolveTransform(
+                                    updatedTransform,
+                                    TransientOverrideMap.EMPTY,
+                                    gizmoClipId,
+                                    clipLocalUs,
+                                )
+                            runCatching {
+                                Log.i(
+                                    "KinetixWorkflow",
+                                    "event=transform_commit clipId=$gizmoClipId " +
+                                        "posX=${updatedTransform.position.x} " +
+                                        "posY=${updatedTransform.position.y} " +
+                                        "scaleX=${updatedTransform.scale.x} " +
+                                        "rotDeg=${resolvedCommitted.rotationZDeg}",
+                                )
+                            }
                         }
                         holder.renderViewState.value?.setTransientOverrides(TransientOverrideMap.EMPTY)
                     },
@@ -973,13 +994,15 @@ private fun CalibratedViewportGrid(modifier: Modifier = Modifier) {
 /** Cyan `#22D3EE` magnetic axis guide rendered inside Layer-1's `(w, h)` preview Box. */
 @Composable
 private fun MagneticAxisGuide(
-    axisLock: AxisLock,
+    axisLockProvider: () -> AxisLock,
     modifier: Modifier = Modifier,
     compositionRect: Rect? = null,
 ) {
-    if (axisLock == AxisLock.NONE) return
     val colors = LocalKinetixColors.current
     Canvas(modifier = modifier) {
+        // Draw-phase read only: snap entry/exit never recomposes the viewport root.
+        val axisLock = axisLockProvider()
+        if (axisLock == AxisLock.NONE) return@Canvas
         val w = size.width
         val h = size.height
         val left = compositionRect?.left ?: 0f
@@ -1846,7 +1869,16 @@ private fun FloatingViewportHud(
             shape = CircleShape,
             containerColor = colors.ctaBackground,
             contentDescription = if (isPlaying) "Pause" else "Play",
-            onClick = { holder.playback.isPlayingState.value = !holder.playback.isPlayingState.value },
+            onClick = {
+                val willPlay = !holder.playback.isPlayingState.value
+                if (willPlay &&
+                    holder.playback.clock.durationUs > 0L &&
+                    holder.playheadUsState.longValue >= holder.playback.clock.durationUs
+                ) {
+                    holder.playback.onPlayheadChange(0L)
+                }
+                holder.playback.isPlayingState.value = willPlay
+            },
             minTouchWidth = 48.dp,
             minTouchHeight = 48.dp,
             visualHeight = 30.dp,
@@ -2191,10 +2223,14 @@ internal fun StudioRenderViewEffects(
         val view = renderView ?: return@LaunchedEffect
         snapshotFlow {
             val pts = playheadUsState.longValue
+            val overlayClipNode =
+                currentOverlayClipProvider()?.let { uiClip ->
+                    holder.timeline.demoState
+                        .activeComposition()
+                        .clips[uiClip.id]
+                }
             val overlayPts =
-                currentOverlayClipProvider()?.let { clip ->
-                    clip.sourceInUs + (pts - clip.startUs)
-                } ?: 0L
+                overlayClipNode?.let { ClipTimeRemapEvaluator.evaluateSourcePtsUs(it, pts) } ?: 0L
             PlaybackPushState(pts, overlayPts, holder.playback.isPlayingState.value)
         }.collect { state ->
             view.setPlaybackState(state.playheadUs, state.overlayPtsUs, state.playing)
