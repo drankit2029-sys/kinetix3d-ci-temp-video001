@@ -225,6 +225,8 @@ internal fun dismissAllModals(holder: StudioStateHolder) {
     holder.showPermissionsHubState.value = false
     holder.showOssLicensesState.value = false
     holder.showSaveWorkspacePresetDialogState.value = false
+    holder.showTrackpadSheetState.value = false
+    holder.bspController.exitSplitMode()
 }
 
 @Composable
@@ -281,9 +283,13 @@ internal fun StudioDebugAutomationEffect(
             intent.getStringExtra("kinetix_bsp_swap")?.let { spec ->
                 val parts = spec.split(":", limit = 2)
                 if (parts.size == 2) {
-                    WorkspacePaneType.entries
-                        .firstOrNull { it.name == parts[1] }
-                        ?.let { controller.swapPaneType(parts[0], it) }
+                    val requestedType =
+                        if (parts[1] == "STAGE_3D_GLSL") {
+                            WorkspacePaneType.INSPECTOR_FX
+                        } else {
+                            WorkspacePaneType.entries.firstOrNull { it.name == parts[1] }
+                        }
+                    requestedType?.let { controller.swapPaneType(parts[0], it) }
                 }
             }
             intent.getStringExtra("kinetix_bsp_ratio")?.let { spec ->
@@ -302,6 +308,9 @@ internal fun StudioDebugAutomationEffect(
             }
             if (intent.getBooleanExtra("kinetix_bsp_join", false)) {
                 controller.focusedPaneIdState.value?.let { controller.joinPane(it) }
+            }
+            if (intent.getBooleanExtra("kinetix_bsp_split_mode", false)) {
+                controller.enterSplitMode()
             }
             intent.getStringExtra("kinetix_debug_lower_deck")?.let { deck ->
                 val pane =
@@ -358,7 +367,7 @@ internal fun StudioDebugAutomationEffect(
             dismissAllModals(holder)
         }
         cfg.simulateThermalLevel?.let { holder.thermalOverrideForDebugState.value = it }
-        cfg.sidePanelTab?.let { holder.sidePanelTabState.intValue = it.coerceIn(0, AUDIO_TAB) }
+        cfg.sidePanelTab?.let { holder.sidePanelTabState.intValue = it.coerceIn(0, STAGE_3D_GLSL_TAB) }
         if (cfg.openProjects) {
             holder.showProjectsState.value = true
         }
@@ -428,8 +437,7 @@ internal fun StudioDebugAutomationEffect(
             holder.playback.isPlayingState.value = true
         }
         if (cfg.openTrackpad) {
-            holder.sidePanelTabState.intValue = TRACKPAD_TAB
-            holder.lowerDeckTabState.intValue = LOWER_DECK_TRACKPAD
+            holder.showTrackpadSheetState.value = true
         }
         if (cfg.openGraphEditor) {
             if (holder.viewportOverlayModeState.value == ViewportOverlayMode.POLYGON_PEN) {
@@ -844,6 +852,11 @@ internal fun Modifier.studioKeyboardShortcuts(
     val timeline = holder.timeline
     return onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        // TASK-013B §1.4: Escape exits Interactive Split Mode before the modal gate.
+        if (event.key == Key.Escape && holder.bspController.splitModeActiveState.value) {
+            holder.bspController.exitSplitMode()
+            return@onPreviewKeyEvent true
+        }
         val hasModalDialog =
             holder.tagAssetIdState.value != null ||
                 holder.showSettingsState.value ||
@@ -854,6 +867,8 @@ internal fun Modifier.studioKeyboardShortcuts(
                 holder.showEqState.value ||
                 holder.showPortraitSheetState.value ||
                 holder.precisionPillActiveState.value ||
+                holder.bspController.splitModeActiveState.value ||
+                holder.showTrackpadSheetState.value ||
                 // Phase 5D: operator search sheet + preset manager suppress hw keys
                 holder.showOperatorSearchState.value ||
                 holder.operatorSearchActiveState.value ||
