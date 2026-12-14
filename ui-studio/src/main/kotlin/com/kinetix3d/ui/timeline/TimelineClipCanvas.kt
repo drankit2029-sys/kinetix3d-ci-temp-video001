@@ -15,13 +15,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +51,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -72,6 +79,7 @@ import kotlin.math.abs
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val ClipLabelMinWidthDp = 36f
 
@@ -122,9 +130,11 @@ internal fun TimelineClipCanvas(
     onTrimCommit: (clipId: String, newInUs: Long, newOutUs: Long) -> Unit = { _, _, _ -> },
     onMoveCommit: (clipId: String, newStartUs: Long) -> Unit = { _, _ -> },
     onMoveToTrackCommit: ((clipId: String, targetTrackId: String, newStartUs: Long) -> Unit)? = null,
+    onOpenNodeStudio: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalKinetixColors.current
+    var longPressClipId by remember { mutableStateOf<String?>(null) }
     val localDensity = LocalDensity.current
     val fontScale = localDensity.fontScale
     val trackHeightPx = with(localDensity) { trackHeight.toPx() }
@@ -166,9 +176,10 @@ internal fun TimelineClipCanvas(
                     }
                 }
         }
+    Box(modifier = modifier) {
     Canvas(
         modifier =
-            modifier
+            Modifier
                 .fillMaxWidth()
                 .height(trackHeight * project.tracks.size)
                 .graphicsLayer {}
@@ -232,15 +243,32 @@ internal fun TimelineClipCanvas(
                         }
                         onSelectClip(hitClip.id)
                         val slop = viewConfiguration.touchSlop
+                        val longPressMs = viewConfiguration.longPressTimeoutMillis
                         var totalDx = 0f
                         var dragged = false
+                        var longPressed = false
                         while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            val remainingMs = longPressMs - (android.os.SystemClock.uptimeMillis() - down.uptimeMillis)
+                            val event =
+                                if (!dragged && remainingMs > 0L) {
+                                    withTimeoutOrNull(remainingMs) { awaitPointerEvent() }
+                                } else {
+                                    awaitPointerEvent()
+                                }
+                            if (event == null) {
+                                if (!dragged && abs(totalDx) <= slop) {
+                                    longPressed = true
+                                    longPressClipId = hitClip.id
+                                }
+                                break
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) break
                             change.consume()
                             totalDx += change.positionChange().x
                             if (!dragged && abs(totalDx) > slop) dragged = true
                         }
+                        if (longPressed) return@awaitEachGesture
                         if (!dragged || timelineWidthPx <= 0f || durationUs <= 0L) return@awaitEachGesture
                         val deltaUs = (totalDx / timelineWidthPx * durationUs).roundToLong()
                         if (deltaUs == 0L) return@awaitEachGesture
@@ -382,6 +410,21 @@ internal fun TimelineClipCanvas(
                 }
             }
         }
+    }
+    DropdownMenu(
+        expanded = longPressClipId != null,
+        onDismissRequest = { longPressClipId = null },
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
+    ) {
+        DropdownMenuItem(
+            text = { Text("Open in Node Comp", maxLines = 1) },
+            onClick = {
+                longPressClipId = null
+                onOpenNodeStudio()
+            },
+            modifier = Modifier.heightIn(min = 44.dp).testTag("clip_long_press_open_node_comp"),
+        )
+    }
     }
 }
 

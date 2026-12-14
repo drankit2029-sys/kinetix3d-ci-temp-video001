@@ -19,8 +19,10 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -111,7 +113,7 @@ internal fun BspSplitModeOverlay(
     val formFactor = controller.formFactorState.value
     val cancelHeight =
         when (formFactor) {
-            WorkspaceFormFactor.PHONE_LANDSCAPE -> 36.dp
+            WorkspaceFormFactor.PHONE_LANDSCAPE -> 44.dp
             WorkspaceFormFactor.COMPACT_PORTRAIT -> 44.dp
             else -> 48.dp
         }
@@ -285,12 +287,22 @@ internal fun BspSplitModeOverlay(
             }
         }
         // Floating focusable status pill with TalkBack split actions + Cancel.
+        // BottomCenter keeps it clear of the Viewport header chip.
+        val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
         Row(
             modifier =
                 Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 12.dp, start = 12.dp, end = 12.dp)
-                    .background(
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        bottom =
+                            if (navBarBottomPx > 0) {
+                                16.dp + with(density) { navBarBottomPx.toDp() }
+                            } else {
+                                16.dp
+                            },
+                        start = 12.dp,
+                        end = 12.dp,
+                    ).background(
                         colors.surfaceElevated,
                         RoundedCornerShape(StudioShapeTokens.radiusPill),
                     ).padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),

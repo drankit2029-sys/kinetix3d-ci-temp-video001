@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +42,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
@@ -129,7 +133,15 @@ import com.kinetix3d.render.KinetixRenderView
 import com.kinetix3d.render.LoupeSpec
 import com.kinetix3d.render.OnionSkinConfig
 import com.kinetix3d.render.demoClipGraph
-import com.kinetix3d.ui.state.StatusBannerEvent
+import com.kinetix3d.ui.inspector.InspectorBspHeaderActions
+import com.kinetix3d.ui.inspector.InspectorFxRootPanel
+import com.kinetix3d.ui.inspector.InspectorHalfSheetHost
+import com.kinetix3d.ui.inspector.InspectorHalfSheetMount
+import com.kinetix3d.ui.inspector.InspectorPillStrip
+import com.kinetix3d.ui.inspector.InspectorPinToggle
+import com.kinetix3d.ui.inspector.NodeInspectorPanelFor
+import com.kinetix3d.ui.inspector.StudioMediaPoolSlot
+import com.kinetix3d.ui.inspector.ViewportPaneSwitcherSlot
 import com.kinetix3d.ui.state.StudioPreferencesStore
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.KinetixTheme
@@ -1175,6 +1187,16 @@ fun KinetixStudioApp(
                 }
             }
     }
+
+    fun guardNodeStudioMutation(block: () -> Unit) {
+        val targetId =
+            resolveFxTargetClipId(timeline.demoState, holder.selectedClipIdState.value, activeClipProvider())
+        if (targetId != null && timeline.isClipOnLockedTrack(targetId)) {
+            holder.postStatusBanner("Unlock track to edit")
+        } else {
+            block()
+        }
+    }
     var portraitInspectorNodeId by remember { mutableStateOf<String?>(null) }
     val previewRectHolder = remember { mutableStateOf<IntArray?>(null) }
 
@@ -1207,21 +1229,25 @@ fun KinetixStudioApp(
                         holder.selectedClipIdState.value,
                         latestActiveClipProvider(),
                     )
-                if (targetId != null) {
-                    holder.timeline.updateClipNodeGraph(
-                        targetId,
-                        importedGraph,
-                        "Imported preset: ${payload.title}",
+                if (targetId != null && holder.timeline.isClipOnLockedTrack(targetId)) {
+                    holder.postStatusBanner("Unlock track to edit")
+                } else {
+                    if (targetId != null) {
+                        holder.timeline.updateClipNodeGraph(
+                            targetId,
+                            importedGraph,
+                            "Imported preset: ${payload.title}",
+                        )
+                    }
+                    latestNodeGraph.nodeStudioGraphState.value = importedGraph
+                    resyncGlbAndAiState(importedGraph, clearStatusMessages = true)
+                    holder.postStatusBanner("Imported preset: ${payload.title}")
+                    Log.i(
+                        "KinetixWorkflow",
+                        "deep_link_preset_imported title=${payload.title} nodes=${payload.nodes.size} " +
+                            "undoBefore=$undoBefore undoDepth=${holder.timeline.undoStack.size}",
                     )
                 }
-                latestNodeGraph.nodeStudioGraphState.value = importedGraph
-                resyncGlbAndAiState(importedGraph, clearStatusMessages = true)
-                holder.postStatusBanner("Imported preset: ${payload.title}")
-                Log.i(
-                    "KinetixWorkflow",
-                    "deep_link_preset_imported title=${payload.title} nodes=${payload.nodes.size} " +
-                        "undoBefore=$undoBefore undoDepth=${holder.timeline.undoStack.size}",
-                )
             }
             latestConsumeDeepLink()
         }
@@ -1320,7 +1346,7 @@ fun KinetixStudioApp(
                     .fillMaxSize()
                     .semantics { testTagsAsResourceId = true },
             containerColor = LocalKinetixColors.current.canvas,
-            contentWindowInsets = WindowInsets.safeDrawing,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { innerPadding ->
             // studioFormFactorState is updated by SideEffect next to studioLayoutModeState.
             val studioFormFactorState =
@@ -1329,13 +1355,31 @@ fun KinetixStudioApp(
                         classifyStudioFormFactor(configuration.screenWidthDp, configuration.screenHeightDp),
                     )
                 }
-            Box(
+            BoxWithConstraints(
                 modifier =
                     Modifier
                         .fillMaxSize()
                         .background(LocalKinetixColors.current.canvas)
-                        .onGloballyPositioned { rootCoordsHolder[0] = it },
+                        .onGloballyPositioned { rootCoordsHolder[0] = it }
+                        .focusRequester(focusRequester)
+                        .focusable()
+                        .studioKeyboardShortcuts(
+                            holder,
+                            isTextInputFocused,
+                            { timelineProject.durationUs },
+                            permissionGuideVisible = { permissionGuide.value.isVisible },
+                            onExtractAudio = { clipId ->
+                                launchAudioExtraction(holder, context, scope, clipId)
+                            },
+                            archiveModalVisible = {
+                                !archiveTransferStatusState?.value.isNullOrBlank() ||
+                                    !archiveErrorMessageState?.value.isNullOrBlank() ||
+                                    !missingArchiveMediaIdsState?.value.isNullOrEmpty()
+                            },
+                        ),
             ) {
+                // Un-padded edge-to-edge root height, same coordinate space as rootCoordsHolder[0].
+                val rootMaxHeightDp = maxHeight
                 val studioLayoutModeState =
                     remember {
                         mutableStateOf(
@@ -1348,21 +1392,10 @@ fun KinetixStudioApp(
                             .fillMaxSize()
                             .padding(innerPadding)
                             .consumeWindowInsets(innerPadding)
-                            .focusRequester(focusRequester)
-                            .focusable()
-                            .studioKeyboardShortcuts(
-                                holder,
-                                isTextInputFocused,
-                                { timelineProject.durationUs },
-                                permissionGuideVisible = { permissionGuide.value.isVisible },
-                                onExtractAudio = { clipId ->
-                                    launchAudioExtraction(holder, context, scope, clipId)
-                                },
-                                archiveModalVisible = {
-                                    !archiveTransferStatusState?.value.isNullOrBlank() ||
-                                        !archiveErrorMessageState?.value.isNullOrBlank() ||
-                                        !missingArchiveMediaIdsState?.value.isNullOrEmpty()
-                                },
+                            .padding(
+                                WindowInsets.safeDrawing
+                                    .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                                    .asPaddingValues(),
                             ),
                 ) {
                     val studioFormFactor =
@@ -1410,6 +1443,8 @@ fun KinetixStudioApp(
                             WorkspaceBspRenderer(
                                 controller = holder.bspController,
                                 modifier = mod,
+                                hoistViewportSwitcher = true,
+                                headerActions = { leaf -> InspectorBspHeaderActions(holder, leaf) },
                             ) { leaf, paneMod ->
                                 WorkspacePaneContentHost(
                                     leaf = leaf,
@@ -1574,99 +1609,6 @@ fun KinetixStudioApp(
                                     nodeStudioSlot = { mod ->
                                         Box(modifier = mod.fillMaxSize()) {
                                             @Composable
-                                            fun NodeInspectorPanelFor(inspectedNode: com.kinetix3d.model.GraphNode) {
-                                                OperatorInspectorPanel(
-                                                    node = inspectedNode,
-                                                    playheadUsProvider = { holder.playheadUsState.longValue },
-                                                    onSelectNode = { selectedNodeStudioId = it },
-                                                    onToggleBypass = { id ->
-                                                        nodeGraph.toggleBypass(effectiveNodeGraph, id)
-                                                        persistNodeStudioGraph()
-                                                    },
-                                                    onDeleteNode = { id ->
-                                                        nodeGraph.deleteNodeRewiring(effectiveNodeGraph, id)
-                                                        if (portraitInspectorNodeId == id) {
-                                                            portraitInspectorNodeId = null
-                                                        }
-                                                        persistNodeStudioGraph()
-                                                    },
-                                                    onMoveNode = { id, delta ->
-                                                        nodeGraph.reorderEffect(effectiveNodeGraph, id, delta)
-                                                        persistNodeStudioGraph()
-                                                    },
-                                                    onCopyFx = {
-                                                        val sourceId =
-                                                            resolveFxTargetClipId(
-                                                                timeline.demoState,
-                                                                holder.selectedClipIdState.value,
-                                                                activeClipProvider(),
-                                                            )
-                                                        if (sourceId != null) {
-                                                            com.kinetix3d.model.StudioClipboardHelper
-                                                                .copyFxFromClip(timeline.demoState, sourceId)
-                                                                ?.let { copied ->
-                                                                    holder.copiedFxStackState.value = copied
-                                                                    holder.postStatusBanner("Copied ${copied.summary}")
-                                                                }
-                                                        }
-                                                    },
-                                                    onResetParams = { id ->
-                                                        nodeGraph.resetNodeParams(effectiveNodeGraph, id)
-                                                        persistNodeStudioGraph()
-                                                    },
-                                                    onModeChanged = { id, modeId ->
-                                                        nodeGraph.updateNodeMode(effectiveNodeGraph, id, modeId)
-                                                        persistNodeStudioGraph()
-                                                    },
-                                                    onOpenGlslEditor = {
-                                                        holder.nodeGraph.showGlslEditorState.value = true
-                                                    },
-                                                    onSplineAction = {
-                                                        holder.viewportOverlayModeState.value =
-                                                            ViewportOverlayMode.POLYGON_PEN
-                                                    },
-                                                    onPreviewOverrides = { overrides ->
-                                                        nodeGraph.transientMutationManager.setBatch(overrides)
-                                                        holder.renderViewState.value?.setTransientOverrides(
-                                                            nodeGraph.transientMutationManager.snapshot(),
-                                                        )
-                                                    },
-                                                    onCommitChannels = { nodeId, channels ->
-                                                        nodeGraph.updateNodeParams(
-                                                            effectiveNodeGraph,
-                                                            nodeId,
-                                                            channels,
-                                                        )
-                                                        persistNodeStudioGraph()
-                                                        nodeGraph.transientMutationManager.clearAll()
-                                                        holder.renderViewState.value
-                                                            ?.setTransientOverrides(
-                                                                com.kinetix3d.model.TransientOverrideMap.EMPTY,
-                                                            )
-                                                    },
-                                                    onToggleKeyframe = { nodeId, key, value ->
-                                                        nodeGraph.toggleKeyframe(
-                                                            effectiveNodeGraph,
-                                                            nodeId,
-                                                            key,
-                                                            holder.playheadUsState.longValue,
-                                                            value,
-                                                        )
-                                                        persistNodeStudioGraph()
-                                                    },
-                                                    onColorPickRequest = { initial, onPreview, onCommit ->
-                                                        // Sheet hosted by ClipFxStackPanel flows; node-studio
-                                                        // rail reuses the same transient preview contract by
-                                                        // applying through commit on Apply only.
-                                                        onCommit(initial)
-                                                    },
-                                                    onTextInputOrModalActiveChange = {
-                                                        holder.precisionPillActiveState.value = it
-                                                    },
-                                                )
-                                            }
-
-                                            @Composable
                                             fun NodeStudioRailFor(
                                                 railNode: com.kinetix3d.model.GraphNode,
                                                 railWidthDp: Float,
@@ -1706,7 +1648,17 @@ fun KinetixStudioApp(
                                                                     .weight(1f)
                                                                     .verticalScroll(rememberScrollState()),
                                                         ) {
-                                                            NodeInspectorPanelFor(railNode)
+                                                            NodeInspectorPanelFor(
+                                                                inspectedNode = railNode,
+                                                                holder = holder,
+                                                                effectiveNodeGraph = effectiveNodeGraph,
+                                                                activeClipProvider = activeClipProvider,
+                                                                onGraphChanged = { persistNodeStudioGraph() },
+                                                                onTextInputOrModalActiveChange = {
+                                                                    holder.precisionPillActiveState.value =
+                                                                        it
+                                                                },
+                                                            )
                                                         }
                                                     }
                                                 }
@@ -1720,68 +1672,83 @@ fun KinetixStudioApp(
                                                 onRequestAddNode = { _worldPos ->
                                                     holder.showOperatorSearchState.value = true
                                                 },
+                                                hasSelectedClip = holder.selectedClipIdState.value != null,
+                                                onOpenAddFx = { holder.showAddFxSheetState.value = true },
                                                 onSelectNode = { id -> selectedNodeStudioId = id },
                                                 onConnectNodes = { from, fromSock, to, toSock ->
-                                                    if (
-                                                        nodeGraph.connect(
-                                                            effectiveNodeGraph,
-                                                            from,
-                                                            fromSock,
-                                                            to,
-                                                            toSock,
-                                                        )
-                                                    ) {
-                                                        persistNodeStudioGraph()
+                                                    guardNodeStudioMutation {
+                                                        if (nodeGraph.connect(
+                                                                effectiveNodeGraph,
+                                                                from,
+                                                                fromSock,
+                                                                to,
+                                                                toSock,
+                                                            )
+                                                        ) {
+                                                            persistNodeStudioGraph()
+                                                        }
                                                     }
                                                 },
                                                 onDisconnectEdge = { to, toSock ->
-                                                    nodeGraph.disconnect(effectiveNodeGraph, to, toSock)
-                                                    persistNodeStudioGraph()
+                                                    guardNodeStudioMutation {
+                                                        nodeGraph.disconnect(effectiveNodeGraph, to, toSock)
+                                                        persistNodeStudioGraph()
+                                                    }
                                                 },
                                                 onSpliceNode = { wire, nodeId ->
-                                                    nodeGraph.spliceNode(
-                                                        effectiveNodeGraph,
-                                                        wire.toNodeId,
-                                                        wire.toSocket,
-                                                        nodeId,
-                                                    )
-                                                    persistNodeStudioGraph()
+                                                    guardNodeStudioMutation {
+                                                        nodeGraph.spliceNode(
+                                                            effectiveNodeGraph,
+                                                            wire.toNodeId,
+                                                            wire.toSocket,
+                                                            nodeId,
+                                                        )
+                                                        persistNodeStudioGraph()
+                                                    }
                                                 },
                                                 onToggleBypass = { id ->
-                                                    nodeGraph.toggleBypass(effectiveNodeGraph, id)
-                                                    persistNodeStudioGraph()
+                                                    guardNodeStudioMutation {
+                                                        nodeGraph.toggleBypass(effectiveNodeGraph, id)
+                                                        persistNodeStudioGraph()
+                                                    }
                                                 },
                                                 onDeleteNode = { id ->
-                                                    nodeGraph.deleteNodeRewiring(effectiveNodeGraph, id)
-                                                    if (portraitInspectorNodeId == id) {
-                                                        portraitInspectorNodeId = null
+                                                    guardNodeStudioMutation {
+                                                        nodeGraph.deleteNodeRewiring(effectiveNodeGraph, id)
+                                                        if (portraitInspectorNodeId == id) {
+                                                            portraitInspectorNodeId = null
+                                                        }
+                                                        persistNodeStudioGraph()
                                                     }
-                                                    persistNodeStudioGraph()
                                                 },
                                                 onNodeMoved = { id, pos ->
-                                                    nodeGraph.moveNode(effectiveNodeGraph, id, pos)
-                                                    persistNodeStudioGraph()
+                                                    guardNodeStudioMutation {
+                                                        nodeGraph.moveNode(effectiveNodeGraph, id, pos)
+                                                        persistNodeStudioGraph()
+                                                    }
                                                 },
                                                 onSpliceAndMoveNode = { nodeId, wire, pos ->
-                                                    nodeGraph.spliceNodeAtPosition(
-                                                        effectiveNodeGraph,
-                                                        wire.toNodeId,
-                                                        wire.toSocket,
-                                                        nodeId,
-                                                        pos,
-                                                    )
-                                                    val updated = nodeGraph.nodeStudioGraphState.value
-                                                    if (updated != null) {
-                                                        resolveFxTargetClipId(
-                                                            timeline.demoState,
-                                                            holder.selectedClipIdState.value,
-                                                            activeClipProvider(),
-                                                        )?.let { clipId ->
-                                                            timeline.updateClipNodeGraph(
-                                                                clipId,
-                                                                updated,
-                                                                "Node spliced",
-                                                            )
+                                                    guardNodeStudioMutation {
+                                                        nodeGraph.spliceNodeAtPosition(
+                                                            effectiveNodeGraph,
+                                                            wire.toNodeId,
+                                                            wire.toSocket,
+                                                            nodeId,
+                                                            pos,
+                                                        )
+                                                        val updated = nodeGraph.nodeStudioGraphState.value
+                                                        if (updated != null) {
+                                                            resolveFxTargetClipId(
+                                                                timeline.demoState,
+                                                                holder.selectedClipIdState.value,
+                                                                activeClipProvider(),
+                                                            )?.let { clipId ->
+                                                                timeline.updateClipNodeGraph(
+                                                                    clipId,
+                                                                    updated,
+                                                                    "Node spliced",
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 },
@@ -1795,11 +1762,13 @@ fun KinetixStudioApp(
                                                     val glslNodeId =
                                                         existing?.nodeId
                                                             ?: run {
-                                                                nodeGraph.applyGlslSource(
-                                                                    effectiveNodeGraph,
-                                                                    nodeGraph.glslDraftState.value,
-                                                                )
-                                                                persistNodeStudioGraph()
+                                                                guardNodeStudioMutation {
+                                                                    nodeGraph.applyGlslSource(
+                                                                        effectiveNodeGraph,
+                                                                        nodeGraph.glslDraftState.value,
+                                                                    )
+                                                                    persistNodeStudioGraph()
+                                                                }
                                                                 nodeGraph.nodeStudioGraphState.value
                                                                     ?.nodes
                                                                     ?.values
@@ -1834,7 +1803,17 @@ fun KinetixStudioApp(
                                                                     .heightIn(min = 220.dp)
                                                                     .verticalScroll(rememberScrollState()),
                                                         ) {
-                                                            NodeInspectorPanelFor(inspectNode)
+                                                            NodeInspectorPanelFor(
+                                                                inspectedNode = inspectNode,
+                                                                holder = holder,
+                                                                effectiveNodeGraph = effectiveNodeGraph,
+                                                                activeClipProvider = activeClipProvider,
+                                                                onGraphChanged = { persistNodeStudioGraph() },
+                                                                onTextInputOrModalActiveChange = {
+                                                                    holder.precisionPillActiveState.value =
+                                                                        it
+                                                                },
+                                                            )
                                                         }
                                                     }
                                                 }
@@ -1867,7 +1846,17 @@ fun KinetixStudioApp(
                                                                             .fillMaxWidth()
                                                                             .verticalScroll(rememberScrollState()),
                                                                 ) {
-                                                                    NodeInspectorPanelFor(railNode)
+                                                                    NodeInspectorPanelFor(
+                                                                        inspectedNode = railNode,
+                                                                        holder = holder,
+                                                                        effectiveNodeGraph = effectiveNodeGraph,
+                                                                        activeClipProvider = activeClipProvider,
+                                                                        onGraphChanged = { persistNodeStudioGraph() },
+                                                                        onTextInputOrModalActiveChange = {
+                                                                            holder.precisionPillActiveState.value =
+                                                                                it
+                                                                        },
+                                                                    )
                                                                 }
                                                             }
                                                         }
@@ -2010,6 +1999,21 @@ fun KinetixStudioApp(
                     },
                     activeClipIdProvider = { activeClipProvider()?.clipId },
                     layoutMode = studioLayoutModeState.value,
+                    viewportPaneSwitcherSlot = { ViewportPaneSwitcherSlot(holder) },
+                )
+
+                InspectorHalfSheetMount(
+                    holder = holder,
+                    effectiveNodeGraph = effectiveNodeGraph,
+                    activeClipProvider = activeClipProvider,
+                    layoutMode = studioLayoutModeState.value,
+                    minTouchTarget = studioFormFactorState.value.minTouchTargetDp.coerceAtLeast(44.dp),
+                    isTier3 = deviceProfile?.tier == HardwareTier.TIER_3,
+                    beatDetectionScope = scope,
+                    platformApi = platformApi,
+                    rootMaxHeightDp = rootMaxHeightDp,
+                    onGraphChanged = { persistNodeStudioGraph() },
+                    showHeader = false,
                 )
 
                 StudioDialogHost(
@@ -2064,17 +2068,23 @@ fun KinetixStudioApp(
                 StarterTemplateGallerySheet(
                     visibleState = holder.showStarterTemplatesState,
                     onSelectTemplate = { template ->
-                        val templateGraph = template.buildGraph()
-                        nodeGraph.applyPreset(templateGraph)
-                        resolveFxTargetClipId(
-                            timeline.demoState,
-                            holder.selectedClipIdState.value,
-                            activeClipProvider(),
-                        )?.let { clipId ->
-                            timeline.updateClipNodeGraph(clipId, templateGraph, "Preset applied")
+                        val targetClipId =
+                            resolveFxTargetClipId(
+                                timeline.demoState,
+                                holder.selectedClipIdState.value,
+                                activeClipProvider(),
+                            )
+                        if (targetClipId != null && timeline.isClipOnLockedTrack(targetClipId)) {
+                            holder.postStatusBanner("Unlock track to edit")
+                        } else {
+                            val templateGraph = template.buildGraph()
+                            nodeGraph.applyPreset(templateGraph)
+                            targetClipId?.let { clipId ->
+                                timeline.updateClipNodeGraph(clipId, templateGraph, "Preset applied")
+                            }
+                            resyncGlbAndAiState(templateGraph, clearStatusMessages = true)
+                            holder.showStarterTemplatesState.value = false
                         }
-                        resyncGlbAndAiState(templateGraph, clearStatusMessages = true)
-                        holder.showStarterTemplatesState.value = false
                     },
                     onDismiss = { holder.showStarterTemplatesState.value = false },
                 )
@@ -2092,6 +2102,7 @@ fun KinetixStudioApp(
                 // TASK-009A §3.1: zero-recomposition transient status banner leaf.
                 // statusBannerEventState is passed by reference; this root body
                 // never reads .value, so KinetixRecomp == 0 is strictly preserved.
+                val statusBannerNavBottom = WindowInsets.navigationBars.getBottom(LocalDensity.current)
                 StudioStatusBanner(
                     bannerEventState = holder.statusBannerEventState,
                     modifier =
@@ -2099,7 +2110,15 @@ fun KinetixStudioApp(
                             .align(Alignment.BottomCenter)
                             .padding(innerPadding)
                             .padding(horizontal = 16.dp)
-                            .padding(bottom = 12.dp),
+                            .padding(
+                                bottom =
+                                    12.dp +
+                                        if (statusBannerNavBottom > 0) {
+                                            with(LocalDensity.current) { statusBannerNavBottom.toDp() }
+                                        } else {
+                                            0.dp
+                                        },
+                            ),
                 )
             }
         }
@@ -2110,84 +2129,4 @@ fun KinetixStudioApp(
 @Composable
 private fun KinetixStudioAppPreview() {
     KinetixStudioApp()
-}
-
-/**
- * TASK-009A §3.1: transient status-banner leaf. The event state is read ONLY
- * here (never in KinetixStudioApp's root body) so posting a banner can never
- * recompose the app root. [StatusBannerEvent.seq] is strictly monotonic, so
- * consecutive identical messages always re-trigger the 2.8 s auto-dismiss.
- */
-@Composable
-private fun StudioStatusBanner(
-    bannerEventState: State<StatusBannerEvent?>,
-    modifier: Modifier = Modifier,
-) {
-    val event = bannerEventState.value
-    var visibleEvent by remember { mutableStateOf<StatusBannerEvent?>(null) }
-    LaunchedEffect(event?.seq) {
-        if (event != null) {
-            visibleEvent = event
-            delay(2_800L)
-            visibleEvent = null
-        }
-    }
-    val shown = visibleEvent ?: return
-    Box(
-        modifier =
-            modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(999.dp))
-                .border(1.dp, LocalKinetixColors.current.accentPrimary, RoundedCornerShape(999.dp))
-                .clickable { visibleEvent = null }
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-    ) {
-        Text(
-            text = shown.message,
-            color = LocalKinetixColors.current.inkPrimary,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/**
- * TASK-012D: isolated BSP back stack. Composed before every modal host so
- * dialogs (registered later) always keep LIFO BackHandler precedence.
- * Dispatch order: maximize -> Portrait bottom pane -> Timeline -> clear clip.
- */
-@Composable
-private fun BspBackHandlerLeaf(holder: StudioStateHolder) {
-    val controller = holder.bspController
-    BackHandler(enabled = holder.selectedClipIdState.value != null) {
-        holder.selectedClipIdState.value = null
-    }
-    BackHandler(
-        enabled =
-            controller.rootState.value
-                .findViewportPaneIds()
-                .isNotEmpty() ||
-                controller.rootState.value
-                    .allLeaves()
-                    .size > 1,
-    ) {
-        val root = controller.rootState.value
-        val lower =
-            (root as? com.kinetix3d.ui.workspace.WorkspaceBspNode.Split)
-                ?.second
-                ?.allLeaves()
-                ?.firstOrNull { it.type != WorkspacePaneType.VIEWPORT }
-        if (lower != null && lower.type != WorkspacePaneType.TIMELINE) {
-            controller.togglePortraitBottomPane(WorkspacePaneType.TIMELINE)
-        }
-    }
-    BackHandler(enabled = controller.maximizedPaneIdState.value != null) {
-        controller.maximizedPaneIdState.value = null
-    }
-    // Registered LAST so LIFO precedence exits Split Mode before restoring
-    // maximize, swapping panes, or deselecting clips.
-    BackHandler(enabled = controller.splitModeActiveState.value) {
-        controller.exitSplitMode()
-    }
 }

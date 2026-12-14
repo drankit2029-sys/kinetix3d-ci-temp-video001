@@ -81,6 +81,8 @@ fun Particles3DPhysicsPanel(
     modifier: Modifier = Modifier,
     initial: Particles3DPhysicsState = Particles3DPhysicsState(),
     isTier3: Boolean = false,
+    isLocked: Boolean = false,
+    onLockedAttempt: (() -> Unit)? = null,
     layoutMode: StudioLayoutMode = StudioLayoutMode.COMPACT_PORTRAIT,
     onStateChange: (Particles3DPhysicsState) -> Unit = {},
     onStateCommit: (Particles3DPhysicsState) -> Unit = {},
@@ -106,13 +108,20 @@ fun Particles3DPhysicsPanel(
     // never capture stale pre-tap state (fast tap-and-release included).
     latestState[0] = state
     val currentOnStateCommit by rememberUpdatedState(onStateCommit)
+    val currentOnLockedAttempt by rememberUpdatedState(onLockedAttempt)
 
     fun update(next: Particles3DPhysicsState) {
+        if (isLocked) {
+            currentOnLockedAttempt?.invoke()
+            return
+        }
         state = next
         latestState[0] = next
         onStateChange(next)
     }
-    val onSliderFinished: () -> Unit = { currentOnStateCommit(latestState[0]) }
+    val onSliderFinished: () -> Unit = {
+        if (isLocked) currentOnLockedAttempt?.invoke() else currentOnStateCommit(latestState[0])
+    }
     val previewCap = particlePreviewCap(isTier3)
     val exportCap = particleExportCap(isTier3)
     val liveParticles = estimatedLiveParticles(state)
@@ -228,9 +237,13 @@ fun Particles3DPhysicsPanel(
                 label = "Ground plane",
                 checked = state.groundCollider,
                 onCheckedChange = {
-                    val next = state.copy(groundCollider = it)
-                    update(next)
-                    currentOnStateCommit(next)
+                    if (isLocked) {
+                        currentOnLockedAttempt?.invoke()
+                    } else {
+                        val next = state.copy(groundCollider = it)
+                        update(next)
+                        currentOnStateCommit(next)
+                    }
                 },
                 minTouchTarget = touchTarget,
             )
@@ -238,9 +251,13 @@ fun Particles3DPhysicsPanel(
                 label = "Sphere collider",
                 checked = state.sphereCollider,
                 onCheckedChange = {
-                    val next = state.copy(sphereCollider = it)
-                    update(next)
-                    currentOnStateCommit(next)
+                    if (isLocked) {
+                        currentOnLockedAttempt?.invoke()
+                    } else {
+                        val next = state.copy(sphereCollider = it)
+                        update(next)
+                        currentOnStateCommit(next)
+                    }
                 },
                 minTouchTarget = touchTarget,
             )

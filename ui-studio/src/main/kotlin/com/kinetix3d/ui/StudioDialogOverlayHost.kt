@@ -107,11 +107,13 @@ import com.kinetix3d.model.GraphNode
 import com.kinetix3d.model.HardwareTier
 import com.kinetix3d.model.Keyframe
 import com.kinetix3d.model.KeyframeCurve
+import com.kinetix3d.model.KinetixOperatorCatalog
 import com.kinetix3d.model.MediaAssetDescriptor
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeGraphTopologyHelper
 import com.kinetix3d.model.NodeInput
 import com.kinetix3d.model.NodeSchemaIds
+import com.kinetix3d.model.OperatorCategory
 import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.ParamChannel
 import com.kinetix3d.model.ProjectEditor
@@ -136,6 +138,9 @@ import com.kinetix3d.render.demoKernelGraph
 import com.kinetix3d.render.glsl.BuiltinGlslRecipes
 import com.kinetix3d.render.glsl.GlslSandboxValidator
 import com.kinetix3d.render.glsl.GlslValidationResult
+import com.kinetix3d.ui.inspector.AddFxBrowserSheetHost
+import com.kinetix3d.ui.inspector.AddFxOperatorItem
+import com.kinetix3d.ui.inspector.GlslEditorHost
 import com.kinetix3d.ui.state.NodeGraphCoordinator
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
@@ -156,68 +161,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
-
-internal fun glslParamChannels(
-    name: String,
-    values: FloatArray,
-): Map<String, ParamChannel> {
-    fun v(i: Int): Float = values.getOrElse(i) { 0f }
-    return when (values.size) {
-        1 -> {
-            mapOf(name to ParamChannel.constant(v(0)))
-        }
-
-        2 -> {
-            mapOf(name to ParamChannel.constant(v(0), v(1)))
-        }
-
-        3 -> {
-            mapOf(name to ParamChannel.constant(v(0), v(1)), "$name.z" to ParamChannel.constant(v(2)))
-        }
-
-        else -> {
-            mapOf(
-                name to ParamChannel.constant(v(0), v(1)),
-                "$name.z" to ParamChannel.constant(v(2)),
-                "$name.w" to ParamChannel.constant(v(3)),
-            )
-        }
-    }
-}
-
-internal fun glslParamOverrides(
-    nodeId: String,
-    name: String,
-    values: FloatArray,
-): Map<OverrideKey, Float> {
-    fun v(i: Int): Float = values.getOrElse(i) { 0f }
-    return when (values.size) {
-        1 -> {
-            mapOf(OverrideKey(nodeId, name) to v(0))
-        }
-
-        2 -> {
-            mapOf(OverrideKey(nodeId, name) to v(0), OverrideKey(nodeId, "$name.y") to v(1))
-        }
-
-        3 -> {
-            mapOf(
-                OverrideKey(nodeId, name) to v(0),
-                OverrideKey(nodeId, "$name.y") to v(1),
-                OverrideKey(nodeId, "$name.z") to v(2),
-            )
-        }
-
-        else -> {
-            mapOf(
-                OverrideKey(nodeId, name) to v(0),
-                OverrideKey(nodeId, "$name.y") to v(1),
-                OverrideKey(nodeId, "$name.z") to v(2),
-                OverrideKey(nodeId, "$name.w") to v(3),
-            )
-        }
-    }
-}
 
 @Composable
 internal fun StudioOverlaySheets(
@@ -244,6 +187,17 @@ internal fun StudioOverlaySheets(
         searchIndex = nodeGraph.operatorSearchIndex,
         visible = holder.showOperatorSearchState.value,
         onInsertOperator = { schemaId, modeId ->
+            val lockTarget =
+                resolveFxTargetClipId(
+                    holder.timeline.demoState,
+                    holder.selectedClipIdState.value,
+                    activeClipProvider(),
+                )
+            if (lockTarget != null && holder.timeline.isClipOnLockedTrack(lockTarget)) {
+                holder.postStatusBanner("Unlock track to edit")
+                holder.showOperatorSearchState.value = false
+                return@OperatorDeepSearchSheet
+            }
             val newNodeId =
                 nodeGraph.insertOperatorNode(
                     effectiveNodeGraph,
@@ -319,93 +273,48 @@ internal fun StudioOverlaySheets(
         thermalOverrideForDebugState = holder.thermalOverrideForDebugState,
     )
 
-    // Phase 6D: live GLSL editor sheet.
-    LiveGlslEditorSheet(
-        source = nodeGraph.glslDraftState.value,
-        onSourceChange = { nodeGraph.glslDraftState.value = it },
-        onApply = { source ->
-            nodeGraph.applyGlslSource(effectiveNodeGraph, source)
-            resolveFxTargetClipId(
-                holder.timeline.demoState,
-                holder.selectedClipIdState.value,
-                activeClipProvider(),
-            )?.let { id ->
-                nodeGraph.nodeStudioGraphState.value?.let { g ->
-                    timeline.updateClipNodeGraph(id, g, "Node graph saved")
-                }
-            }
-        },
-        onReset = { nodeGraph.glslDraftState.value = NodeGraphCoordinator.DEFAULT_GLSL_SNIPPET },
-        onDismiss = { nodeGraph.showGlslEditorState.value = false },
-        onTextInputOrModalActiveChange = { nodeGraph.glslEditorActiveState.value = it },
-        visible = nodeGraph.showGlslEditorState.value,
-        compileError = nodeGraph.glslCompileErrorState.value,
+    // Phase 6D: live GLSL editor sheet (debounced, validation-gated, lock-guarded).
+    GlslEditorHost(
+        holder = holder,
+        effectiveNodeGraph = effectiveNodeGraph,
         layoutMode = layoutMode,
-        recipes = BuiltinGlslRecipes.ALL.map { GlslRecipeUi(it.id, it.name, it.source) },
-        validateGlsl = { src ->
-            when (val result = GlslSandboxValidator.validate(src)) {
-                is GlslValidationResult.Valid -> {
-                    GlslValidationUi(
-                        error = null,
-                        params =
-                            result.params.map {
-                                GlslParamUi(it.name, it.glslType, it.defaultValue, it.min, it.max)
-                            },
-                    )
-                }
+        activeClipProvider = activeClipProvider,
+    )
 
-                is GlslValidationResult.Invalid -> {
-                    GlslValidationUi(
-                        error =
-                            result.errors.firstOrNull()?.let {
-                                GlslCompileErrorUi(it.line, it.message)
-                            },
-                        params =
-                            GlslSandboxValidator.extractParamAnnotations(src).map {
-                                GlslParamUi(it.name, it.glslType, it.defaultValue, it.min, it.max)
-                            },
+    // + Add FX Browser Sheet: single-tap insert (1-Undo + 1-Persist), lock-guarded.
+    val addFxLockTarget =
+        resolveFxTargetClipId(
+            holder.timeline.demoState,
+            holder.selectedClipIdState.value,
+            activeClipProvider(),
+        )
+    AddFxBrowserSheetHost(
+        visible = holder.showAddFxSheetState.value,
+        onDismiss = { holder.showAddFxSheetState.value = false },
+        items = remember { addFxOperatorItems() },
+        isLocked = addFxLockTarget != null && holder.timeline.isClipOnLockedTrack(addFxLockTarget),
+        onLockedAttempt = { holder.postStatusBanner("Unlock track to edit") },
+        onInsertOperator = { item ->
+            if (addFxLockTarget != null && holder.timeline.isClipOnLockedTrack(addFxLockTarget)) {
+                holder.postStatusBanner("Unlock track to edit")
+            } else {
+                val newNodeId =
+                    nodeGraph.insertOperatorNode(
+                        effectiveNodeGraph,
+                        item.id,
+                        null,
+                        densityPx = densityPxValue,
                     )
-                }
-            }
-        },
-        onParamPreview = { name, values ->
-            val glslNodeId =
-                effectiveNodeGraph.nodes.values
-                    .firstOrNull { it.schemaId == Stage3DAndSimSchemas.GLSL_SANDBOX_ID }
-                    ?.nodeId
-            if (glslNodeId != null) {
-                nodeGraph.transientMutationManager.setBatch(
-                    glslParamOverrides(glslNodeId, name, values),
-                )
-                holder.renderViewState.value?.setTransientOverrides(
-                    nodeGraph.transientMutationManager.snapshot(),
-                )
-            }
-        },
-        onParamCommit = { name, values ->
-            val glslNodeId =
-                effectiveNodeGraph.nodes.values
-                    .firstOrNull { it.schemaId == Stage3DAndSimSchemas.GLSL_SANDBOX_ID }
-                    ?.nodeId
-            if (glslNodeId != null) {
-                nodeGraph.updateNodeParams(
-                    effectiveNodeGraph,
-                    glslNodeId,
-                    glslParamChannels(name, values),
-                )
-                resolveFxTargetClipId(
-                    holder.timeline.demoState,
-                    holder.selectedClipIdState.value,
-                    activeClipProvider(),
-                )?.let { id ->
+                nodeGraph.selectedNodeStudioIdState.value = newNodeId
+                addFxLockTarget?.let { id ->
                     nodeGraph.nodeStudioGraphState.value?.let { g ->
-                        timeline.updateClipNodeGraph(id, g, "GLSL param updated")
+                        timeline.updateClipNodeGraph(id, g, "FX added")
                     }
                 }
-                nodeGraph.transientMutationManager.clearAll()
-                holder.renderViewState.value?.setTransientOverrides(TransientOverrideMap.EMPTY)
             }
+            holder.showAddFxSheetState.value = false
         },
+        onTextInputOrModalActiveChange = { holder.operatorSearchActiveState.value = it },
     )
 
     // TASK-013B §4.2: on-demand OmniTrackpad sheet. Mounted directly inside the
@@ -431,284 +340,6 @@ internal fun StudioOverlaySheets(
 // ---------------------------------------------------------------------------
 // TASK-008C §4: Permissions & Restrictions hub components
 // ---------------------------------------------------------------------------
-
-@Composable
-internal fun PermissionStatusPill(
-    text: String,
-    color: Color,
-) {
-    Box(
-        modifier =
-            Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(color.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                .padding(horizontal = 8.dp, vertical = 3.dp),
-    ) {
-        Text(
-            text = text,
-            color = color,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-internal fun PermissionCompactStatusRow(snapshot: PermissionSnapshot) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            "Permissions",
-            color = LocalKinetixColors.current.inkSecondary,
-            fontSize = 11.sp,
-            modifier = Modifier.weight(1f),
-        )
-        PermissionStatusPill(
-            text =
-                if (snapshot.isGranted(PermissionKind.EXPORT_NOTIFICATIONS)) {
-                    "Notifications OK"
-                } else {
-                    "Notifications off"
-                },
-            color =
-                if (snapshot.isGranted(PermissionKind.EXPORT_NOTIFICATIONS)) {
-                    LocalKinetixColors.current.semanticSuccess
-                } else {
-                    LocalKinetixColors.current.semanticWarn
-                },
-        )
-        PermissionStatusPill(
-            text =
-                if (snapshot.isGranted(PermissionKind.LEGACY_STORAGE)) {
-                    "Storage OK"
-                } else {
-                    "Storage off"
-                },
-            color =
-                if (snapshot.isGranted(PermissionKind.LEGACY_STORAGE)) {
-                    LocalKinetixColors.current.semanticSuccess
-                } else {
-                    LocalKinetixColors.current.semanticWarn
-                },
-        )
-    }
-}
-
-@Composable
-internal fun PermissionHubStatusCard(
-    title: String,
-    subtitle: String,
-    granted: Boolean,
-    applicable: Boolean,
-    onGrant: () -> Unit,
-) {
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
-                .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = title,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            PermissionStatusPill(
-                text =
-                    when {
-                        !applicable -> "N/A"
-                        granted -> "Granted"
-                        else -> "Not granted"
-                    },
-                color =
-                    when {
-                        !applicable -> LocalKinetixColors.current.inkSecondary
-                        granted -> LocalKinetixColors.current.semanticSuccess
-                        else -> LocalKinetixColors.current.semanticWarn
-                    },
-            )
-        }
-        Text(
-            text = subtitle,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 11.sp,
-        )
-        if (applicable && !granted) {
-            TextButton(
-                onClick = onGrant,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-            ) {
-                Text("Grant", color = MaterialTheme.colorScheme.primary)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun PermissionHubInfoCard(
-    title: String,
-    body: String,
-    statusText: String,
-    statusColor: Color,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
-                .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = title,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            PermissionStatusPill(text = statusText, color = statusColor)
-        }
-        Text(
-            text = body,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 11.sp,
-        )
-        if (actionLabel != null && onAction != null) {
-            TextButton(
-                onClick = onAction,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-            ) {
-                Text(actionLabel, color = MaterialTheme.colorScheme.primary)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun PermissionsHubDialog(
-    holder: StudioStateHolder,
-    permissionSnapshotState: State<PermissionSnapshot>? = null,
-    deviceProfile: DeviceCapabilityProfile? = null,
-    onRequestPermission: (PermissionKind) -> Unit = {},
-    onOpenAppSettings: () -> Unit = {},
-) {
-    if (holder.showPermissionsHubState.value) {
-        val snapshot = permissionSnapshotState?.value ?: PermissionSnapshot.allGranted()
-        val sdkInt = Build.VERSION.SDK_INT
-        StudioDialog(
-            onDismissRequest = { holder.showPermissionsHubState.value = false },
-            title = { Text("Permissions & Restrictions") },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        "Export permissions",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp,
-                    )
-                    PermissionHubStatusCard(
-                        title = "Export Notifications",
-                        subtitle =
-                            if (PermissionFlowController.isNotificationsApplicable(sdkInt)) {
-                                "API 33+ · export progress + completion alerts"
-                            } else {
-                                "Not required on this Android version"
-                            },
-                        granted = snapshot.isGranted(PermissionKind.EXPORT_NOTIFICATIONS),
-                        applicable = snapshot.notificationsApplicable,
-                        onGrant = { onRequestPermission(PermissionKind.EXPORT_NOTIFICATIONS) },
-                    )
-                    PermissionHubStatusCard(
-                        title = "Legacy Gallery Storage",
-                        subtitle =
-                            if (PermissionFlowController.isLegacyStorageApplicable(sdkInt)) {
-                                "API 26–28 · save exported MP4 to Gallery"
-                            } else {
-                                "Not required on this Android version"
-                            },
-                        granted = snapshot.isGranted(PermissionKind.LEGACY_STORAGE),
-                        applicable = snapshot.legacyStorageApplicable,
-                        onGrant = { onRequestPermission(PermissionKind.LEGACY_STORAGE) },
-                    )
-                    PermissionHubInfoCard(
-                        title = "Photo Picker & SAF",
-                        body = "Active · Zero Broad Storage Access",
-                        statusText = "Active",
-                        statusColor = LocalKinetixColors.current.semanticSuccess,
-                    )
-                    Text(
-                        "Device & export restrictions",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp,
-                    )
-                    PermissionHubInfoCard(
-                        title = "Media processing (API 35+)",
-                        body =
-                            if (sdkInt >= 35) {
-                                "Foreground exports use the mediaProcessing service type."
-                            } else {
-                                "Not applicable below Android 15."
-                            },
-                        statusText = if (sdkInt >= 35) "Required" else "N/A",
-                        statusColor =
-                            if (sdkInt >=
-                                35
-                            ) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                LocalKinetixColors.current.inkSecondary
-                            },
-                    )
-                    PermissionHubInfoCard(
-                        title = "Device capability profile",
-                        body =
-                            if (deviceProfile != null) {
-                                "Tier ${deviceProfile.tier} · safe VRAM ${deviceProfile.safeVramBudgetMb} MB " +
-                                    "· max HW decoders ${deviceProfile.maxHwDecoders}"
-                            } else {
-                                "Profile not yet probed on this device."
-                            },
-                        statusText = deviceProfile?.tier?.name ?: "Pending",
-                        statusColor =
-                            if (deviceProfile !=
-                                null
-                            ) {
-                                LocalKinetixColors.current.semanticSuccess
-                            } else {
-                                LocalKinetixColors.current.inkSecondary
-                            },
-                    )
-                    PermissionHubInfoCard(
-                        title = "OEM background restrictions",
-                        body =
-                            "Some vendors kill background exports. If an export stops while " +
-                                "Kinetix3D is backgrounded, allow unrestricted battery use.",
-                        statusText = "Check",
-                        statusColor = LocalKinetixColors.current.inkSecondary,
-                        actionLabel = "Open App Settings",
-                        onAction = onOpenAppSettings,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { holder.showPermissionsHubState.value = false }) { Text("Done") }
-            },
-        )
-    }
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -988,13 +619,19 @@ internal fun PresetManagerOverlayHost(
                 builtInPresets = com.kinetix3d.model.BuiltInTransitions.all,
                 pendingImportBytes = nodeGraph.pendingKpresetImportBytesState.value,
                 onApplyPreset = { bundle ->
-                    nodeGraph.applyPreset(bundle.graph)
-                    resolveFxTargetClipId(
-                        holder.timeline.demoState,
-                        holder.selectedClipIdState.value,
-                        activeClipProvider(),
-                    )?.let { clipId ->
-                        holder.timeline.updateClipNodeGraph(clipId, bundle.graph, "Preset applied")
+                    val lockTarget =
+                        resolveFxTargetClipId(
+                            holder.timeline.demoState,
+                            holder.selectedClipIdState.value,
+                            activeClipProvider(),
+                        )
+                    if (lockTarget != null && holder.timeline.isClipOnLockedTrack(lockTarget)) {
+                        holder.postStatusBanner("Unlock track to edit")
+                    } else {
+                        nodeGraph.applyPreset(bundle.graph)
+                        lockTarget?.let { clipId ->
+                            holder.timeline.updateClipNodeGraph(clipId, bundle.graph, "Preset applied")
+                        }
                     }
                 },
                 onExportPresetBytes = { bundle, bytes ->
@@ -1059,3 +696,27 @@ internal fun PresetManagerOverlayHost(
         )
     }
 }
+
+/** Operator catalog rows rendered by the + Add FX browser. */
+private fun addFxOperatorItems(): List<AddFxOperatorItem> =
+    KinetixOperatorCatalog.all
+        .filter { it.category != OperatorCategory.GROUP }
+        .map { schema ->
+            AddFxOperatorItem(
+                id = schema.id,
+                displayName = schema.displayName,
+                category = addFxCategoryLabel(schema.category),
+                modeBadge = schema.modes.firstOrNull()?.label,
+            )
+        }
+
+private fun addFxCategoryLabel(category: OperatorCategory): String =
+    when (category) {
+        OperatorCategory.COLOR -> "Color"
+        OperatorCategory.FILTER -> "Blur"
+        OperatorCategory.LIGHT, OperatorCategory.DISTORT, OperatorCategory.UTILITY -> "Shader"
+        OperatorCategory.GEOMETRY -> "3D"
+        OperatorCategory.TIME -> "Particle"
+        OperatorCategory.KEYING -> "Mask"
+        OperatorCategory.GROUP -> "Text"
+    }

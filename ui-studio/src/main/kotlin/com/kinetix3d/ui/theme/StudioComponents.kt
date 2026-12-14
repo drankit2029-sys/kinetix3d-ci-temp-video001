@@ -103,6 +103,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -603,7 +604,10 @@ fun StudioBottomSheet(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .semantics { isTraversalGroup = true },
+                    .semantics {
+                        isTraversalGroup = true
+                        testTagsAsResourceId = true
+                    },
             contentAlignment = Alignment.BottomCenter,
         ) {
             val colors = LocalKinetixColors.current
@@ -1055,7 +1059,10 @@ fun StudioDialog(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .semantics { isTraversalGroup = true },
+                    .semantics {
+                        isTraversalGroup = true
+                        testTagsAsResourceId = true
+                    },
             contentAlignment = Alignment.Center,
         ) {
             AnimatedVisibility(

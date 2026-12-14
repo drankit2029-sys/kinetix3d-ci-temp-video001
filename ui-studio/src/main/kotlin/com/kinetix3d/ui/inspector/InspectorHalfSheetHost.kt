@@ -83,7 +83,7 @@ internal val InspectorPillLabels = listOf("FX Stack", "Transform", "Color / Mask
  * fully interactive.
  *
  * @param rootMaxHeightDp un-padded edge-to-edge root height (`maxHeight` of the app's
- *   outer `BoxWithConstraints`), never `LocalConfiguration.screenHeightDp`.
+ *   outer `BoxWithConstraints`), never the display configuration height.
  * @param viewportBottomPx bottom edge of the live preview bounds; the sheet is capped
  *   below the viewport scrubber while keeping a 220.dp usability floor.
  * @param content caller-owned inspector body (mounted with `showHeader = false`).
