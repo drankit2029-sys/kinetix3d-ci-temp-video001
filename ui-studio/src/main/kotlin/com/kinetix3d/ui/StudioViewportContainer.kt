@@ -279,6 +279,7 @@ internal fun StudioViewportContainer(
                         if (w > 0 && h > 0) p.place(0, 0)
                     }
                 }.background(colors.canvas)
+                .testTag("preview_viewport_rect")
                 .onSizeChanged { size ->
                     holder.loupeContainerSizeState.value =
                         androidx.compose.ui.geometry
@@ -306,7 +307,9 @@ internal fun StudioViewportContainer(
                                 format: Int,
                                 width: Int,
                                 height: Int,
-                            ) {}
+                            ) {
+                                runCatching { Log.i("KinetixRenderView", "event=surfaceChanged w=$width h=$height") }
+                            }
 
                             override fun surfaceDestroyed(holder: SurfaceHolder) {
                                 runCatching { Log.i("KinetixRenderView", "event=surfaceDestroyed") }
