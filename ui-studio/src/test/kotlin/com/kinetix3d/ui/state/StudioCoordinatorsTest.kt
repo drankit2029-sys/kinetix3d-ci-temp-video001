@@ -106,11 +106,11 @@ class StudioCoordinatorsTest {
         assertTrue(coordinator.pasteFxToClip(clip2Id, copied))
         assertNull(coordinator.lastUndoRedoSelectedClipId, "a new edit resets the retention slot")
         coordinator.undo()
-        // undo() clears the selection but captures it for the following redo.
-        assertNull(coordinator.selectedClipIdState.value)
+        // The clip still exists in the restored composition: selection is kept.
+        assertEquals(clip2Id, coordinator.selectedClipIdState.value)
         assertEquals(clip2Id, coordinator.lastUndoRedoSelectedClipId)
         coordinator.redo()
-        assertNull(coordinator.selectedClipIdState.value)
+        assertEquals(clip2Id, coordinator.selectedClipIdState.value)
         assertEquals(clip2Id, coordinator.lastUndoRedoSelectedClipId)
         assertEquals(listOf<String?>(clip2Id, clip2Id), captured, "both callbacks restore Clip 2's FX")
     }

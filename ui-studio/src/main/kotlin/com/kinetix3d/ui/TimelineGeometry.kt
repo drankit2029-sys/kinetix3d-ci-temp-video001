@@ -86,57 +86,63 @@ internal fun hitTestClipEdge(
         if (y < rulerPx || widthPx <= 0f || trackPx <= 0f || durationUs <= 0L) return null
         val trackIndex = ((y - rulerPx) / trackPx).toInt()
         val touchedTrack = project.tracks.getOrNull(trackIndex) ?: return null
-        val selectedClip = touchedTrack.clips.firstOrNull { it.id == selectedClipId } ?: return null
-        val leftSel = (selectedClip.startUs.toFloat() / durationUs.toFloat()) * widthPx
-        val rightSel = ((selectedClip.startUs + selectedClip.durationUs).toFloat() / durationUs.toFloat()) * widthPx
-        val clipWidthSel = (rightSel - leftSel).coerceAtLeast(0f)
-        val sorted = touchedTrack.clips.sortedBy { it.startUs }
-        val selIndex = sorted.indexOfFirst { it.id == selectedClipId }
-        val leftNeighbor = sorted.getOrNull(selIndex - 1)
-        val rightNeighbor = sorted.getOrNull(selIndex + 1)
-        val leftNeighborGapPx =
-            if (leftNeighbor == null) {
-                Float.POSITIVE_INFINITY
-            } else {
-                val lnRight =
-                    ((leftNeighbor.startUs + leftNeighbor.durationUs).toFloat() / durationUs.toFloat()) * widthPx
-                (leftSel - lnRight).coerceAtLeast(0f)
-            }
-        val rightNeighborGapPx =
-            if (rightNeighbor == null) {
-                Float.POSITIVE_INFINITY
-            } else {
-                val rnLeft = (rightNeighbor.startUs.toFloat() / durationUs.toFloat()) * widthPx
-                (rnLeft - rightSel).coerceAtLeast(0f)
-            }
-        val actualLeftOuterPx =
-            if (leftSel <= 0.5f) 0f else minOf(outerEdgeHitPx, leftSel, leftNeighborGapPx * 0.5f)
-        val actualRightOuterPx = minOf(outerEdgeHitPx, rightNeighborGapPx * 0.5f)
-        val minTotalHitPx = edgeHitPx + outerEdgeHitPx
-        val leftInnerHitPx = minOf((minTotalHitPx - actualLeftOuterPx).coerceAtLeast(edgeHitPx), clipWidthSel * 0.4f)
-        val rightInnerHitPx = minOf((minTotalHitPx - actualRightOuterPx).coerceAtLeast(edgeHitPx), clipWidthSel * 0.4f)
-        val startMatch = x in (leftSel - actualLeftOuterPx)..(leftSel + leftInnerHitPx)
-        val endMatch = x in (rightSel - rightInnerHitPx)..(rightSel + actualRightOuterPx)
-        return when {
-            startMatch && endMatch -> {
-                ClipEdgeHit(
-                    clip = selectedClip,
-                    edge = if (abs(x - leftSel) <= abs(x - rightSel)) ClipEdge.START else ClipEdge.END,
-                )
-            }
+        val selectedClip = touchedTrack.clips.firstOrNull { it.id == selectedClipId }
+        if (selectedClip != null) {
+            val leftSel = (selectedClip.startUs.toFloat() / durationUs.toFloat()) * widthPx
+            val rightSel = ((selectedClip.startUs + selectedClip.durationUs).toFloat() / durationUs.toFloat()) * widthPx
+            val clipWidthSel = (rightSel - leftSel).coerceAtLeast(0f)
+            val sorted = touchedTrack.clips.sortedBy { it.startUs }
+            val selIndex = sorted.indexOfFirst { it.id == selectedClipId }
+            val leftNeighbor = sorted.getOrNull(selIndex - 1)
+            val rightNeighbor = sorted.getOrNull(selIndex + 1)
+            val leftNeighborGapPx =
+                if (leftNeighbor == null) {
+                    Float.POSITIVE_INFINITY
+                } else {
+                    val lnRight =
+                        ((leftNeighbor.startUs + leftNeighbor.durationUs).toFloat() / durationUs.toFloat()) * widthPx
+                    (leftSel - lnRight).coerceAtLeast(0f)
+                }
+            val rightNeighborGapPx =
+                if (rightNeighbor == null) {
+                    Float.POSITIVE_INFINITY
+                } else {
+                    val rnLeft = (rightNeighbor.startUs.toFloat() / durationUs.toFloat()) * widthPx
+                    (rnLeft - rightSel).coerceAtLeast(0f)
+                }
+            val actualLeftOuterPx =
+                if (leftSel <= 0.5f) 0f else minOf(outerEdgeHitPx, leftSel, leftNeighborGapPx * 0.5f)
+            val actualRightOuterPx = minOf(outerEdgeHitPx, rightNeighborGapPx * 0.5f)
+            val minTotalHitPx = edgeHitPx + outerEdgeHitPx
+            val leftInnerHitPx =
+                minOf((minTotalHitPx - actualLeftOuterPx).coerceAtLeast(edgeHitPx), clipWidthSel * 0.4f)
+            val rightInnerHitPx =
+                minOf((minTotalHitPx - actualRightOuterPx).coerceAtLeast(edgeHitPx), clipWidthSel * 0.4f)
+            val startMatch = x in (leftSel - actualLeftOuterPx)..(leftSel + leftInnerHitPx)
+            val endMatch = x in (rightSel - rightInnerHitPx)..(rightSel + actualRightOuterPx)
+            when {
+                startMatch && endMatch -> {
+                    return ClipEdgeHit(
+                        clip = selectedClip,
+                        edge = if (abs(x - leftSel) <= abs(x - rightSel)) ClipEdge.START else ClipEdge.END,
+                    )
+                }
 
-            startMatch -> {
-                ClipEdgeHit(selectedClip, ClipEdge.START)
-            }
+                startMatch -> {
+                    return ClipEdgeHit(selectedClip, ClipEdge.START)
+                }
 
-            endMatch -> {
-                ClipEdgeHit(selectedClip, ClipEdge.END)
-            }
+                endMatch -> {
+                    return ClipEdgeHit(selectedClip, ClipEdge.END)
+                }
 
-            else -> {
-                null
+                else -> {
+                    // Touch fell outside the selected clip's expanded edge windows:
+                    // fall through to the standard all-clips edge hit-test below.
+                }
             }
         }
+        // Touched a different track or outside the selected windows: fall through.
     }
     val clip = hitTestClip(x, y, project, widthPx, rulerPx, trackPx, durationUs) ?: return null
     val left = (clip.startUs.toFloat() / durationUs.toFloat()) * widthPx
@@ -209,6 +215,18 @@ internal fun usToX(
     if (widthPx <= 0f || durationUs <= 0L) return 0f
     val fraction = (ptsUs.toDouble() / durationUs.toDouble()).coerceIn(0.0, 1.0)
     return (fraction * widthPx).toFloat()
+}
+
+/** Resolves the track row under [y] (canvas coordinates, [rulerPx] band excluded) or null. */
+internal fun resolveTrackAtY(
+    y: Float,
+    project: TimelineProjectUi,
+    rulerPx: Float,
+    trackPx: Float,
+): TimelineTrackUi? {
+    if (y < rulerPx || trackPx <= 0f) return null
+    val idx = ((y - rulerPx) / trackPx).toInt()
+    return project.tracks.getOrNull(idx)
 }
 
 /** Snaps [candidateUs] to the nearest target within [thresholdUs]. */

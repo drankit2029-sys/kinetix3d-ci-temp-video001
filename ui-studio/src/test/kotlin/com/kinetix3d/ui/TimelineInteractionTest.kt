@@ -1,7 +1,11 @@
 package com.kinetix3d.ui
 
 import androidx.compose.ui.graphics.Color
+import com.kinetix3d.model.AssetKind
+import com.kinetix3d.model.MediaAssetDescriptor
 import com.kinetix3d.model.TimelineMarker
+import com.kinetix3d.ui.state.TimelineEditCoordinator
+import com.kinetix3d.ui.state.resolvePlaybackStartUs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -176,5 +180,117 @@ class TimelineInteractionTest {
         assertTrue(shouldScroll)
         val target = (playheadPx - viewportWidthPx / 2f).toInt().coerceAtLeast(0)
         assertEquals(2500, target)
+    }
+
+    @Test
+    fun overlapCountDetectsPartialOverlap() {
+        val coordinator = TimelineEditCoordinator(demoProjectState())
+        val comp = coordinator.demoState.activeComposition()
+        val title = comp.clips.getValue("Title")
+        // Title spans 2..6s; this clip starts inside it and ends past it. The
+        // legacy sorted[i].out > sorted[j].out guard missed exactly this case.
+        val partial =
+            title.copy(
+                clipId = "PartialTitle",
+                timelineInUs = 4_000_000L,
+                timelineOutUs = 10_000_000L,
+            )
+        coordinator.demoState =
+            coordinator.demoState.copy(
+                compositions =
+                    coordinator.demoState.compositions.putting(
+                        comp.compositionId,
+                        comp.copy(clips = comp.clips.putting(partial.clipId, partial)),
+                    ),
+            )
+        assertEquals(1, coordinator.overlapCount())
+    }
+
+    @Test
+    fun overlapCountZeroForAdjacentTouchingClips() {
+        val coordinator = TimelineEditCoordinator(demoProjectState())
+        val comp = coordinator.demoState.activeComposition()
+        val title = comp.clips.getValue("Title")
+        val adjacent =
+            title.copy(
+                clipId = "AdjacentTitle",
+                timelineInUs = title.timelineOutUs,
+                timelineOutUs = title.timelineOutUs + 4_000_000L,
+            )
+        coordinator.demoState =
+            coordinator.demoState.copy(
+                compositions =
+                    coordinator.demoState.compositions.putting(
+                        comp.compositionId,
+                        comp.copy(clips = comp.clips.putting(adjacent.clipId, adjacent)),
+                    ),
+            )
+        assertEquals(0, coordinator.overlapCount())
+    }
+
+    @Test
+    fun undoRedoPreservesSelectedClipWhenStillPresent() {
+        val coordinator = TimelineEditCoordinator(demoProjectState())
+        val clip2Id = "Winter Olympics"
+        coordinator.selectedClipIdState.value = clip2Id
+        coordinator.applyEdit(coordinator.demoState.copy(projectId = "edited"))
+        coordinator.undo()
+        assertEquals(clip2Id, coordinator.selectedClipIdState.value)
+        coordinator.redo()
+        assertEquals(clip2Id, coordinator.selectedClipIdState.value)
+    }
+
+    @Test
+    fun undoRedoClearsSelectedClipWhenClipRemovedByUndo() {
+        val coordinator = TimelineEditCoordinator(demoProjectState())
+        val asset =
+            MediaAssetDescriptor(
+                assetId = "fresh-video",
+                uri = "/tmp/fresh.mp4",
+                mimeType = "video/mp4",
+                sizeBytes = 1024,
+                kind = AssetKind.VIDEO,
+                durationUs = 2_000_000L,
+            )
+        coordinator.addAssetToTimeline(asset, playheadUs = 30_000_000L)
+        val addedId =
+            coordinator.demoState
+                .activeComposition()
+                .clips
+                .values
+                .first { it.assetId == asset.assetId }
+                .clipId
+        coordinator.selectedClipIdState.value = addedId
+        coordinator.undo()
+        assertNull(coordinator.selectedClipIdState.value)
+    }
+
+    @Test
+    fun resolvePlaybackStartUsRewindsAtOrPastEof() {
+        assertEquals(0L, resolvePlaybackStartUs(currentPlayheadUs = 10_000_000L, durationUs = 10_000_000L))
+        assertEquals(0L, resolvePlaybackStartUs(currentPlayheadUs = 12_500_000L, durationUs = 10_000_000L))
+        assertEquals(4_000_000L, resolvePlaybackStartUs(currentPlayheadUs = 4_000_000L, durationUs = 10_000_000L))
+        assertEquals(0L, resolvePlaybackStartUs(currentPlayheadUs = -20L, durationUs = 10_000_000L))
+        // Unknown/zero duration keeps a clamped position (never rewinds blindly).
+        assertEquals(7L, resolvePlaybackStartUs(currentPlayheadUs = 7L, durationUs = 0L))
+    }
+
+    @Test
+    fun previewMoveToTrackBoundsReturnsSourceTrackWhenDestOccupiedAndDestWhenFree() {
+        val state = demoProjectState()
+        val sourceTrackId =
+            state
+                .activeComposition()
+                .clips
+                .getValue("Winter Olympics")
+                .trackId
+        // V2 is occupied by Title (2..6s): a 0..8s clip cannot land there at 2s.
+        val occupied = resolveMoveToTrackBounds(state, "Winter Olympics", "V2", 2_000_000L)
+        assertEquals(sourceTrackId, occupied?.targetTrackId)
+        // A free V2 slot resolves the destination track.
+        val free = resolveMoveToTrackBounds(state, "Winter Olympics", "V2", 20_000_000L)
+        assertEquals("V2", free?.targetTrackId)
+        assertEquals(20_000_000L, free?.startUs)
+        assertEquals(28_000_000L, free?.endUs)
     }
 }

@@ -9,7 +9,6 @@ package com.kinetix3d.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -51,6 +50,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -88,6 +89,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -102,6 +104,7 @@ import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.AudioClipPayload
 import com.kinetix3d.model.ClipNode
 import com.kinetix3d.model.CompositionGraph
+import com.kinetix3d.model.MIN_CLIP_DURATION_US
 import com.kinetix3d.model.PolygonClipPayload
 import com.kinetix3d.model.PreCompClipPayload
 import com.kinetix3d.model.Stage3DAndSimSchemas
@@ -124,6 +127,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private val ClipColors =
@@ -331,6 +335,8 @@ data class TimelineDragBounds(
     val startUs: Long,
     val endUs: Long,
     val peerOverrides: Map<String, Pair<Long, Long>> = emptyMap(),
+    /** Resolved destination track for a cross-track preview (null = same track). */
+    val targetTrackId: String? = null,
 )
 
 internal sealed interface TimelineDragPreview {
@@ -353,6 +359,7 @@ internal sealed interface TimelineDragPreview {
         override val startUs: Long,
         val durationUs: Long,
         override val peerOverrides: Map<String, Pair<Long, Long>> = emptyMap(),
+        val targetTrackId: String? = null,
     ) : TimelineDragPreview {
         override val endUs: Long get() = startUs + durationUs
     }
@@ -360,6 +367,7 @@ internal sealed interface TimelineDragPreview {
 
 private enum class ClipHoldOutcome { ABORT, TAP }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun TimelinePanel(
     project: TimelineProjectUi,
@@ -397,6 +405,7 @@ fun TimelinePanel(
     onMoveClipStart: (String) -> Unit = {},
     onMoveClip: (String, Long) -> Unit = { _, _ -> },
     onMoveClipEnd: (String, Long) -> Unit = { _, _ -> },
+    onMoveToTrackCommit: ((clipId: String, targetTrackId: String, newStartUs: Long) -> Unit)? = null,
     thumbnails: Map<String, ImageBitmap> = emptyMap(),
     waveforms: Map<String, FloatArray> = emptyMap(),
     markers: List<TimelineMarker> = emptyList(),
@@ -412,6 +421,8 @@ fun TimelinePanel(
     onOpenCurve: (() -> Unit)? = null,
     onOpenMask: (() -> Unit)? = null,
     layoutMode: StudioLayoutMode = StudioLayoutMode.COMPACT_PORTRAIT,
+    /** Portrait dedup: false when the shell already renders StudioContextualClipBar. */
+    showInlineSelectionBar: Boolean = true,
     /** TASK-008A §4: appends a V<n>/A<n> track (null = +V/+A buttons hidden). */
     onAddTrack: ((TrackType) -> Unit)? = null,
     rippleMode: Boolean = false,
@@ -433,6 +444,13 @@ fun TimelinePanel(
     },
     previewTrimBounds: (clipId: String, newInUs: Long, newOutUs: Long) -> TimelineDragBounds? = { _, _, _ -> null },
     previewMoveBounds: (clipId: String, newStartUs: Long) -> TimelineDragBounds? = { _, _ -> null },
+    previewMoveToTrackBounds: (
+        (
+            clipId: String,
+            targetTrackId: String,
+            newStartUs: Long,
+        ) -> TimelineDragBounds?
+    )? = null,
     overlapCountProvider: () -> Int = { 0 },
     undoStackDepthProvider: () -> Int = { 0 },
     onDragMetric: ((action: String, recompDuringDrag: Int, undoDelta: Int) -> Unit)? = null,
@@ -470,12 +488,16 @@ fun TimelinePanel(
             }
         }
     var viewportWidthPx by remember { mutableFloatStateOf(0f) }
+    var viewportHeightPx by remember { mutableFloatStateOf(0f) }
     val timelineWidth = ((durationUs / 1_000_000f) * pxPerSecond).dp
     val timelineWidthPx = with(density) { timelineWidth.toPx() }
     val currentTimelineWidthPx by rememberUpdatedState(timelineWidthPx)
     val currentDurationUs by rememberUpdatedState(durationUs)
     val currentViewportWidthPx by rememberUpdatedState(viewportWidthPx)
     val currentMarkers by rememberUpdatedState(markers)
+    val currentBeatSnapEnabled by rememberUpdatedState(beatSnapEnabled)
+    val currentBeatMarkersUs by rememberUpdatedState(beatMarkersUs)
+    val currentOnSelectClip by rememberUpdatedState(onSelectClip)
     val currentOnToggleTrackMute by rememberUpdatedState(onToggleTrackMute)
     val currentOnToggleTrackSolo by rememberUpdatedState(onToggleTrackSolo)
     val recompCount = remember { intArrayOf(0) }
@@ -484,6 +506,9 @@ fun TimelinePanel(
         android.util.Log.d("KinetixRecomp", "scope=TimelinePanel count=${recompCount[0]}")
     }
     val trackHeight = formFactor.timelineTrackHeightDp
+    val trackHeightPx = with(density) { trackHeight.toPx() }
+    val currentTrackHeightPx by rememberUpdatedState(trackHeightPx)
+    val currentTrackCount by rememberUpdatedState(project.tracks.size)
     // TASK-008E §3.1: 36.dp visual ruler (32.dp compact) inside a 48.dp hit band.
     val rulerHeight = if (compactChrome) 32.dp else 36.dp
     val rulerTouchHeight = 48.dp
@@ -556,12 +581,20 @@ fun TimelinePanel(
                 var accumulatedPx = 0f
 
                 fun seekTo(position: Offset) {
-                    val us =
+                    val rawUs =
                         if (relativeToCap) {
                             (startUs + (accumulatedPx / currentTimelineWidthPx * currentDurationUs).toLong())
                         } else {
                             xToUs(position.x + horizontalScrollState.value, currentTimelineWidthPx, currentDurationUs)
                         }.coerceIn(0L, currentDurationUs)
+                    val us =
+                        if (currentBeatSnapEnabled && currentBeatMarkersUs.isNotEmpty()) {
+                            BeatSnapMath
+                                .snapToNearestBeat(rawUs, currentBeatMarkersUs)
+                                .coerceIn(0L, currentDurationUs)
+                        } else {
+                            rawUs
+                        }
                     lastUs = us
                     currentOnPlayheadChange(us)
                 }
@@ -585,12 +618,20 @@ fun TimelinePanel(
                 } else {
                     seekTo(down.position)
                 }
+                // A marker tap only arms continuous drag-scrub once movement
+                // exceeds touch slop, so a plain marker tap never seeks away.
+                var markerDragArmed = marker == null
                 while (true) {
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed) break
                     change.consume()
                     accumulatedPx += change.positionChange().x
-                    seekTo(change.position)
+                    if (!markerDragArmed) {
+                        val dx = change.position.x - down.position.x
+                        val dy = change.position.y - down.position.y
+                        if (hypot(dx, dy) > viewConfiguration.touchSlop) markerDragArmed = true
+                    }
+                    if (markerDragArmed) seekTo(change.position)
                     if (!relativeToCap) {
                         val vp = currentViewportWidthPx
                         if (vp > 0f) {
@@ -837,7 +878,13 @@ fun TimelinePanel(
                             ((viewportWidthPx / density.density).coerceAtLeast(120f) - 16f)
                                 .toInt()
                                 .coerceAtLeast(120)
-                        pxPerSecond = (availableDp / (durationUs / 1_000_000f)).coerceIn(24f, 240f)
+                        pxPerSecond =
+                            if (project.durationUs > 0L) {
+                                (availableDp / (project.durationUs / 1_000_000f)).coerceIn(24f, 240f)
+                            } else {
+                                64f
+                            }
+                        pendingZoomScrollPx = 0
                     },
                     modifier = Modifier.testTag("timeline_zoom_fit"),
                     minTouchTarget = minTouchTarget.coerceAtLeast(44.dp),
@@ -1321,22 +1368,28 @@ fun TimelinePanel(
                                         ) { onPasteFx(selectedClip.id) }
                                     }
                                     CompactPill("Trim In") {
-                                        onTrimStart()
-                                        onTrimClip(
-                                            selectedClip.id,
-                                            selectedClip.startUs + TRIM_STEP_US,
-                                            selectedClip.startUs + selectedClip.durationUs,
-                                        )
-                                        onTrimEnd()
+                                        val startUs = selectedClip.startUs
+                                        val endUs = selectedClip.startUs + selectedClip.durationUs
+                                        if (selectedClip.durationUs > MIN_CLIP_DURATION_US) {
+                                            onTrimCommit(
+                                                selectedClip.id,
+                                                (startUs + TRIM_STEP_US)
+                                                    .coerceIn(startUs, maxOf(startUs, endUs - MIN_CLIP_DURATION_US)),
+                                                endUs,
+                                            )
+                                        }
                                     }
                                     CompactPill("Trim Out") {
-                                        onTrimStart()
-                                        onTrimClip(
-                                            selectedClip.id,
-                                            selectedClip.startUs,
-                                            selectedClip.startUs + selectedClip.durationUs - TRIM_STEP_US,
-                                        )
-                                        onTrimEnd()
+                                        val startUs = selectedClip.startUs
+                                        val endUs = selectedClip.startUs + selectedClip.durationUs
+                                        if (selectedClip.durationUs > MIN_CLIP_DURATION_US) {
+                                            onTrimCommit(
+                                                selectedClip.id,
+                                                startUs,
+                                                (endUs - TRIM_STEP_US)
+                                                    .coerceIn(minOf(endUs, startUs + MIN_CLIP_DURATION_US), endUs),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1361,7 +1414,13 @@ fun TimelinePanel(
                                         ((viewportWidthPx / density.density).coerceAtLeast(120f) - 16f)
                                             .toInt()
                                             .coerceAtLeast(120)
-                                    pxPerSecond = (availableDp / (durationUs / 1_000_000f)).coerceIn(24f, 240f)
+                                    pxPerSecond =
+                                        if (project.durationUs > 0L) {
+                                            (availableDp / (project.durationUs / 1_000_000f)).coerceIn(24f, 240f)
+                                        } else {
+                                            64f
+                                        }
+                                    pendingZoomScrollPx = 0
                                 },
                                 modifier = Modifier.testTag("timeline_zoom_fit"),
                                 minTouchTarget = if (compactChrome) 36.dp else minTouchTarget,
@@ -1416,7 +1475,7 @@ fun TimelinePanel(
                     }
                 } // else compactChrome / wide
             }
-            if (selectedClip != null && !compactChrome) {
+            if (showInlineSelectionBar && selectedClip != null && !compactChrome) {
                 Column(
                     modifier =
                         Modifier
@@ -1534,22 +1593,28 @@ fun TimelinePanel(
                             }
                         }
                         ActionPill("Trim In", StudioIcons.TrimIn) {
-                            onTrimStart()
-                            onTrimClip(
-                                selectedClip.id,
-                                selectedClip.startUs + TRIM_STEP_US,
-                                selectedClip.startUs + selectedClip.durationUs,
-                            )
-                            onTrimEnd()
+                            val startUs = selectedClip.startUs
+                            val endUs = selectedClip.startUs + selectedClip.durationUs
+                            if (selectedClip.durationUs > MIN_CLIP_DURATION_US) {
+                                onTrimCommit(
+                                    selectedClip.id,
+                                    (startUs + TRIM_STEP_US)
+                                        .coerceIn(startUs, maxOf(startUs, endUs - MIN_CLIP_DURATION_US)),
+                                    endUs,
+                                )
+                            }
                         }
                         ActionPill("Trim Out", StudioIcons.TrimOut) {
-                            onTrimStart()
-                            onTrimClip(
-                                selectedClip.id,
-                                selectedClip.startUs,
-                                selectedClip.startUs + selectedClip.durationUs - TRIM_STEP_US,
-                            )
-                            onTrimEnd()
+                            val startUs = selectedClip.startUs
+                            val endUs = selectedClip.startUs + selectedClip.durationUs
+                            if (selectedClip.durationUs > MIN_CLIP_DURATION_US) {
+                                onTrimCommit(
+                                    selectedClip.id,
+                                    startUs,
+                                    (endUs - TRIM_STEP_US)
+                                        .coerceIn(minOf(endUs, startUs + MIN_CLIP_DURATION_US), endUs),
+                                )
+                            }
                         }
                         ActionPill("Ripple Trim", StudioIcons.TrimOut) {
                             onRippleTrimClip(
@@ -1619,9 +1684,8 @@ fun TimelinePanel(
                                             val zeroTickOffsetPx = RULER_ZERO_CLEARANCE_DP.toPx()
                                             onDrawBehind {
                                                 drawRect(colors.surfaceElevated, size = Size(size.width, rulerPx))
-                                                val seconds = (durationUsLocal / 1_000_000L).toInt().coerceAtLeast(1)
-                                                for (second in 0..seconds) {
-                                                    val x = (second.toFloat() / seconds.toFloat()) * size.width
+                                                for (second in 0..(durationUsLocal / 1_000_000L).toInt()) {
+                                                    val x = usToX(second * 1_000_000L, size.width, durationUsLocal)
                                                     drawLine(
                                                         colors.dividerHairline,
                                                         Offset(x, 0f),
@@ -1738,7 +1802,10 @@ fun TimelinePanel(
                             Modifier
                                 .fillMaxWidth()
                                 .testTag("timeline_tracks_row")
-                                .weight(1f),
+                                .semantics {
+                                    testTagsAsResourceId = true
+                                    contentDescription = "timeline_tracks_row"
+                                }.weight(1f),
                     ) {
                         Box(
                             modifier =
@@ -1751,7 +1818,7 @@ fun TimelinePanel(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .graphicsLayer { translationY = -trackVerticalScrollState.value.toFloat() },
+                                        .verticalScroll(trackVerticalScrollState),
                             ) {
                                 project.tracks.forEachIndexed { index, track ->
                                     val trackRowColor =
@@ -1860,8 +1927,23 @@ fun TimelinePanel(
                                 Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .onSizeChanged { viewportWidthPx = it.width.toFloat() }
-                                    .pointerInput(Unit) {
+                                    .onSizeChanged {
+                                        viewportWidthPx = it.width.toFloat()
+                                        viewportHeightPx = it.height.toFloat()
+                                    }.pointerInput(Unit) {
+                                        detectTapGestures(
+                                            onTap = { offset ->
+                                                // Strictly gate to dead-space below the rendered track
+                                                // stack (viewport-relative) so clip taps never bubble.
+                                                if (offset.y >
+                                                    currentTrackCount * currentTrackHeightPx -
+                                                    trackVerticalScrollState.value
+                                                ) {
+                                                    currentOnSelectClip(null)
+                                                }
+                                            },
+                                        )
+                                    }.pointerInput(Unit) {
                                         awaitEachGesture {
                                             while (true) {
                                                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -1887,8 +1969,10 @@ fun TimelinePanel(
                                                                 centroidX,
                                                             )
                                                         pxPerSecond = newPx
-                                                        event.changes.forEach { it.consume() }
                                                     }
+                                                    // Always consume 2+ finger changes so pinch
+                                                    // never leaks into the scroll containers.
+                                                    event.changes.forEach { it.consume() }
                                                 }
                                                 if (event.changes.none { it.pressed }) break
                                             }
@@ -1896,13 +1980,6 @@ fun TimelinePanel(
                                     }.horizontalScroll(horizontalScrollState)
                                     .verticalScroll(trackVerticalScrollState),
                         ) {
-                            if (showBeatMarkers && beatMarkersUs.isNotEmpty()) {
-                                BeatMarkersOverlay(
-                                    beatsUs = beatMarkersUs,
-                                    durationUs = durationUs,
-                                    modifier = Modifier.width(timelineWidth).height(trackHeight * project.tracks.size),
-                                )
-                            }
                             TimelineStaticTracksLayer(
                                 project = project,
                                 playheadUsProvider = playheadUsProvider,
@@ -1945,7 +2022,20 @@ fun TimelinePanel(
                                 filmstripCache = filmstripCache,
                                 filmstripRevisionProvider = filmstripRevisionProvider,
                                 clipSourcePaths = clipSourcePaths,
+                                trackVerticalScrollState = trackVerticalScrollState,
+                                viewportHeightPxProvider = { viewportHeightPx },
+                                onMoveToTrackCommit = onMoveToTrackCommit,
+                                previewMoveToTrackBounds = previewMoveToTrackBounds,
                             )
+                            if (showBeatMarkers && beatMarkersUs.isNotEmpty()) {
+                                BeatMarkersOverlay(
+                                    beatsUs = beatMarkersUs,
+                                    durationUs = durationUs,
+                                    modifier = Modifier.width(timelineWidth).height(trackHeight * project.tracks.size),
+                                    scrollPxProvider = { horizontalScrollState.value.toFloat() },
+                                    viewportWidthPxProvider = { viewportWidthPx },
+                                )
+                            }
                             TimelinePlayheadOverlay(
                                 playheadUsProvider = playheadUsProvider,
                                 durationUs = durationUs,
@@ -2001,7 +2091,7 @@ private fun TimelineDragHudOverlay(
         when (preview) {
             is TimelineDragPreview.Trim -> {
                 val deltaMs = (durUs - preview.origDurationUs) / 1000L
-                (if (deltaMs >= 0L) "+" else "") + formatTime(kotlin.math.abs(deltaMs) * 1000L)
+                formatTrimDeltaBadge(deltaMs)
             }
 
             is TimelineDragPreview.Move -> {
@@ -2021,8 +2111,7 @@ private fun TimelineDragHudOverlay(
                     .offset {
                         IntOffset(clampedX.roundToInt(), with(density) { 6.dp.toPx() }.roundToInt())
                     }.onSizeChanged { pillWidthPx = it.width.toFloat() }
-                    .background(colors.surfaceElevated, RoundedCornerShape(999.dp))
-                    .border(1.dp, colors.accentPrimary, RoundedCornerShape(999.dp))
+                    .background(colors.surfaceElevated, RoundedCornerShape(StudioShapeTokens.radiusPill))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -2111,12 +2200,23 @@ private fun TimelineStaticTracksLayer(
         },
     previewTrimBounds: (clipId: String, newInUs: Long, newOutUs: Long) -> TimelineDragBounds? = { _, _, _ -> null },
     previewMoveBounds: (clipId: String, newStartUs: Long) -> TimelineDragBounds? = { _, _ -> null },
+    previewMoveToTrackBounds: (
+        (
+            clipId: String,
+            targetTrackId: String,
+            newStartUs: Long,
+        ) -> TimelineDragBounds?
+    )? = null,
     overlapCountProvider: () -> Int = { 0 },
     undoStackDepthProvider: () -> Int = { 0 },
     onDragMetric: ((action: String, recompDuringDrag: Int, undoDelta: Int) -> Unit)? = null,
     filmstripCache: FilmstripLruCache? = null,
     filmstripRevisionProvider: () -> Int = { 0 },
     clipSourcePaths: Map<String, String> = emptyMap(),
+    trackVerticalScrollState: androidx.compose.foundation.ScrollState =
+        androidx.compose.foundation.rememberScrollState(),
+    viewportHeightPxProvider: () -> Float = { 0f },
+    onMoveToTrackCommit: ((clipId: String, targetTrackId: String, newStartUs: Long) -> Unit)? = null,
 ) {
     val recompCount = remember { intArrayOf(0) }
     SideEffect {
@@ -2217,6 +2317,18 @@ private fun TimelineStaticTracksLayer(
     val edgeHitPx = with(density) { TRIM_EDGE_HIT_DP.dp.toPx() }
     val markerHitPx = with(density) { MARKER_HIT_DP.dp.toPx() }
     val activeSnapUsState = remember { mutableStateOf<Long?>(null) }
+    // Mid-drag undo/redo abort guard: any project.tracks change (an undo restores
+    // the previous clip set) invalidates the in-flight pointer loops.
+    var dragProjectGeneration by remember { mutableIntStateOf(0) }
+    LaunchedEffect(project.tracks) {
+        dragProjectGeneration++
+        val draggedId = dragPreviewState.value?.clipId
+        if (draggedId != null && project.tracks.none { track -> track.clips.any { it.id == draggedId } }) {
+            dragPreviewState.value = null
+            activeSnapUsState.value = null
+        }
+    }
+    val currentDragProjectGeneration by rememberUpdatedState(dragProjectGeneration)
     val totalHeight = rulerPx + trackPx * project.tracks.size
     val currentProject by rememberUpdatedState(project)
     val currentPlayheadUsProvider by rememberUpdatedState(playheadUsProvider)
@@ -2250,6 +2362,10 @@ private fun TimelineStaticTracksLayer(
     val currentOnMoveCommit by rememberUpdatedState(onMoveCommit)
     val currentPreviewTrimBounds by rememberUpdatedState(previewTrimBounds)
     val currentPreviewMoveBounds by rememberUpdatedState(previewMoveBounds)
+    val currentPreviewMoveToTrackBounds by rememberUpdatedState(previewMoveToTrackBounds)
+    val currentOnMoveToTrackCommit by rememberUpdatedState(onMoveToTrackCommit)
+    val currentTrackVerticalScrollState by rememberUpdatedState(trackVerticalScrollState)
+    val currentViewportHeightPxProvider by rememberUpdatedState(viewportHeightPxProvider)
     val currentOverlapCountProvider by rememberUpdatedState(overlapCountProvider)
     val currentUndoStackDepthProvider by rememberUpdatedState(undoStackDepthProvider)
     val currentPanelRecompCountProvider by rememberUpdatedState(panelRecompCountProvider)
@@ -2405,6 +2521,8 @@ private fun TimelineStaticTracksLayer(
                             }
 
                             applyTrimOffset((lastViewportX + horizontalScrollState.value) - downCanvasX)
+                            val startGeneration = currentDragProjectGeneration
+                            var aborted = false
                             val autoScrollJob =
                                 dragCoroutineScope.launch {
                                     var lastFrameNanos = 0L
@@ -2433,6 +2551,16 @@ private fun TimelineStaticTracksLayer(
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
+                                    if (currentDragProjectGeneration != startGeneration ||
+                                        currentProject.tracks.none { track ->
+                                            track.clips.any { it.id == edgeHit.clip.id }
+                                        }
+                                    ) {
+                                        aborted = true
+                                        dragPreviewState.value = null
+                                        activeSnapUsState.value = null
+                                        break
+                                    }
                                     if (event.changes.count { it.pressed } >= 2) break
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed || change.isConsumed) break
@@ -2476,7 +2604,7 @@ private fun TimelineStaticTracksLayer(
                                 val commitEnd = finalEndUs
                                 dragPreviewState.value = null
                                 activeSnapUsState.value = null
-                                if (commitStart != origStartUs || commitEnd != origEndUs) {
+                                if (!aborted && (commitStart != origStartUs || commitEnd != origEndUs)) {
                                     android.util.Log.d(
                                         "KinetixDragMetric",
                                         "gesture=clip_trim clipId=${edgeHit.clip.id} recompDuringDrag=$recompDuringDrag",
@@ -2521,6 +2649,7 @@ private fun TimelineStaticTracksLayer(
                                                 !change.isConsumed &&
                                                     (change.position - down.position).getDistance() <= slopPx
                                             return@withTimeoutOrNull if (isTap) {
+                                                change.consume()
                                                 ClipHoldOutcome.TAP
                                             } else {
                                                 ClipHoldOutcome.ABORT
@@ -2551,9 +2680,17 @@ private fun TimelineStaticTracksLayer(
                             val origStartUs = hit.startUs
                             val moveDownCanvasX = down.position.x
                             var lastViewportX = down.position.x - horizontalScrollState.value
+                            var lastPointerY = down.position.y
                             var edgeAutoScrollDir = 0
                             var edgeAutoScrollSpeedPxPerSec = 0f
+                            var verticalAutoScrollDir = 0
+                            var verticalAutoScrollSpeedPxPerSec = 0f
                             var finalStartUs = origStartUs
+                            val draggedTrackId =
+                                currentProject.tracks
+                                    .firstOrNull { track -> track.clips.any { it.id == hit.id } }
+                                    ?.trackId
+                            var finalTargetTrackId = draggedTrackId
                             dragPreviewState.value =
                                 TimelineDragPreview.Move(
                                     clipId = hit.id,
@@ -2575,15 +2712,40 @@ private fun TimelineStaticTracksLayer(
                                 val snappedStart = snapClipCandidate(rawStart, targets)
                                 activeSnapUsState.value =
                                     if (snappedStart != rawStart) snappedStart else null
-                                val bounds = currentPreviewMoveBounds(hit.id, snappedStart)
+                                val draggedTrack =
+                                    currentProject.tracks.firstOrNull { track ->
+                                        track.clips.any { it.id == hit.id }
+                                    }
+                                val hoveredTrackId =
+                                    resolveTrackAtY(
+                                        y = lastPointerY,
+                                        project = currentProject,
+                                        rulerPx = currentRulerPx,
+                                        trackPx = currentTrackPx,
+                                    )?.takeIf { track ->
+                                        draggedTrack != null &&
+                                            track.type == draggedTrack.type &&
+                                            track.trackId != draggedTrack.trackId
+                                    }?.trackId
+                                val bounds =
+                                    if (hoveredTrackId != null) {
+                                        currentPreviewMoveToTrackBounds
+                                            ?.invoke(hit.id, hoveredTrackId, snappedStart)
+                                            ?: currentPreviewMoveBounds(hit.id, snappedStart)
+                                    } else {
+                                        currentPreviewMoveBounds(hit.id, snappedStart)
+                                    }
                                 val previewStart = bounds?.startUs ?: snappedStart
                                 finalStartUs = previewStart
+                                val resolvedTrackId = bounds?.targetTrackId ?: draggedTrack?.trackId
+                                finalTargetTrackId = resolvedTrackId
                                 dragPreviewState.value =
                                     TimelineDragPreview.Move(
                                         clipId = hit.id,
                                         startUs = previewStart,
                                         durationUs = hit.durationUs,
                                         peerOverrides = bounds?.peerOverrides ?: emptyMap(),
+                                        targetTrackId = resolvedTrackId,
                                     )
                             }
 
@@ -2601,24 +2763,46 @@ private fun TimelineStaticTracksLayer(
                                         lastFrameNanos = frameNanos
                                         val dir = edgeAutoScrollDir
                                         val speed = edgeAutoScrollSpeedPxPerSec
+                                        val vDir = verticalAutoScrollDir
+                                        val vSpeed = verticalAutoScrollSpeedPxPerSec
+                                        var scrolled = false
                                         if (dir != 0 && speed > 0f && dtSec > 0f) {
                                             val beforeScroll = horizontalScrollState.value
                                             horizontalScrollState.dispatchRawDelta(dir * speed * dtSec)
-                                            if (horizontalScrollState.value != beforeScroll) {
-                                                applyMoveOffset(
-                                                    (lastViewportX + horizontalScrollState.value) - moveDownCanvasX,
-                                                )
-                                            }
+                                            if (horizontalScrollState.value != beforeScroll) scrolled = true
+                                        }
+                                        if (vDir != 0 && vSpeed > 0f && dtSec > 0f) {
+                                            val beforeVScroll = trackVerticalScrollState.value
+                                            trackVerticalScrollState.dispatchRawDelta(vDir * vSpeed * dtSec)
+                                            if (trackVerticalScrollState.value != beforeVScroll) scrolled = true
+                                        }
+                                        if (scrolled) {
+                                            applyMoveOffset(
+                                                (lastViewportX + horizontalScrollState.value) - moveDownCanvasX,
+                                            )
                                         }
                                     }
                                 }
+                            val startGeneration = currentDragProjectGeneration
+                            var aborted = false
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
+                                    if (currentDragProjectGeneration != startGeneration ||
+                                        currentProject.tracks.none { track ->
+                                            track.clips.any { it.id == hit.id }
+                                        }
+                                    ) {
+                                        aborted = true
+                                        dragPreviewState.value = null
+                                        activeSnapUsState.value = null
+                                        break
+                                    }
                                     if (event.changes.count { it.pressed } >= 2) break
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed || change.isConsumed) break
                                     change.consume()
+                                    lastPointerY = change.position.y
                                     val vpWidth = currentViewportWidthPxProvider()
                                     lastViewportX = change.position.x - horizontalScrollState.value
                                     if (vpWidth > 0f) {
@@ -2649,23 +2833,60 @@ private fun TimelineStaticTracksLayer(
                                         edgeAutoScrollDir = 0
                                         edgeAutoScrollSpeedPxPerSec = 0f
                                     }
+                                    val vpHeight = currentViewportHeightPxProvider()
+                                    val lastViewportY = change.position.y - trackVerticalScrollState.value
+                                    if (vpHeight > 0f) {
+                                        val edgeBandV = with(density) { 24.dp.toPx() }
+                                        val maxSpeedV = with(density) { 480.dp.toPx() }
+                                        when {
+                                            lastViewportY < edgeBandV -> {
+                                                verticalAutoScrollDir = -1
+                                                verticalAutoScrollSpeedPxPerSec =
+                                                    maxSpeedV *
+                                                    ((edgeBandV - lastViewportY) / edgeBandV).coerceIn(0f, 1f)
+                                            }
+
+                                            lastViewportY > vpHeight - edgeBandV -> {
+                                                verticalAutoScrollDir = 1
+                                                verticalAutoScrollSpeedPxPerSec =
+                                                    maxSpeedV *
+                                                    ((lastViewportY - (vpHeight - edgeBandV)) / edgeBandV)
+                                                        .coerceIn(0f, 1f)
+                                            }
+
+                                            else -> {
+                                                verticalAutoScrollDir = 0
+                                                verticalAutoScrollSpeedPxPerSec = 0f
+                                            }
+                                        }
+                                    } else {
+                                        verticalAutoScrollDir = 0
+                                        verticalAutoScrollSpeedPxPerSec = 0f
+                                    }
                                     applyMoveOffset((lastViewportX + horizontalScrollState.value) - moveDownCanvasX)
                                 }
                             } finally {
                                 autoScrollJob.cancel()
                                 val recompDuringDrag = sampleRecompTotal() - recompAtDragStart
                                 val commitStart = finalStartUs
+                                val commitTargetTrackId = finalTargetTrackId
+                                val movedCrossTrack =
+                                    commitTargetTrackId != null && commitTargetTrackId != draggedTrackId
                                 dragPreviewState.value = null
                                 activeSnapUsState.value = null
-                                if (currentSelectedClipId != hit.id) {
+                                if (!aborted && currentSelectedClipId != hit.id) {
                                     currentOnSelectClip(hit.id)
                                 }
-                                if (commitStart != origStartUs) {
+                                if (!aborted && (commitStart != origStartUs || movedCrossTrack)) {
                                     android.util.Log.d(
                                         "KinetixDragMetric",
                                         "gesture=clip_move clipId=${hit.id} recompDuringDrag=$recompDuringDrag",
                                     )
-                                    currentOnMoveCommit(hit.id, commitStart)
+                                    if (commitTargetTrackId != null && commitTargetTrackId != draggedTrackId) {
+                                        currentOnMoveToTrackCommit?.invoke(hit.id, commitTargetTrackId, commitStart)
+                                    } else {
+                                        currentOnMoveCommit(hit.id, commitStart)
+                                    }
                                     val undoDelta = currentUndoStackDepthProvider() - undoBefore
                                     currentOnDragMetric?.invoke("clip_move", recompDuringDrag, undoDelta)
                                     android.util.Log.d(
@@ -2673,6 +2894,7 @@ private fun TimelineStaticTracksLayer(
                                         "gesture=clip_move clipId=${hit.id} oldStartUs=$origStartUs " +
                                             "newStartUs=$commitStart playheadUs=${currentPlayheadUsProvider()} " +
                                             "scrollPx=${currentScrollPxProvider().toInt()} " +
+                                            "targetTrackId=${commitTargetTrackId ?: draggedTrackId} " +
                                             "overlap=${currentOverlapCountProvider()} undoDelta=$undoDelta",
                                     )
                                 }
@@ -2700,8 +2922,10 @@ private fun TimelineStaticTracksLayer(
                                             hitPx = markerHitPx,
                                         )
                                     if (marker != null) {
+                                        change.consume()
                                         currentOnPlayheadChange(marker.ptsUs)
                                     } else {
+                                        if (currentSelectedClipId != null) currentOnSelectClip(null)
                                         val candidateUs = xToUs(down.position.x, currentWidthPx, currentDurationUs)
                                         currentOnPlayheadChange(snapBeatCandidate(candidateUs))
                                     }
@@ -2722,11 +2946,11 @@ private fun TimelineStaticTracksLayer(
         if (rulerPx > 0f) {
             drawRect(colors.surfaceElevated, size = Size(size.width, rulerPx))
         }
-        val seconds = (durationUs / 1_000_000L).toInt().coerceAtLeast(1)
+        val seconds = (durationUs / 1_000_000L).toInt().coerceAtLeast(0)
         // TASK-009A §3.3: keep the "0s" label clear of the playhead cap.
         val zeroTickOffsetPx = RULER_ZERO_CLEARANCE_DP.toPx()
         for (second in 0..seconds) {
-            val x = (second.toFloat() / seconds.toFloat()) * widthPx
+            val x = usToX(second * 1_000_000L, widthPx, durationUs)
             drawLine(colors.dividerHairline, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
             if (rulerPx > 0f && second % 5 == 0) {
                 rulerTickLayouts[second]?.let {
@@ -2819,6 +3043,22 @@ private fun TimelineStaticTracksLayer(
                     val clipW = (right - left - 2f).coerceAtLeast(2f)
                     val clipH = (rectBottom - rectTop).coerceAtLeast(1f)
                     val clipToneColor = clip.tone.colorFor(colors)
+                    val crossTrackMove =
+                        dragPreview is TimelineDragPreview.Move &&
+                            dragPreview.clipId == clip.id &&
+                            dragPreview.targetTrackId != null &&
+                            dragPreview.targetTrackId != track.trackId
+                    if (crossTrackMove) {
+                        // Source-row placeholder only (alpha 0.25); the active ghost is
+                        // drawn in the post-loop pass above the destination background.
+                        drawRoundRect(
+                            color = clipToneColor.copy(alpha = 0.25f),
+                            topLeft = Offset(left + 1f, rectTop),
+                            size = Size(clipW, clipH),
+                            cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                        )
+                        return@forEach
+                    }
                     drawRoundRect(
                         color = clipToneColor,
                         topLeft = Offset(left + 1f, rectTop),
@@ -3027,6 +3267,42 @@ private fun TimelineStaticTracksLayer(
                     }
                 }
         }
+        // Post-loop cross-track ghost: drawn AFTER every track background so
+        // downward drags (V2 -> V1) stay visible on top of the target row.
+        val postDragPreview = dragPreviewState.value
+        if (postDragPreview is TimelineDragPreview.Move && postDragPreview.targetTrackId != null) {
+            val targetTrackIndex = project.tracks.indexOfFirst { it.trackId == postDragPreview.targetTrackId }
+            val sourceTrackIndex =
+                project.tracks.indexOfFirst { track -> track.clips.any { it.id == postDragPreview.clipId } }
+            if (targetTrackIndex >= 0 && targetTrackIndex != sourceTrackIndex) {
+                val ghostTop = rulerPx + targetTrackIndex * trackPx
+                val ghostLeft = usToX(postDragPreview.startUs, widthPx, durationUs)
+                val ghostRight = usToX(postDragPreview.endUs, widthPx, durationUs)
+                val ghostClipW = (ghostRight - ghostLeft - 2f).coerceAtLeast(2f)
+                val ghostRectTop = ghostTop + 4f
+                val ghostRectBottom = ghostTop + trackPx - 4f
+                val ghostClipH = (ghostRectBottom - ghostRectTop).coerceAtLeast(1f)
+                val ghostClip =
+                    project.tracks
+                        .getOrNull(sourceTrackIndex)
+                        ?.clips
+                        ?.firstOrNull { it.id == postDragPreview.clipId }
+                val ghostColor = (ghostClip?.tone ?: TimelineTrackTone.VIDEO).colorFor(colors)
+                drawRoundRect(
+                    color = ghostColor.copy(alpha = 0.55f),
+                    topLeft = Offset(ghostLeft + 1f, ghostRectTop),
+                    size = Size(ghostClipW, ghostClipH),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                )
+                drawRoundRect(
+                    color = colors.semanticWarn,
+                    topLeft = Offset(ghostLeft + 1f, ghostRectTop),
+                    size = Size(ghostClipW, ghostClipH),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                    style = Stroke(width = 1.8.dp.toPx()),
+                )
+            }
+        }
         if (rulerPx > 0f) {
             markers.forEach { marker ->
                 val x = (marker.ptsUs.toFloat() / durationUs.toFloat()) * widthPx
@@ -3137,8 +3413,9 @@ private fun TimecodeBadge(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalKinetixColors.current
+    val currentProvider by rememberUpdatedState(playheadUsProvider)
     val quantizedUs by remember(isPlaying) {
-        derivedStateOf { quantizeTimecodeUs(playheadUsProvider(), isPlaying) }
+        derivedStateOf { quantizeTimecodeUs(currentProvider(), isPlaying) }
     }
     Box(
         modifier =
@@ -3148,7 +3425,14 @@ private fun TimecodeBadge(
                 .background(colors.surfaceElevated, RoundedCornerShape(6.dp))
                 .padding(
                     horizontal = if (compactChrome || narrowPortrait) 6.dp else 10.dp,
-                    vertical = if (compactChrome) 2.dp else 5.dp,
+                    vertical =
+                        if (compactChrome) {
+                            2.dp
+                        } else if (narrowPortrait) {
+                            3.dp
+                        } else {
+                            5.dp
+                        },
                 ),
     ) {
         Text(
@@ -3227,4 +3511,10 @@ private fun formatTime(us: Long): String {
     val seconds = (totalMs / 1_000L) % 60L
     val millis = totalMs % 1_000L
     return String.format(Locale.US, "%02d:%02d.%03d", minutes, seconds, millis)
+}
+
+/** Signed trim-delta badge: explicit `+`/`-` prefix over the absolute timecode. */
+internal fun formatTrimDeltaBadge(deltaMs: Long): String {
+    val sign = if (deltaMs >= 0L) "+" else "-"
+    return sign + formatTime(abs(deltaMs) * 1000L)
 }
