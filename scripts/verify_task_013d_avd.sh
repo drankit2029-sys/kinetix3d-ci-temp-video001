@@ -108,6 +108,27 @@ EOF
 }
 
 
+# Container rows (e.g. color_wheel_readout_*) carry no text themselves: join descendant text.
+read_text_tree_by_rid() {
+  local xml_file="$1" target_rid="$2"
+  python3 - "$xml_file" "$target_rid" << 'EOF'
+import sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+for n in root.iter("node"):
+    if n.attrib.get("resource-id") == sys.argv[2]:
+        parts = [
+            (c.attrib.get("text") or c.attrib.get("content-desc") or "").strip()
+            for c in n.iter("node")
+        ]
+        txt = " ".join(p for p in parts if p)
+        if txt:
+            print(txt)
+            sys.exit(0)
+sys.exit(1)
+EOF
+}
+
+
 assert_rid_present() {
   local xml_file="$1" target_rid="$2"
   python3 - "$xml_file" "$target_rid" << 'EOF'
@@ -385,7 +406,13 @@ visible_rids = {
 for n in nodes:
     rid = n.attrib.get("resource-id", "")
     if rid.startswith("color_wheel_readout_") and n.attrib.get("visible-to-user", "true") == "true":
-        txt = (n.attrib.get("text") or n.attrib.get("content-desc") or "").strip()
+        # The readout row itself has no text; its R/G/B values are child TextViews.
+        txt = " ".join(
+            t for t in (
+                (c.attrib.get("text") or c.attrib.get("content-desc") or "").strip()
+                for c in n.iter("node")
+            ) if t
+        )
         wheel_key = rid[len("color_wheel_readout_"):]
         if txt and f"color_wheel_{wheel_key}" in visible_rids:
             print(f"{wheel_key}\t{rid}\t{txt}")
@@ -396,7 +423,11 @@ EOF
   [ -n "$wheel_info" ] && break
   sheet_bounds="$(find_bounds_by_rid_exact "$OUT_DIR/color_mask.xml" "inspector_half_sheet")"
   read -r hx1 hy1 hx2 hy2 <<< "$sheet_bounds"
-  adb -s "$SERIAL" shell input swipe "$(( (hx1 + hx2) / 2 ))" "$(( hy1 + (hy2 - hy1) * 4 / 5 ))" "$(( (hx1 + hx2) / 2 ))" "$(( hy1 + (hy2 - hy1) / 4 ))" 300
+  # Non-interactive origin: the sheet pads its content by 12.dp, so hx1 + 14.dp sits just
+  # inside the scrollable column's left edge - away from the centered color-wheel canvas
+  # (which consumes all pointers) and from the capsule sliders (which yield vertical drags).
+  scroll_x=$(( hx1 + 28 ))
+  adb -s "$SERIAL" shell input swipe "$scroll_x" "$(( hy1 + (hy2 - hy1) * 4 / 5 ))" "$scroll_x" "$(( hy1 + (hy2 - hy1) * 2 / 5 ))" 300
   sleep 1
   dump_ui "$OUT_DIR/color_mask.xml"
 done
@@ -407,7 +438,7 @@ read -r wx1 wy1 wx2 wy2 <<< "$wheel_bounds"
 adb -s "$SERIAL" shell input swipe "$(( (wx1 + wx2) / 2 ))" "$(( (wy1 + wy2) / 2 ))" "$(( wx1 + (wx2 - wx1) * 3 / 4 ))" "$(( wy1 + (wy2 - wy1) / 3 ))" 250
 sleep 1
 dump_ui "$OUT_DIR/after_wheel.xml"
-readout_after="$(read_text_by_rid "$OUT_DIR/after_wheel.xml" "$readout_rid")"
+readout_after="$(read_text_tree_by_rid "$OUT_DIR/after_wheel.xml" "$readout_rid")"
 test -n "$readout_after" && [ "$readout_after" != "$readout_before" ] || {
   echo "FAIL: Color wheel readout ($readout_rid) did not change after drag ('$readout_before' -> '${readout_after:-empty}')" >&2; exit 1
 }
@@ -416,7 +447,7 @@ test -n "$undo_xy" || { echo "FAIL: Top-bar Undo button missing" >&2; exit 1; }
 adb -s "$SERIAL" shell input tap "${undo_xy%% *}" "${undo_xy##* }"
 sleep 1
 dump_ui "$OUT_DIR/after_wheel_undo.xml"
-readout_undone="$(read_text_by_rid "$OUT_DIR/after_wheel_undo.xml" "$readout_rid")"
+readout_undone="$(read_text_tree_by_rid "$OUT_DIR/after_wheel_undo.xml" "$readout_rid")"
 [ "$readout_undone" = "$readout_before" ] || {
   echo "FAIL: Color wheel readout ($readout_rid) did not revert on Undo ('$readout_undone' != '$readout_before')" >&2; exit 1
 }
