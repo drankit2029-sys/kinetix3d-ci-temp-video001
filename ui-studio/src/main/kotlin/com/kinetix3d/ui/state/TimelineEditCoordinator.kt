@@ -337,9 +337,7 @@ class TimelineEditCoordinator(
                 }
             }
         val freezeSourceUs =
-            ClipTimeRemapEvaluator
-                .evaluateSourcePtsUs(clip, splitPtsUs)
-                .coerceIn(clip.sourceInUs, clip.sourceOutUs)
+            ClipTimeRemapEvaluator.evaluateSourcePtsUs(clip, splitPtsUs).coerceIn(clip.sourceInUs, clip.sourceOutUs)
         val hasLeft = splitPtsUs > clip.timelineInUs
         val hasRight = splitPtsUs < clip.timelineOutUs
         val freezeClipId = uniqueClipId(composition, "$clipId-freeze")
@@ -420,10 +418,7 @@ class TimelineEditCoordinator(
                     }
                 }.toPersistentList()
         val updatedComposition = composition.copy(clips = clips, transitions = transitions)
-        val updated =
-            demoState.copy(
-                compositions = demoState.compositions.putting(composition.compositionId, updatedComposition),
-            )
+        val updated = withComposition(composition, updatedComposition)
         applyEdit(updated)
         onPersist(updated, "freeze frame inserted")
         return freeze
@@ -497,10 +492,7 @@ class TimelineEditCoordinator(
                     transition
             ).toPersistentList()
         val updatedComposition = composition.copy(transitions = transitions)
-        val updated =
-            demoState.copy(
-                compositions = demoState.compositions.putting(composition.compositionId, updatedComposition),
-            )
+        val updated = withComposition(composition, updatedComposition)
         applyEdit(updated)
         onPersist(updated, "transition applied")
         return transition
@@ -514,10 +506,7 @@ class TimelineEditCoordinator(
         val track = composition.tracks[index]
         val updatedTrack = track.copy(isMuted = !track.isMuted)
         val updatedComposition = composition.copy(tracks = composition.tracks.set(index, updatedTrack))
-        val updated =
-            demoState.copy(
-                compositions = demoState.compositions.putting(composition.compositionId, updatedComposition),
-            )
+        val updated = withComposition(composition, updatedComposition)
         applyEdit(updated)
         onPersist(updated, if (updatedTrack.isMuted) "track muted" else "track unmuted")
         return true
@@ -531,10 +520,7 @@ class TimelineEditCoordinator(
         val track = composition.tracks[index]
         val updatedTrack = track.copy(isSolo = !track.isSolo)
         val updatedComposition = composition.copy(tracks = composition.tracks.set(index, updatedTrack))
-        val updated =
-            demoState.copy(
-                compositions = demoState.compositions.putting(composition.compositionId, updatedComposition),
-            )
+        val updated = withComposition(composition, updatedComposition)
         applyEdit(updated)
         onPersist(updated, if (updatedTrack.isSolo) "track soloed" else "track unsoloed")
         return true
@@ -547,8 +533,7 @@ class TimelineEditCoordinator(
         if (index < 0) return false
         val updatedTrack = composition.tracks[index].copy(isLocked = !composition.tracks[index].isLocked)
         val updatedComposition = composition.copy(tracks = composition.tracks.set(index, updatedTrack))
-        val updated =
-            demoState.copy(compositions = demoState.compositions.putting(composition.compositionId, updatedComposition))
+        val updated = withComposition(composition, updatedComposition)
         applyEdit(updated)
         onPersist(updated, if (updatedTrack.isLocked) "track locked" else "track unlocked")
         return true
@@ -561,8 +546,7 @@ class TimelineEditCoordinator(
         if (index < 0) return false
         val updatedTrack = composition.tracks[index].copy(isShy = !composition.tracks[index].isShy)
         val updatedComposition = composition.copy(tracks = composition.tracks.set(index, updatedTrack))
-        val updated =
-            demoState.copy(compositions = demoState.compositions.putting(composition.compositionId, updatedComposition))
+        val updated = withComposition(composition, updatedComposition)
         applyEdit(updated)
         onPersist(updated, if (updatedTrack.isShy) "track hidden" else "track shown")
         return true
@@ -576,8 +560,7 @@ class TimelineEditCoordinator(
         val mutable = tracks.toMutableList()
         mutable.add(toIndex, mutable.removeAt(fromIndex))
         val updatedComposition = composition.copy(tracks = mutable.toPersistentList())
-        val updated =
-            demoState.copy(compositions = demoState.compositions.putting(composition.compositionId, updatedComposition))
+        val updated = withComposition(composition, updatedComposition)
         applyEdit(updated)
         onPersist(updated, "track reordered")
         return true
@@ -619,6 +602,11 @@ class TimelineEditCoordinator(
                 ),
         )
 
+    private fun withComposition(
+        composition: CompositionGraph,
+        updated: CompositionGraph,
+    ): ProjectState = demoState.copy(compositions = demoState.compositions.putting(composition.compositionId, updated))
+
     private fun uniqueClipId(
         composition: CompositionGraph,
         base: String,
@@ -645,10 +633,7 @@ class TimelineEditCoordinator(
             composition.copy(
                 clips = composition.clips.putting(clipId, clip.copy(nodeGraph = updatedGraph)),
             )
-        val updated =
-            demoState.copy(
-                compositions = demoState.compositions.putting(composition.compositionId, updatedComposition),
-            )
+        val updated = withComposition(composition, updatedComposition)
         applyEdit(updated)
         onPersist(updated, status)
     }
@@ -675,13 +660,31 @@ class TimelineEditCoordinator(
             )
         val updatedComposition =
             composition.copy(clips = composition.clips.putting(clipId, clip.copy(transform = updatedTransform)))
-        val updated =
-            demoState.copy(
-                compositions = demoState.compositions.putting(composition.compositionId, updatedComposition),
-            )
+        val updated = withComposition(composition, updatedComposition)
         applyEdit(updated)
         onPersist(updated, "clip transform saved")
         runCatching { Log.i("KinetixWorkflow", "event=transform_commit clipId=$clipId") }
+    }
+
+    /**
+     * TASK-013D: atomic inspector gesture commit applying [overrides] to the clip
+     * transform and storing [graph] in exactly one Undo + persist entry; a locked
+     * track rejects with zero state or Undo mutation.
+     */
+    fun commitClipNodeGraphAndTransform(
+        clipId: String,
+        graph: NodeGraph,
+        overrides: TransientOverrideMap,
+        clipLocalTimeUs: Long,
+        label: String,
+    ): Boolean {
+        if (isClipOnLockedTrack(clipId)) return false
+        val clip = demoState.activeComposition().clips[clipId] ?: return false
+        val transform = ClipTransformMath.applyCommittedOverrides(clip.transform, overrides, clipId, clipLocalTimeUs)
+        val updated = replaceClip(demoState.activeComposition(), clip.copy(nodeGraph = graph, transform = transform))
+        applyEdit(updated)
+        onPersist(updated, label)
+        return true
     }
 
     fun updateClipTransformCurve(
@@ -821,10 +824,7 @@ class TimelineEditCoordinator(
                 clips = composition.clips.putting(clipId, updatedClip),
                 polygons = newPolygons,
             )
-        val updated =
-            demoState.copy(
-                compositions = demoState.compositions.putting(composition.compositionId, updatedComp),
-            )
+        val updated = withComposition(composition, updatedComp)
         applyEdit(updated)
         onPersist(updated, "mask cleared")
         runCatching { Log.i("KinetixWorkflow", "event=mask_commit clipId=$clipId action=clear") }
@@ -883,10 +883,7 @@ class TimelineEditCoordinator(
                 clips = composition.clips.putting(clipId, updatedClip),
                 polygons = composition.polygons.putting(shape.polygonId, shape),
             )
-        val updated =
-            demoState.copy(
-                compositions = demoState.compositions.putting(composition.compositionId, updatedComp),
-            )
+        val updated = withComposition(composition, updatedComp)
         if (updated == demoState) return false
         applyEdit(updated)
         onPersist(updated, "mask saved")
@@ -1330,11 +1327,8 @@ class TimelineEditCoordinator(
     ) {
         val newSettings = demoState.settings.copy(width = width, height = height, fps = fps)
         val composition = demoState.activeComposition().copy(settings = newSettings)
-        val updated =
-            demoState.copy(
-                settings = newSettings,
-                compositions = demoState.compositions.putting(composition.compositionId, composition),
-            )
+        val updatedCompositions = demoState.compositions.putting(composition.compositionId, composition)
+        val updated = demoState.copy(settings = newSettings, compositions = updatedCompositions)
         applyEdit(updated)
         onPersist(updated, "settings saved")
     }
