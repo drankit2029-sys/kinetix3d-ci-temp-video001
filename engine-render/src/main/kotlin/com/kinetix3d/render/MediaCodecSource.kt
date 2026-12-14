@@ -346,6 +346,20 @@ class MediaCodecSource(
                     continue
                 }
                 if (!playing) {
+                    if (MediaCodecProxyLatchPolicy.shouldAutoSeedInitialSeek(
+                            playing = playing,
+                            hasLatchedFrame = hasLatchedFrame,
+                            decodedPtsUs = decodedPtsUs,
+                            eofReached = eofReached,
+                            consecutiveSeekFailures = consecutiveSeekFailures,
+                        )
+                    ) {
+                        val seedUs = lastTargetUs.coerceAtLeast(0L)
+                        if (seekTargetUs.compareAndSet(NO_SEEK, seedUs)) {
+                            pendingSeekTargetUs.set(seedUs)
+                            continue
+                        }
+                    }
                     waitForWake(IDLE_WAIT_MS)
                     continue
                 }

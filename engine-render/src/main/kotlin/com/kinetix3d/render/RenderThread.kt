@@ -106,6 +106,7 @@ class RenderThread(
     private var emaFrameNanos = 0.0
     private var emaFps = 0.0
     private var lastStatsPostNanos = 0L
+    private var lastLoggedLatched = false
     private var totalRenderedFrames = 0L
 
     @Volatile
@@ -235,6 +236,8 @@ class RenderThread(
             executor?.close()
             executor = null
             createSource()
+            frameRequested.set(false)
+            lastLoggedLatched = false
             hasRenderedTicket = false
             lastTicket?.let { pendingTicket.set(it) }
             renderFrame()
@@ -249,6 +252,8 @@ class RenderThread(
             executor?.close()
             executor = null
             createSource()
+            frameRequested.set(false)
+            lastLoggedLatched = false
             hasRenderedTicket = false
             lastTicket?.let { pendingTicket.set(it) }
             renderFrame()
@@ -615,7 +620,11 @@ class RenderThread(
                             )
                         }
                         if (core.swapBuffers()) {
-                            hasRenderedTicket = true
+                            hasRenderedTicket =
+                                MediaCodecProxyLatchPolicy.shouldMarkTicketRendered(
+                                    hasActiveSource = activeSource != null,
+                                    isSourceFrameReady = activeSource?.isFrameReady == true,
+                                )
                             runCatching { renderLock.clearAfterSwap() }
                             recordFrame(
                                 startNanos = startNanos,
@@ -722,8 +731,10 @@ class RenderThread(
             emaFps = if (emaFps == 0.0) fps else emaFps * 0.9 + fps * 0.1
         }
         lastRenderNanos = now
-        if (now - lastStatsPostNanos < STATS_INTERVAL_NANOS) return
+        val latchRisingEdge = latched && !lastLoggedLatched
+        if (!latchRisingEdge && now - lastStatsPostNanos < STATS_INTERVAL_NANOS) return
         lastStatsPostNanos = now
+        lastLoggedLatched = latched
         Log.d(
             "KinetixRenderStats",
             "frames=$totalRenderedFrames fps=${String.format(java.util.Locale.US, "%.1f", emaFps)} " +

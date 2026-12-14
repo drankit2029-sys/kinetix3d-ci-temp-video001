@@ -303,6 +303,12 @@ class KinetixRenderView
             val clipLocalPtsUs =
                 activeClip?.let { (playheadUs - it.timelineInUs).coerceIn(0L, it.durationUs) } ?: playheadUs
             val activeOverlayClip = selectOverlayVideoClip(comp, playheadUs, selectedClipId)
+            val remappedOverlayPtsUs =
+                if (activeOverlayClip != null) {
+                    ClipTimeRemapEvaluator.evaluateSourcePtsUs(activeOverlayClip, playheadUs)
+                } else {
+                    overlayPtsUs
+                }
             val overlayClipLocalPtsUs =
                 activeOverlayClip?.let { (playheadUs - it.timelineInUs).coerceIn(0L, it.durationUs) } ?: overlayPtsUs
             renderThread.setTicket(
@@ -314,7 +320,7 @@ class KinetixRenderView
                     generation = 1L,
                     graph = projectGraph ?: demoClipGraph(),
                     playing = isPlaying,
-                    overlayPtsUs = overlayPtsUs,
+                    overlayPtsUs = remappedOverlayPtsUs,
                     onionSkinConfig = onionSkinConfig,
                     loupeSpec = loupeSpec,
                     polygons = comp.polygons + this.polygons,
