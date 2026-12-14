@@ -1,5 +1,7 @@
 package com.kinetix3d.ui
 
+import com.kinetix3d.model.ClipAudioSpec
+import com.kinetix3d.model.ClipNode
 import com.kinetix3d.model.Easing
 import com.kinetix3d.model.GraphNode
 import com.kinetix3d.model.Keyframe
@@ -247,6 +249,167 @@ class CurveGraphBindingTest {
         assertEquals(2f, transform.scale.z)
         assertEquals(1f, transform.scale.x)
         assertNull(coordinator.redoStack.firstOrNull())
+    }
+
+    // ------------------------------------------------------------------
+    // TASK-013C D-18: all-keyframes curve editor
+    // ------------------------------------------------------------------
+
+    private fun animatedCurve(vararg points: Pair<Long, Float>): KeyframeCurve<Float> =
+        KeyframeCurve(points.map { (us, value) -> Keyframe(us, value, Easing.Linear) })
+
+    private fun clipFixture(): ClipNode = demoProjectState().activeComposition().clips.getValue("Winter Olympics")
+
+    private fun unionGraph(radiusKeyframes: Int = 0): NodeGraph {
+        val radiusChannel =
+            if (radiusKeyframes > 0) {
+                ParamChannel.animated(
+                    KeyframeCurve(
+                        (0 until radiusKeyframes).map { index ->
+                            Keyframe(index * 100_000L, index.toFloat(), Easing.Linear)
+                        },
+                    ),
+                )
+            } else {
+                ParamChannel.constant(0.2f)
+            }
+        val entries = linkedMapOf<String, GraphNode>()
+        entries[NodeSchemaIds.GROUP_INPUT] = GraphNode(NodeSchemaIds.GROUP_INPUT, NodeSchemaIds.GROUP_INPUT)
+        entries["color"] =
+            GraphNode(
+                nodeId = "color",
+                schemaId = "kinetix.color-suite",
+                params = persistentMapOf("contrast" to ParamChannel.constant(1.15f)),
+            )
+        entries["blur"] =
+            GraphNode(nodeId = "blur", schemaId = "kinetix.blur", params = persistentMapOf("radius" to radiusChannel))
+        entries["corner"] = GraphNode(nodeId = "corner", schemaId = "kinetix.corner-pin")
+        entries[NodeSchemaIds.GROUP_OUTPUT] = GraphNode(NodeSchemaIds.GROUP_OUTPUT, NodeSchemaIds.GROUP_OUTPUT)
+        return NodeGraph(nodes = entries.toPersistentHashMap())
+    }
+
+    @Test
+    fun listEditableParamsUnionsAuthoredAndCatalogChannelsWithCounts() {
+        val targets = CurveGraphBinding.listEditableParams(unionGraph(radiusKeyframes = 3))
+        val colorTargets = targets.filter { it.nodeId == "color" }
+        // Authored channel survives...
+        assertNotNull(colorTargets.firstOrNull { it.paramKey == "contrast" })
+        // ...and never hides the remaining catalog channels (Float + Color4f components).
+        assertTrue(colorTargets.any { it.paramKey == "exposure" })
+        assertTrue(colorTargets.any { it.paramKey == "lift.r" })
+        assertTrue(colorTargets.any { it.paramKey == "lift.a" })
+        // Vec2 expansion for corner-pin.
+        assertTrue(targets.any { it.nodeId == "corner" && it.paramKey == "topLeft.x" })
+        assertTrue(targets.any { it.nodeId == "corner" && it.paramKey == "topLeft.y" })
+        // Live keyframe counts from the authored ParamChannel.
+        assertEquals(3, targets.first { it.nodeId == "blur" && it.paramKey == "radius" }.keyframeCount)
+        // catalogFloatDefault resolves non-FloatParam defaults (Color4f alpha defaults to 1f).
+        val alphaTarget = targets.first { it.nodeId == "color" && it.paramKey == "lift.a" }
+        val seeded = CurveGraphBinding.resolveValueCurve(unionGraph(), alphaTarget, clipDurationUs = 2_000_000L)
+        assertEquals(1f, seeded.keyframes.first().value)
+        assertEquals(1f, seeded.keyframes.last().value)
+    }
+
+    @Test
+    fun listAllClipTargetsSurfacesTransformFxAudioAndSpeed() {
+        val clip =
+            clipFixture().copy(
+                audio =
+                    ClipAudioSpec(
+                        volumeCurve = animatedCurve(0L to -3f, 500_000L to 0f),
+                        panCurve = animatedCurve(0L to -0.5f, 500_000L to 0.5f),
+                    ),
+                timeRemap = TimeRemapSpec.VelocityBezierCurve(animatedCurve(0L to 1f, 500_000L to 2f)),
+            )
+        val targets = CurveGraphBinding.listAllClipTargets(clip, unionGraph())
+        assertTrue(targets.any { it.kind == CurveTargetKind.TRANSFORM_CHANNEL && it.label == "Position X" })
+        assertTrue(targets.any { it.kind == CurveTargetKind.NODE_PARAM && it.label == "Blur · radius" })
+        assertTrue(targets.any { it.kind == CurveTargetKind.AUDIO_CHANNEL && it.label == "Audio · Volume" })
+        assertTrue(targets.any { it.kind == CurveTargetKind.AUDIO_CHANNEL && it.label == "Audio · Pan" })
+        assertTrue(targets.any { it.kind == CurveTargetKind.SPEED_CHANNEL && it.label == "Speed · Rate" })
+    }
+
+    @Test
+    fun keyframedChannelsSortFirstAndFormatBadges() {
+        val targets = CurveGraphBinding.listAllClipTargets(clipFixture(), unionGraph(radiusKeyframes = 3))
+        val first = targets.first()
+        assertEquals("Blur · radius", first.label)
+        assertEquals(3, first.keyframeCount)
+        assertEquals("Blur · radius (3)", CurveGraphBinding.formatParamChipLabel(first))
+        val firstZero = targets.indexOfFirst { it.keyframeCount == 0 }
+        assertTrue(firstZero > 0)
+        assertTrue(targets.drop(firstZero).all { it.keyframeCount == 0 })
+        assertEquals("Position X", CurveGraphBinding.formatParamChipLabel(targets.first { it.label == "Position X" }))
+    }
+
+    @Test
+    fun keyframedOnlyFiltersStrictlyToAuthoredChannels() {
+        val clip =
+            clipFixture().copy(
+                timeRemap = TimeRemapSpec.VelocityBezierCurve(animatedCurve(0L to 1f, 500_000L to 2f)),
+            )
+        val all = CurveGraphBinding.listAllClipTargets(clip, unionGraph(radiusKeyframes = 3))
+        val filtered = CurveGraphBinding.listAllClipTargets(clip, unionGraph(radiusKeyframes = 3), keyframedOnly = true)
+        assertTrue(filtered.isNotEmpty())
+        assertTrue(filtered.all { it.keyframeCount >= 1 })
+        assertEquals(all.count { it.keyframeCount >= 1 }, filtered.size)
+    }
+
+    @Test
+    fun resolveAutoSelectedTargetPreservesExplicitZeroKeyframeSelection() {
+        val targets = CurveGraphBinding.listAllClipTargets(clipFixture(), unionGraph(radiusKeyframes = 3))
+        val keyframed = targets.first { it.keyframeCount >= 1 }
+        val zero = targets.first { it.keyframeCount == 0 }
+        // Null selection, clip switch and stale (removed-node) targets auto-select the first keyframed channel.
+        assertEquals(keyframed, CurveGraphBinding.resolveAutoSelectedTarget(targets, null))
+        assertEquals(keyframed, CurveGraphBinding.resolveAutoSelectedTarget(targets, zero, isClipSwitch = true))
+        val stale = zero.copy(nodeId = "removed-node")
+        assertEquals(keyframed, CurveGraphBinding.resolveAutoSelectedTarget(targets, stale))
+        // Explicit user selection of a 0-keyframe chip is preserved.
+        assertEquals(zero, CurveGraphBinding.resolveAutoSelectedTarget(targets, zero))
+        // No keyframed channels -> first target.
+        val flat = targets.map { it.copy(keyframeCount = 0) }
+        assertEquals(flat.first(), CurveGraphBinding.resolveAutoSelectedTarget(flat, null))
+    }
+
+    @Test
+    fun audioCurveCommitRoundTripsThroughCoordinatorUndoRedoAndLock() {
+        val coordinator = TimelineEditCoordinator(demoProjectState())
+        val persists = mutableListOf<String>()
+        coordinator.onPersist = { _, message -> persists += message }
+        val clipId = "Winter Olympics"
+        val clip = coordinator.demoState.activeComposition().clips.getValue(clipId)
+        val seeded = CurveGraphBinding.resolveAudioCurve(clip.audio, AudioCurveKeys.VOLUME_DB, clip.durationUs)
+        assertEquals(clip.audio.volumeDb, seeded.keyframes.first().value)
+        val curve = animatedCurve(0L to -6f, 1_000_000L to 3f)
+        coordinator.updateClipAudioCurve(clipId, AudioCurveKeys.VOLUME_DB, curve)
+        assertEquals(listOf("audio curve saved"), persists)
+        assertTrue(coordinator.canUndo)
+        assertEquals(curve, coordinator.demoState.activeComposition().clips.getValue(clipId).audio.volumeCurve)
+        // The pure commit matches the coordinator result exactly.
+        val committed = CurveGraphBinding.commitAudioCurve(demoProjectState(), clipId, AudioCurveKeys.VOLUME_DB, curve)
+        assertEquals(curve, committed.activeComposition().clips.getValue(clipId).audio.volumeCurve)
+        coordinator.undo()
+        assertNull(coordinator.demoState.activeComposition().clips.getValue(clipId).audio.volumeCurve)
+        coordinator.redo()
+        assertEquals(curve, coordinator.demoState.activeComposition().clips.getValue(clipId).audio.volumeCurve)
+        // Locked track: no further undo entry, no persist, no mutation.
+        coordinator.toggleTrackLock(clip.trackId)
+        val depth = coordinator.undoStackDepth
+        val persistedBefore = persists.size
+        coordinator.updateClipAudioCurve(clipId, AudioCurveKeys.PAN, animatedCurve(0L to -0.25f, 1_000_000L to 0.25f))
+        assertEquals(depth, coordinator.undoStackDepth)
+        assertEquals(persistedBefore, persists.size)
+        assertNull(coordinator.demoState.activeComposition().clips.getValue(clipId).audio.panCurve)
+    }
+
+    @Test
+    fun overrideKeyForAudioAndSpeedChannels() {
+        val clip = clipFixture()
+        val volume = CurveGraphBinding.listAudioTargets(clip).first { it.paramKey == AudioCurveKeys.VOLUME_DB }
+        assertEquals(OverrideKey(clip.clipId, AudioCurveKeys.VOLUME_DB), CurveGraphBinding.overrideKeyFor(volume))
+        val speed = CurveGraphBinding.listSpeedTarget(clip)
+        assertEquals(OverrideKey(clip.clipId, SPEED_CURVE_PARAM_KEY), CurveGraphBinding.overrideKeyFor(speed))
     }
 }
 

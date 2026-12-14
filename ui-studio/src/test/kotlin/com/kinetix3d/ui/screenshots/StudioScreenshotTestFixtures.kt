@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -42,7 +41,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -54,7 +52,11 @@ import com.kinetix3d.ui.PermissionGuideState
 import com.kinetix3d.ui.PermissionKind
 import com.kinetix3d.ui.PermissionPromptStage
 import com.kinetix3d.ui.StudioHudTouchSlot
+import com.kinetix3d.ui.TimelineClipUi
+import com.kinetix3d.ui.TimelinePanel
+import com.kinetix3d.ui.TimelineProjectUi
 import com.kinetix3d.ui.TimelineTrackTone
+import com.kinetix3d.ui.TimelineTrackUi
 import com.kinetix3d.ui.colorFor
 import com.kinetix3d.ui.theme.KinetixTheme
 import com.kinetix3d.ui.theme.LocalKinetixColors
@@ -371,96 +373,63 @@ fun EffectsHierarchyFixture() {
 
 @Composable
 fun TimelineClipBarFixture() {
-    val colors = LocalKinetixColors.current
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxWidth().weight(1f).padding(8.dp)) {
-            TimelinePaneFixtureStandalone()
-        }
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .background(colors.surfaceChrome)
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                    .semantics { contentDescription = "Contextual Clip Bar" },
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ClipBarChip("Split", StudioIcons.Scissors)
-            ClipBarChip("FX", StudioIcons.Sliders)
-            ClipBarChip("Color", StudioIcons.Layers)
-            ClipBarChip("Audio", StudioIcons.VolumeUp)
-            ClipBarChip("Speed", StudioIcons.SkipNext)
-            ClipBarChip("Delete", StudioIcons.Undo)
-            Box {
-                ClipBarChip("Add", StudioIcons.ArrowRight)
-                DropdownMenu(expanded = true, onDismissRequest = {}) {
+    val project =
+        remember {
+            TimelineProjectUi(
+                name = "Fixture Timeline",
+                durationUs = 24_000_000L,
+                fps = 60.0,
+                tracks =
                     listOf(
-                        "Media Pool",
-                        "Node Studio",
-                        "Curve Editor",
-                        "Audio Mixer",
-                        "3D Stage & GLSL",
-                    ).forEach { label ->
-                        DropdownMenuItem(text = { Text(label) }, onClick = {})
-                    }
-                }
-            }
+                        TimelineTrackUi(
+                            name = "V1",
+                            type = "VIDEO",
+                            clips =
+                                listOf(
+                                    TimelineClipUi(
+                                        id = "v1a",
+                                        label = "Interview",
+                                        startUs = 0L,
+                                        durationUs = 8_000_000L,
+                                        color = Color(0xFF5E9EFF),
+                                        isVideo = true,
+                                        keyframeOffsetsUs = listOf(1_000_000L, 3_500_000L, 6_000_000L),
+                                        isLinkedAudioVideo = true,
+                                        speedBadge = "2x",
+                                    ),
+                                    TimelineClipUi(
+                                        "v1b", "B-Roll", 10_000_000L, 6_000_000L, Color(0xFF4F7FA8), isVideo = true,
+                                    ),
+                                ),
+                        ),
+                        TimelineTrackUi(
+                            name = "V2",
+                            type = "VIDEO",
+                            clips = listOf(TimelineClipUi("v2a", "Title", 2_000_000L, 4_000_000L, Color(0xFF7A6FA8))),
+                            isMuted = true,
+                        ),
+                        TimelineTrackUi(
+                            name = "A1",
+                            type = "AUDIO",
+                            clips = listOf(TimelineClipUi("a1a", "Music Bed", 0L, 16_000_000L, Color(0xFF4F8F7A))),
+                            isSolo = true,
+                        ),
+                    ),
+            )
         }
-    }
-}
-
-@Composable
-fun ClipBarChip(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-) {
-    val colors = LocalKinetixColors.current
-    Column(
-        modifier =
-            Modifier
-                .widthIn(min = 48.dp)
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
-                .clickable {}
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(icon, contentDescription = label, tint = colors.inkSecondary, modifier = Modifier.size(16.dp))
-        Text(label, color = colors.inkSecondary, fontSize = 9.sp, maxLines = 1)
-    }
-}
-
-@Composable
-private fun TimelinePaneFixtureStandalone() {
-    val colors = LocalKinetixColors.current
-    Column(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
-                .background(colors.surfaceChrome)
-                .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            repeat(16) { index ->
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(if (index % 4 == 0) 8.dp else 4.dp)
-                        .background(if (index % 4 == 0) colors.inkMuted else colors.surfaceHover),
-                )
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        TimelineTrackRow(TimelineTrackTone.VIDEO, "Interview_A.mp4", 0.55f)
-        TimelineTrackRow(TimelineTrackTone.STAGE_3D, "Stage 3D", 0.32f)
-        TimelineTrackRow(TimelineTrackTone.FX, "Color Grade", 0.24f)
-        TimelineTrackRow(TimelineTrackTone.AUDIO, "VO.wav", 0.68f)
-        Spacer(Modifier.weight(1f))
-    }
+    var selectedClipId by remember { mutableStateOf<String?>("v1a") }
+    // TimelinePanel composes the real bottom-pinned TimelineContextualBar for the
+    // selected clip, so this fixture exercises the production composition path.
+    TimelinePanel(
+        project = project,
+        playheadUsProvider = { 3_500_000L },
+        onPlayheadChange = {},
+        isPlaying = false,
+        onPlayingChange = {},
+        selectedClipId = selectedClipId,
+        onSelectClip = { selectedClipId = it },
+        modifier = Modifier.fillMaxSize(),
+    )
 }
 
 // ---------------------------------------------------------------------------

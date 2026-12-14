@@ -1957,12 +1957,6 @@ fun KinetixStudioApp(
                                 )
                             }
                         },
-                        contextualClipBarSlot =
-                            if (studioLayoutMode == StudioLayoutMode.COMPACT_PORTRAIT) {
-                                { m -> StudioContextualClipBar(m, holder, minTouchTarget) }
-                            } else {
-                                null
-                            },
                         bottomSheetSlot = {
                             StudioBottomSheetHost(holder) {
                                 StudioSidePanel(
