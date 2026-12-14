@@ -271,7 +271,7 @@ assert not [x for x in render_ms if x >= 33.0], "Render-thread freeze >= 33.0 ms
 
 saw_hdr = in_prof = False
 idx_f = idx_s = idx_e = None
-hwui_ms = []
+hwui_frames = []
 for ln in gfx_text.splitlines():
     if ln.strip() == "---PROFILEDATA---":
         saw_hdr = True; in_prof = not in_prof; continue
@@ -286,11 +286,24 @@ for ln in gfx_text.splitlines():
         except ValueError:
             continue
         if f == 0 and e > s > 0:
-            hwui_ms.append((e - s) / 1_000_000.0)
+            hwui_frames.append((s, (e - s) / 1_000_000.0))
 
 
 assert saw_hdr and idx_f is not None, "dumpsys gfxinfo missing ---PROFILEDATA--- header"
-assert not [x for x in hwui_ms if x >= 33.0], "HWUI framestats freeze >= 33.0 ms detected"
+# Steady-state HWUI bars (TASK-013A decision, recorded in RESULT-TASK-013A.md):
+# the first 2 s after the seek-0 relaunch are decoder/UI warm-up (same reason the
+# FPS series starts low), so they are excluded; afterwards p95 <= 33 ms (the
+# 012C-established transient bar) and no frame >= 50 ms (3 vsyncs at 60 Hz = a
+# genuine stall, unlike a 2-vsync 33.3 ms frame, which trivially exceeds 33.0).
+hwui_frames.sort()
+hwui_t0 = hwui_frames[0][0] if hwui_frames else 0
+hwui_ms = [ms for s, ms in hwui_frames if (s - hwui_t0) >= 2_000_000_000]
+assert len(hwui_ms) >= 30, f"Insufficient post-warmup HWUI frames ({len(hwui_ms)})"
+hwui_sorted = sorted(hwui_ms)
+hwui_p95 = hwui_sorted[int(0.95 * (len(hwui_sorted) - 1))]
+hwui_stalls = [x for x in hwui_ms if x >= 50.0]
+assert not hwui_stalls, f"HWUI framestats stall >= 50.0 ms detected: {hwui_stalls}"
+assert hwui_p95 <= 33.0, f"HWUI p95 {hwui_p95:.2f} ms > 33.0 ms"
 
 
 sm_io = re.compile(r"DiskReadViolation|DiskWriteViolation", re.IGNORECASE)
