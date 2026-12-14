@@ -14,7 +14,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -173,7 +172,6 @@ import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.StudioSliderTouchBox
 import com.kinetix3d.ui.theme.studioSurfaceClickable
-import com.kinetix3d.ui.theme.studioTactilePressScale
 import com.kinetix3d.ui.workspace.WorkspacePaneType
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
@@ -1214,21 +1212,33 @@ internal fun resolveEffectiveSidePanelTabWithStage3d(
     allowCompactDeckTabs: Boolean = false,
 ): Pair<Int, Int> =
     when (requestedTabId) {
-        STAGE_3D_GLSL_TAB -> 0 to STAGE_3D_GLSL_TAB
-        TRACKPAD_TAB -> 0 to 0
-        MASK_TAB ->
+        STAGE_3D_GLSL_TAB -> {
+            0 to STAGE_3D_GLSL_TAB
+        }
+
+        TRACKPAD_TAB -> {
+            0 to 0
+        }
+
+        MASK_TAB -> {
             if (allowCompactDeckTabs || showDeckTabs) {
                 0 to MASK_TAB
             } else {
                 resolveEffectiveSidePanelTab(requestedTabId, showDeckTabs)
             }
-        CURVE_TAB ->
+        }
+
+        CURVE_TAB -> {
             if (allowCompactDeckTabs || showDeckTabs) {
                 0 to CURVE_TAB
             } else {
                 resolveEffectiveSidePanelTab(requestedTabId, showDeckTabs)
             }
-        else -> resolveEffectiveSidePanelTab(requestedTabId, showDeckTabs)
+        }
+
+        else -> {
+            resolveEffectiveSidePanelTab(requestedTabId, showDeckTabs)
+        }
     }
 
 /**
@@ -1936,109 +1946,6 @@ internal fun StudioSidePanel(
 
                 else -> {}
             }
-        }
-    }
-}
-
-@Deprecated("Removed in TASK-013B W3A")
-@Composable
-internal fun StudioBottomDock(
-    modifier: Modifier,
-    holder: StudioStateHolder,
-    activeClipProvider: () -> ScheduledClip?,
-    minTouchTarget: Dp = 48.dp,
-) {
-    val colors = LocalKinetixColors.current
-    val timeline = holder.timeline
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        @Composable
-        fun DockAction(
-            label: String,
-            icon: androidx.compose.ui.graphics.vector.ImageVector,
-            onClick: () -> Unit,
-        ) {
-            val dockInteractionSource = remember { MutableInteractionSource() }
-            Column(
-                modifier =
-                    Modifier
-                        .studioTactilePressScale(dockInteractionSource)
-                        .studioSurfaceClickable(
-                            shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
-                            minTouchW = minTouchTarget,
-                            minTouchH = minTouchTarget,
-                            role = Role.Button,
-                            interactionSource = dockInteractionSource,
-                            onClick = onClick,
-                        ).padding(horizontal = 6.dp, vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = colors.inkSecondary,
-                    modifier = Modifier.size(18.dp),
-                )
-                // COMPACT_PORTRAIT @ 1.5x collapses cleanly to icon-only (the Icon keeps the
-                // contentDescription so TalkBack still announces the action).
-                if (!(minTouchTarget <= 36.dp && LocalDensity.current.fontScale >= 1.5f)) {
-                    Text(
-                        text = label,
-                        color = colors.inkSecondary,
-                        fontSize = 9.sp,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-
-        var showAddChooser by remember { mutableStateOf(false) }
-        Box {
-            DockAction("Add", StudioIcons.Filmstrip) {
-                showAddChooser = true
-            }
-            DropdownMenu(
-                expanded = showAddChooser,
-                onDismissRequest = { showAddChooser = false },
-                modifier =
-                    Modifier
-                        .widthIn(min = 180.dp, max = 240.dp)
-                        .background(colors.surfaceElevated),
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Add Media", color = colors.inkPrimary) },
-                    onClick = {
-                        showAddChooser = false
-                        holder.bspController.togglePortraitBottomPane(WorkspacePaneType.MEDIA_POOL)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("+ Add Text", color = colors.accentPrimary) },
-                    onClick = {
-                        showAddChooser = false
-                        TextClipFactory.appendTextClip(holder, holder.playheadUsState.longValue)
-                    },
-                )
-            }
-        }
-        DockAction("Split", StudioIcons.Scissors) {
-            holder.selectedClipIdState.value?.let { timeline.splitClip(it, holder.playheadUsState.longValue) }
-                ?: activeClipProvider()?.clipId?.let { timeline.splitClip(it, holder.playheadUsState.longValue) }
-                ?: timeline.splitAll(holder.playheadUsState.longValue)
-        }
-        DockAction("Marker", StudioIcons.MarkerFlag) {
-            timeline.addMarker(holder.playheadUsState.longValue)
-        }
-        DockAction("FX", StudioIcons.Sliders) {
-            holder.sidePanelTabState.intValue = 0
-            holder.bspController.togglePortraitBottomPane(WorkspacePaneType.INSPECTOR_FX)
-        }
-        DockAction("Audio", StudioIcons.DetachAudio) {
-            holder.bspController.togglePortraitBottomPane(WorkspacePaneType.AUDIO_MIXER)
         }
     }
 }

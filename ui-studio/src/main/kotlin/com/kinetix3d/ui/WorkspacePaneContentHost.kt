@@ -114,7 +114,6 @@ fun WorkspacePaneContentHost(
     nodeStudioSlot: @Composable (Modifier) -> Unit = {},
     curveEditorSlot: @Composable (Modifier) -> Unit = {},
     audioMixerSlot: @Composable (Modifier) -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") stage3dGlslSlot: @Composable (Modifier) -> Unit = {},
 ) {
     val kind =
         contentKindFor(
