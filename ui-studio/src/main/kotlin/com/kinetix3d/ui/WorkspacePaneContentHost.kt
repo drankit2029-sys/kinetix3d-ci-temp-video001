@@ -1,6 +1,6 @@
 /*
  * Kinetix3D Studio — :ui-studio
- * TASK-012D §2.2.3: exhaustive 8-pane BSP content dispatcher.
+ * TASK-012D §2.2.3: exhaustive 7-pane BSP content dispatcher.
  *
  * The host owns no layout of its own: WorkspaceBspRenderer already sized the
  * leaf, so every branch composes into the passed [Modifier]. Heavy panes are
@@ -49,7 +49,6 @@ enum class WorkspacePaneContentKind {
     NODE_STUDIO,
     CURVE_EDITOR,
     AUDIO_MIXER,
-    STAGE_3D_GLSL,
 }
 
 /** Pure mapping used by the renderer and the JVM mapping tests. */
@@ -86,10 +85,6 @@ fun contentKindFor(
         WorkspacePaneType.AUDIO_MIXER -> {
             WorkspacePaneContentKind.AUDIO_MIXER
         }
-
-        WorkspacePaneType.STAGE_3D_GLSL -> {
-            WorkspacePaneContentKind.STAGE_3D_GLSL
-        }
     }
 
 /** 3-band EQ gains are clamped to [-12 dB, +12 dB] before reaching the engine. */
@@ -99,7 +94,7 @@ fun clampEqGainDb(db: Float): Float = if (db.isFinite()) db.coerceIn(-12f, 12f) 
 fun clampStage3dGlslTab(index: Int): Int = index.coerceIn(0, 2)
 
 /**
- * Exhaustive dispatcher over all 8 [WorkspacePaneType] values.
+ * Exhaustive dispatcher over all 7 [WorkspacePaneType] values.
  *
  * [portrait] switches TIMELINE between the Portrait deck and the wide timeline,
  * and VIEWPORT between the live preview slot and a focus card when several
@@ -119,7 +114,6 @@ fun WorkspacePaneContentHost(
     nodeStudioSlot: @Composable (Modifier) -> Unit = {},
     curveEditorSlot: @Composable (Modifier) -> Unit = {},
     audioMixerSlot: @Composable (Modifier) -> Unit = {},
-    stage3dGlslSlot: @Composable (Modifier) -> Unit = {},
 ) {
     val kind =
         contentKindFor(
@@ -161,14 +155,7 @@ fun WorkspacePaneContentHost(
         }
 
         WorkspacePaneContentKind.AUDIO_MIXER -> {
-            Column(modifier = modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxWidth().weight(1f)) { audioMixerSlot(Modifier.fillMaxSize()) }
-                AudioEqStrip(holder)
-            }
-        }
-
-        WorkspacePaneContentKind.STAGE_3D_GLSL -> {
-            stage3dGlslSlot(modifier)
+            audioMixerSlot(modifier)
         }
     }
 }
@@ -210,7 +197,7 @@ private fun ViewportFocusCard(
 
 /** Compact 3-band EQ + master mute strip for the AUDIO_MIXER BSP leaf. */
 @Composable
-private fun AudioEqStrip(holder: StudioStateHolder) {
+internal fun AudioEqStrip(holder: StudioStateHolder) {
     val colors = LocalKinetixColors.current
     Column(
         modifier =

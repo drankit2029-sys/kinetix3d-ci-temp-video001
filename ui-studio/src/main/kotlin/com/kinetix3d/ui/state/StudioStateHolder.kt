@@ -103,6 +103,7 @@ class StudioStateHolder(
     val previewFullscreenState = mutableStateOf(false)
     val compareNodeIdState = mutableStateOf<String?>(null)
     val showPortraitSheetState = mutableStateOf(false)
+    val showTrackpadSheetState = mutableStateOf(false)
     val graphEditorModeState = mutableStateOf(GraphEditorMode.VALUE)
     val selectedCurveParamState = mutableStateOf<CurveParamTarget?>(null)
 

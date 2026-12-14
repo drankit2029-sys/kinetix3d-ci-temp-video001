@@ -219,6 +219,7 @@ internal const val TRACKPAD_TAB = 4
 internal const val CURVE_TAB = 5
 internal const val MASK_TAB = 6
 internal const val AUDIO_TAB = 7
+internal const val STAGE_3D_GLSL_TAB = 8
 
 // COMPACT_PORTRAIT lower deck (Timeline | Trackpad | Curve | Mask | FX | Audio)
 internal const val LOWER_DECK_TIMELINE = 0
@@ -258,15 +259,12 @@ internal fun resolveEffectiveSidePanelTab(
 internal fun usesOuterSidePanelScroll(effectiveTab: Int): Boolean = effectiveTab <= 3 || effectiveTab == AUDIO_TAB
 
 /**
- * TASK-012D: single compact 3-tab bar for the INSPECTOR_FX BSP pane
- * (FX & Color | Trackpad | Mask). [resolveSidePanelTabs] and
- * [resolveEffectiveSidePanelTab] above stay byte-identical for the Wave P0
- * integration invariants.
+ * TASK-013B: compact 3-tab bar for the INSPECTOR_FX BSP pane (FX & Color | 3D / GLSL | Mask).
  */
 internal fun resolveCompactFxSidePanelTabs(): SidePanelTabSpec =
     SidePanelTabSpec(
-        tabIds = listOf(0, TRACKPAD_TAB, MASK_TAB),
-        tabTitles = listOf("FX & Color", "Trackpad", "Mask"),
+        tabIds = listOf(0, STAGE_3D_GLSL_TAB, MASK_TAB),
+        tabTitles = listOf("FX & Color", "3D / GLSL", "Mask"),
     )
 
 internal const val KEY_SEEK_STEP_US = 500_000L

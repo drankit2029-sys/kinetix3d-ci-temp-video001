@@ -49,22 +49,44 @@ class WorkspaceBspControllerTest {
     }
 
     @Test
-    fun `updateLiveSashRatio clamps portrait ratios into the resizable window`() {
+    fun `updateLiveSashRatio clamps into the live drag window while commit enforces resting bounds`() {
         val controller = controller()
         controller.updateLiveSashRatio("split-root", 0.05f, BspSizeDp(412f, 915f))
-        assertEquals(BSP_PORTRAIT_MIN_RATIO, controller.sashRatioState("split-root", 0.46f).floatValue, 1e-4f)
+        assertEquals(
+            BSP_LIVE_DRAG_MIN_RATIO,
+            controller.sashRatioState("split-root", 0.46f).floatValue,
+            1e-4f,
+        )
         controller.updateLiveSashRatio("split-root", 0.95f, BspSizeDp(412f, 915f))
-        assertEquals(BSP_PORTRAIT_MAX_RATIO, controller.sashRatioState("split-root", 0.46f).floatValue, 1e-4f)
+        assertEquals(
+            BSP_LIVE_DRAG_MAX_RATIO,
+            controller.sashRatioState("split-root", 0.46f).floatValue,
+            1e-4f,
+        )
+        // Resting Portrait bounds (0.30f..0.72f) apply strictly on pointer-up commit.
+        controller.updateLiveSashRatio("split-root", 0.05f, BspSizeDp(412f, 915f))
+        controller.commitSashRatio("split-root", BspSizeDp(412f, 915f))
+        assertEquals(BSP_PORTRAIT_MIN_RATIO, (controller.rootState.value as WorkspaceBspNode.Split).ratio, 1e-4f)
+        controller.updateLiveSashRatio("split-root", 0.95f, BspSizeDp(412f, 915f))
+        controller.commitSashRatio("split-root", BspSizeDp(412f, 915f))
+        assertEquals(BSP_PORTRAIT_MAX_RATIO, (controller.rootState.value as WorkspaceBspNode.Split).ratio, 1e-4f)
     }
 
     @Test
-    fun `updateLiveSashRatio honors the 42 percent inspector floor`() {
+    fun `updateLiveSashRatio tracks live drag past the 42 percent inspector floor until commit`() {
         val controller = controller()
-        controller.commitSashRatio("split-root", BspSizeDp(412f, 915f))
-        controller.updateLiveSashRatio("split-root", 0.30f, BspSizeDp(412f, 915f))
-        controller.commitSashRatio("split-root", BspSizeDp(412f, 915f))
         assertTrue(controller.togglePortraitBottomPane(WorkspacePaneType.INSPECTOR_FX))
         controller.updateLiveSashRatio("split-root", 0.20f, BspSizeDp(412f, 915f))
+        // 0.20f is inside the live drag window (0.08f..0.92f): the thumb tracks 1:1.
+        assertEquals(
+            0.20f,
+            controller.sashRatioState("split-root", 0.46f).floatValue,
+            1e-4f,
+        )
+        controller.commitSashRatio("split-root", BspSizeDp(412f, 915f))
+        assertTrue(
+            (controller.rootState.value as WorkspaceBspNode.Split).ratio >= BSP_PORTRAIT_INSPECTOR_MIN_RATIO,
+        )
         assertTrue(
             controller.sashRatioState("split-root", 0.46f).floatValue >= BSP_PORTRAIT_INSPECTOR_MIN_RATIO,
         )
@@ -270,5 +292,174 @@ class WorkspaceBspControllerTest {
         assertTrue(controller.customPresetsState.value.isEmpty())
         assertTrue(persistedPresets!!.isEmpty())
         assertFalse(controller.applyCustomPreset(savedPreset.id))
+    }
+
+    // ---------------- TASK-013B WS-1: sole-Viewport guard, split mode & slide-to-merge ----------------
+
+    @Test
+    fun focusOrSwapWorkspacePane_preservesSoleViewportAndSwapsSecondaryNonViewportLeaf() {
+        val controller = controller()
+        assertEquals("pane-viewport", controller.focusedPaneIdState.value)
+        assertTrue(controller.focusOrSwapWorkspacePane(WorkspacePaneType.INSPECTOR_FX))
+        val root = controller.rootState.value
+        assertEquals(WorkspacePaneType.VIEWPORT, root.findLeaf("pane-viewport")?.type)
+        assertEquals(WorkspacePaneType.INSPECTOR_FX, root.findLeaf("pane-timeline")?.type)
+        assertEquals("pane-timeline", controller.focusedPaneIdState.value)
+        assertEquals("pane-viewport", controller.activeViewportPaneIdState.value)
+    }
+
+    @Test
+    fun mergeSplitCollapse_keepFirstUpdatesRootPersistsAndClearsPreview() {
+        val controller = controller()
+        var persisted: Pair<WorkspaceFormFactor, WorkspaceBspNode>? = null
+        controller.onPersist = { formFactor, tree -> persisted = formFactor to tree }
+        controller.updateMergePreviewTarget(BspMergePreviewTarget("split-root", collapseFirst = true))
+        assertTrue(controller.mergeSplitCollapse("split-root", keepFirst = true))
+        val root = controller.rootState.value
+        assertTrue(root is WorkspaceBspNode.Leaf)
+        assertEquals("pane-viewport", (root as WorkspaceBspNode.Leaf).paneId)
+        assertNull(controller.mergePreviewTargetState.value)
+        assertNotNull(persisted)
+        assertEquals(controller.rootState.value, persisted?.second)
+        assertTrue(controller.isLayoutHydrated(WorkspaceFormFactor.STANDARD_PORTRAIT))
+        // The split no longer exists -> a second merge is a clean no-op.
+        assertFalse(controller.mergeSplitCollapse("split-root", keepFirst = true))
+    }
+
+    @Test
+    fun mergeSplitCollapse_collapsingViewportReconcilesActiveViewport() {
+        val controller = controller()
+        assertTrue(
+            controller.splitPane(
+                "pane-viewport",
+                axis = BspSplitAxis.VERTICAL,
+                newType = WorkspacePaneType.VIEWPORT,
+            ),
+        )
+        val nestedSplit = (controller.rootState.value as WorkspaceBspNode.Split).first as WorkspaceBspNode.Split
+        val newViewportId = nestedSplit.second.allLeaves().first().paneId
+        assertEquals(newViewportId, controller.activeViewportPaneIdState.value)
+        assertTrue(controller.mergeSplitCollapse(nestedSplit.splitId, keepFirst = true))
+        assertNull(controller.rootState.value.findLeaf(newViewportId))
+        assertEquals("pane-viewport", controller.activeViewportPaneIdState.value)
+    }
+
+    @Test
+    fun enterSplitMode_setsFlagClearsMaximizeAndRejectsAtSixLeafCeiling() {
+        val controller = controller()
+        assertTrue(controller.toggleMaximizePane("pane-timeline"))
+        assertTrue(controller.enterSplitMode())
+        assertTrue(controller.splitModeActiveState.value)
+        assertNull(controller.maximizedPaneIdState.value)
+        while (controller.rootState.value.leafCount() < BSP_MAX_LEAVES) {
+            assertTrue(controller.splitPane("pane-viewport"))
+        }
+        // A successful split exits Split Mode; the ceiling refuses a new one.
+        assertFalse(controller.splitModeActiveState.value)
+        assertFalse(controller.enterSplitMode())
+        assertFalse(controller.splitModeActiveState.value)
+    }
+
+    @Test
+    fun exitSplitMode_clearsFlagIdempotently() {
+        val controller = controller()
+        controller.exitSplitMode()
+        assertFalse(controller.splitModeActiveState.value)
+        assertTrue(controller.enterSplitMode())
+        controller.exitSplitMode()
+        assertFalse(controller.splitModeActiveState.value)
+        controller.exitSplitMode()
+        assertFalse(controller.splitModeActiveState.value)
+    }
+
+    @Test
+    fun splitPane_withExplicitRatioPreservesRatioAndExitsSplitMode() {
+        val controller = controller()
+        assertTrue(controller.enterSplitMode())
+        assertTrue(
+            controller.splitPane(
+                paneId = "pane-viewport",
+                axis = BspSplitAxis.HORIZONTAL,
+                newType = WorkspacePaneType.MEDIA_POOL,
+                ratio = 0.3f,
+            ),
+        )
+        assertFalse(controller.splitModeActiveState.value)
+        val nested = (controller.rootState.value as WorkspaceBspNode.Split).first as WorkspaceBspNode.Split
+        assertEquals(0.3f, nested.ratio, 1e-4f)
+        assertEquals(WorkspacePaneType.MEDIA_POOL, (nested.second as WorkspaceBspNode.Leaf).type)
+    }
+
+    @Test
+    fun updateMergePreviewTarget_tracksAndClearsTarget() {
+        val controller = controller()
+        assertNull(controller.mergePreviewTargetState.value)
+        val first = BspMergePreviewTarget("split-root", collapseFirst = true)
+        controller.updateMergePreviewTarget(first)
+        assertEquals(first, controller.mergePreviewTargetState.value)
+        val second = BspMergePreviewTarget("split-root", collapseFirst = false)
+        controller.updateMergePreviewTarget(second)
+        assertEquals(second, controller.mergePreviewTargetState.value)
+        controller.updateMergePreviewTarget(null)
+        assertNull(controller.mergePreviewTargetState.value)
+    }
+
+    @Test
+    fun resetLayout_clearsSplitModeAndMergePreview() {
+        val controller = controller()
+        assertTrue(controller.enterSplitMode())
+        controller.updateMergePreviewTarget(BspMergePreviewTarget("split-root", collapseFirst = true))
+        assertTrue(controller.resetLayout())
+        assertFalse(controller.splitModeActiveState.value)
+        assertNull(controller.mergePreviewTargetState.value)
+    }
+
+    @Test
+    fun portraitInspectorLikePaneTypes_excludesRemovedStage3dGlsl() {
+        val controller = controller()
+        controller.updateLiveSashRatio("split-root", 0.30f, BspSizeDp(412f, 915f))
+        controller.commitSashRatio("split-root", BspSizeDp(412f, 915f))
+        assertEquals(0.30f, (controller.rootState.value as WorkspaceBspNode.Split).ratio, 1e-4f)
+        // INSPECTOR_FX stays inspector-like and raises the 42 percent floor.
+        assertTrue(controller.togglePortraitBottomPane(WorkspacePaneType.INSPECTOR_FX))
+        assertTrue(
+            (controller.rootState.value as WorkspaceBspNode.Split).ratio >= BSP_PORTRAIT_INSPECTOR_MIN_RATIO,
+        )
+        // The removed 3D / GLSL pane no longer exists in the canonical enum.
+        assertTrue(WorkspacePaneType.entries.none { it.name == "STAGE_3D_GLSL" })
+    }
+
+    @Test
+    fun portraitLiveDrag_reaches088SmoothlyAndTriggersMergeOnRelease() {
+        val controller = controller()
+        controller.updateLiveSashRatio("split-root", 0.88f, BspSizeDp(412f, 915f))
+        val live = controller.sashRatioState("split-root", 0.46f).floatValue
+        assertEquals(0.88f, live, 1e-4f)
+        val target = resolveSlideToMergeTarget("split-root", live)
+        assertNotNull(target)
+        assertFalse(target!!.collapseFirst)
+        // "Release" with a merge preview collapses the split into the kept child.
+        assertTrue(controller.mergeSplitCollapse(target.splitId, target.collapseFirst))
+        val root = controller.rootState.value
+        assertTrue(root is WorkspaceBspNode.Leaf)
+        assertEquals(WorkspacePaneType.TIMELINE, (root as WorkspaceBspNode.Leaf).type)
+    }
+
+    @Test
+    fun portraitNonMergeRelease_at080SettlesBackTo072RestingClamp() {
+        val controller = controller()
+        controller.updateLiveSashRatio("split-root", 0.80f, BspSizeDp(412f, 915f))
+        assertEquals(0.80f, controller.sashRatioState("split-root", 0.46f).floatValue, 1e-4f)
+        controller.commitSashRatio("split-root", BspSizeDp(412f, 915f))
+        assertEquals(BSP_PORTRAIT_MAX_RATIO, (controller.rootState.value as WorkspaceBspNode.Split).ratio, 1e-4f)
+        // Even when rootState already rests at 0.72f, the live float settles back.
+        controller.updateLiveSashRatio("split-root", 0.80f, BspSizeDp(412f, 915f))
+        assertEquals(0.80f, controller.sashRatioState("split-root", 0.46f).floatValue, 1e-4f)
+        controller.commitSashRatio("split-root", BspSizeDp(412f, 915f))
+        assertEquals(
+            BSP_PORTRAIT_MAX_RATIO,
+            controller.sashRatioState("split-root", 0.46f).floatValue,
+            1e-4f,
+        )
     }
 }

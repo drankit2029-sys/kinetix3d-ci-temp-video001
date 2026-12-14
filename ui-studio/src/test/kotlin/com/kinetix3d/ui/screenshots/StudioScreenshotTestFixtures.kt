@@ -696,7 +696,7 @@ fun OverflowPresetMenuFixture() {
             Spacer(Modifier.weight(1f))
             ObsidianIconButton(
                 icon = StudioIcons.ResetLayout,
-                contentDescription = "Reset Workspace Layout",
+                contentDescription = "Reset Layout",
                 onClick = {},
             )
         }
@@ -711,7 +711,7 @@ fun OverflowPresetMenuFixture() {
                     onClick = {},
                 )
                 DropdownMenuItem(text = { Text("Podcast Layout") }, onClick = {})
-                DropdownMenuItem(text = { Text("Reset Workspace Layout") }, onClick = {})
+                DropdownMenuItem(text = { Text("Reset Layout") }, onClick = {})
             }
         }
     }

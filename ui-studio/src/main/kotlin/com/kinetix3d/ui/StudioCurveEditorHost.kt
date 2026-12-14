@@ -641,7 +641,6 @@ internal fun StudioTimelineDeck(
         holder.timeline.demoState
             .activeComposition()
             .clips[trackpadClipId]
-    val trackpadTransform = selectedClipNode?.transform ?: TransformBlock()
     val contextualClipName =
         selectedClipNode?.assetId?.let {
             holder.timeline.demoState.mediaPool[it]
@@ -655,42 +654,6 @@ internal fun StudioTimelineDeck(
         // hidden sibling (inactive panes are parked at y = 100_000, z -1).
         Box(Modifier.fillMaxSize()) {
             timelinePanel(Modifier.fillMaxSize())
-        }
-        // Contextual Transform (OmniTrackpadDeck), warm-mounted offscreen.
-        val trackpadActive = activeTab == LOWER_DECK_TRACKPAD
-        Box(
-            Modifier
-                .fillMaxSize()
-                .zIndex(if (trackpadActive) 10f else -1f)
-                .layout { measurable, constraints ->
-                    val p = measurable.measure(constraints)
-                    layout(p.width, p.height) {
-                        p.placeRelative(0, if (trackpadActive) 0 else 100_000)
-                    }
-                }.background(LocalKinetixColors.current.canvas),
-        ) {
-            Column(Modifier.fillMaxSize()) {
-                LowerDeckContextualHeader(
-                    title = "Transform · $contextualClipName",
-                    onDone = { holder.lowerDeckTabState.intValue = LOWER_DECK_TIMELINE },
-                    onReset = {
-                        val resetClipId = holder.selectedClipIdState.value ?: activeClipProvider()?.clipId ?: ""
-                        holder.nodeGraph.transientMutationManager.clearAll()
-                        holder.renderViewState.value?.setTransientOverrides(TransientOverrideMap.EMPTY)
-                        holder.previewAxisLockState.value = AxisLock.NONE
-                        if (resetClipId.isNotEmpty()) {
-                            holder.timeline.resetClipTransform(resetClipId)
-                        }
-                    },
-                )
-                OmniTrackpadDeckHost(
-                    modifier = Modifier.fillMaxWidth().weight(1f).padding(8.dp),
-                    holder = holder,
-                    effectiveNodeGraph = effectiveNodeGraph,
-                    activeClipProvider = activeClipProvider,
-                    layoutMode = StudioLayoutMode.COMPACT_PORTRAIT,
-                )
-            }
         }
         // Contextual Curve (StudioCurveEditorHost), warm-mounted offscreen.
         val curveActive = activeTab == LOWER_DECK_CURVE
@@ -1023,20 +986,7 @@ internal fun StudioTimelinePanel(
         filmstripRevisionProvider = filmstripRevisionProvider,
         clipSourcePaths = clipSourcePaths,
         onOpenTransform = {
-            when (layoutMode) {
-                StudioLayoutMode.COMPACT_PORTRAIT -> {
-                    holder.lowerDeckTabState.intValue = LOWER_DECK_TRACKPAD
-                }
-
-                StudioLayoutMode.COMPACT_LANDSCAPE -> {
-                    holder.sidePanelTabState.intValue = TRACKPAD_TAB
-                    holder.showLandscapeFxDrawerState.value = true
-                }
-
-                else -> {
-                    holder.sidePanelTabState.intValue = TRACKPAD_TAB
-                }
-            }
+            holder.showTrackpadSheetState.value = true
         },
         onOpenCurve = {
             when (layoutMode) {

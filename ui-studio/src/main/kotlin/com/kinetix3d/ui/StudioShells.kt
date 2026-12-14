@@ -865,7 +865,6 @@ fun BspWorkspaceShell(
     portrait: Boolean = false,
     telemetrySlot: @Composable (Modifier) -> Unit = {},
     contextualClipBarSlot: (@Composable (Modifier) -> Unit)? = null,
-    bottomDockSlot: (@Composable (Modifier) -> Unit)? = null,
     bottomSheetSlot: @Composable () -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxSize()) {
@@ -876,14 +875,6 @@ fun BspWorkspaceShell(
             contextualClipBarSlot?.invoke(Modifier.fillMaxWidth())
         }
         bspContentSlot(Modifier.fillMaxWidth().weight(1f))
-        if (portrait && bottomDockSlot != null) {
-            HDivider()
-            bottomDockSlot.invoke(
-                Modifier
-                    .fillMaxWidth()
-                    .background(LocalKinetixColors.current.surfaceChrome),
-            )
-        }
     }
     bottomSheetSlot()
 }

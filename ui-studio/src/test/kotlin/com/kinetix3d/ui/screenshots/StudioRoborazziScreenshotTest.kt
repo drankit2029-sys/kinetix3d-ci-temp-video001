@@ -2,7 +2,7 @@ package com.kinetix3d.ui.screenshots
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.RoborazziOptions
@@ -118,7 +118,7 @@ class StudioRoborazziScreenshotTest {
     @Test
     fun bspPortraitPaneSwitcherMenuGraphite() {
         bspSurface(StudioThemeId.GRAPHITE_MONO)
-        composeRule.onNodeWithContentDescription("Switch pane").performClick()
+        composeRule.onAllNodesWithContentDescription("Switch pane")[0].performClick()
         composeRule.waitForIdle()
         captureScreen("bsp_portrait_pane_switcher_graphite")
     }

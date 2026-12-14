@@ -261,17 +261,11 @@ fun LiveGlslEditorSheet(
                 }
 
                 // Code editor: shared vertical scroll (gutter + field), field scrolls horizontally.
-                val codeMinMax =
-                    if (screenHeightDp < 500) {
-                        120.dp to 160.dp
-                    } else {
-                        180.dp to 280.dp
-                    }
                 Box(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = codeMinMax.first, max = codeMinMax.second)
+                            .heightIn(min = 120.dp)
                             .background(
                                 if (activeError != null) {
                                     LocalKinetixColors.current.semanticDanger.copy(alpha = 0.10f)
@@ -284,8 +278,7 @@ fun LiveGlslEditorSheet(
                     Row(
                         modifier =
                             Modifier
-                                .matchParentSize()
-                                .verticalScroll(rememberScrollState())
+                                .fillMaxWidth()
                                 .padding(10.dp),
                     ) {
                         Column(modifier = Modifier.width(34.dp)) {

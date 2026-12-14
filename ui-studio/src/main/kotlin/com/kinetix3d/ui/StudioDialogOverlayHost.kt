@@ -407,6 +407,25 @@ internal fun StudioOverlaySheets(
             }
         },
     )
+
+    // TASK-013B §4.2: on-demand OmniTrackpad sheet. Mounted directly inside the
+    // StudioBottomSheet ColumnScope (no outer verticalScroll) so OmniTrackpadDeck's
+    // internal verticalScroll stays the sole vertical scroller.
+    StudioBottomSheet(
+        show = holder.showTrackpadSheetState.value,
+        onDismiss = { holder.showTrackpadSheetState.value = false },
+        title = "OmniTrackpad",
+        sheetGesturesEnabled = false,
+        maxHeightFraction = if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE) 0.62f else 0.75f,
+    ) {
+        OmniTrackpadDeckHost(
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            holder = holder,
+            effectiveNodeGraph = effectiveNodeGraph,
+            activeClipProvider = activeClipProvider,
+            layoutMode = layoutMode,
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
