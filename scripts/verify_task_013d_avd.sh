@@ -327,7 +327,30 @@ read -r ix1 iy1 ix2 iy2 <<< "$item_bounds"
 adb -s "$SERIAL" shell input tap "$(( (ix1 + ix2) / 2 ))" "$(( (iy1 + iy2) / 2 ))"
 sleep 1
 dump_ui "$OUT_DIR/after_add_fx.xml"
-python3 - "$OUT_DIR/after_add_fx.xml" "$before_cards" << 'EOF'
+fx_card_count() {
+  python3 - "$1" << 'EOF'
+import sys, xml.etree.ElementTree as ET
+print(len({
+    n.attrib.get("resource-id", "")
+    for n in ET.parse(sys.argv[1]).getroot().iter("node")
+    if n.attrib.get("resource-id", "").startswith("fx_stack_card_")
+}))
+EOF
+}
+after_count="$(fx_card_count "$OUT_DIR/after_add_fx.xml")"
+# The inserted card can land below the fold of the half-sheet (not present in the uiautomator dump):
+# scroll the FX list inside the half-sheet content, re-dump and recount, up to 4 times.
+for _ in 1 2 3 4; do
+  [ "$after_count" -ge "$(( before_cards + 1 ))" ] && break
+  sheet_bounds="$(find_bounds_by_rid_exact "$OUT_DIR/after_add_fx.xml" "inspector_half_sheet" || true)"
+  [ -n "$sheet_bounds" ] || break
+  read -r hx1 hy1 hx2 hy2 <<< "$sheet_bounds"
+  adb -s "$SERIAL" shell input swipe "$(( (hx1 + hx2) / 2 ))" "$(( hy1 + (hy2 - hy1) * 4 / 5 ))" "$(( (hx1 + hx2) / 2 ))" "$(( hy1 + (hy2 - hy1) * 45 / 100 ))" 300
+  sleep 0.5
+  dump_ui "$OUT_DIR/after_add_fx.xml"
+  after_count="$(fx_card_count "$OUT_DIR/after_add_fx.xml")"
+done
+if ! python3 - "$OUT_DIR/after_add_fx.xml" "$before_cards" << 'EOF'
 import sys, xml.etree.ElementTree as ET
 before_count = int(sys.argv[2])
 after_cards = {
@@ -339,6 +362,10 @@ assert len(after_cards) == before_count + 1, \
     f"Expected fx_stack_card_ count {before_count + 1}, got {len(after_cards)} ({sorted(after_cards)})"
 print(f"PASS [Flow 4]: +Add FX Browser Sheet inserted effect card ({before_count} -> {len(after_cards)}).")
 EOF
+then
+  echo "FAIL [Flow 4]: fx_stack_card_ count still $after_count after 4 scroll retries in inspector_half_sheet (expected $(( before_cards + 1 )))." >&2
+  exit 1
+fi
 
 
 # Flow 5: Color / Mask pill -> vertical scroll-into-view inside inspector_half_sheet -> Color Wheel drag (assert readout changed) + Undo (assert readout reverted)
