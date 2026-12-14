@@ -1,4 +1,4 @@
-/* Kinetix3D Studio - ui-studio: bottom-aligned scrollable contextual clip bar with right-pinned dismiss. */
+// Kinetix3D Studio - ui-studio: bottom-aligned scrollable contextual clip bar with right-pinned dismiss.
 
 package com.kinetix3d.ui.timeline
 
@@ -9,13 +9,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -35,6 +40,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -47,7 +53,7 @@ import com.kinetix3d.model.MIN_CLIP_DURATION_US
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.StudioIcons
 
-private const val TrimStepUs = 500_000L
+private const val TRIM_STEP_US = 500_000L
 
 /**
  * Bottom-pinned contextual clip bar. [playheadUsProvider] is only evaluated
@@ -74,6 +80,8 @@ internal fun TimelineContextualBar(
     onClose: () -> Unit = {},
     onOpenTransform: (() -> Unit)? = null,
     onOpenMask: (() -> Unit)? = null,
+    onOpenColor: (() -> Unit)? = null,
+    onOpenNodeStudio: (() -> Unit)? = null,
     onExtractAudio: (() -> Unit)? = null,
     onDetachAudio: (() -> Unit)? = null,
     isExtractingAudio: Boolean = false,
@@ -104,10 +112,22 @@ internal fun TimelineContextualBar(
         }
     }
     var moreExpanded by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val navBarBottom = WindowInsets.navigationBars.getBottom(density)
     Row(
         modifier =
-            modifier.fillMaxWidth().heightIn(min = 44.dp).background(colors.surfaceChrome)
-                .semantics { contentDescription = "Contextual Clip Bar" }.testTag("contextual_clip_bar"),
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .background(colors.surfaceChrome)
+                .then(
+                    if (navBarBottom > 0) {
+                        Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                    } else {
+                        Modifier
+                    },
+                ).semantics { contentDescription = "Contextual Clip Bar" }
+                .testTag("contextual_clip_bar"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -126,8 +146,11 @@ internal fun TimelineContextualBar(
             )
             ContextChip(speedLabel, speedIcon, onCycleClipSpeed, enabled = !isSelectedTrackLocked)
             ContextChip(
-                "Delete", StudioIcons.Delete, onDelete,
-                enabled = !isSelectedTrackLocked, tint = colors.semanticDanger,
+                "Delete",
+                StudioIcons.Delete,
+                onDelete,
+                enabled = !isSelectedTrackLocked,
+                tint = colors.semanticDanger,
             )
             Box {
                 ContextChip("More", moreIcon, { moreExpanded = true }, description = "More clip actions")
@@ -142,6 +165,8 @@ internal fun TimelineContextualBar(
                     isVideoClip = isVideoClip,
                     onOpenTransform = onOpenTransform,
                     onOpenMask = onOpenMask,
+                    onOpenColor = onOpenColor,
+                    onOpenNodeStudio = onOpenNodeStudio,
                     onExtractAudio = onExtractAudio,
                     onDetachAudio = onDetachAudio,
                     isExtractingAudio = isExtractingAudio,
@@ -161,7 +186,8 @@ internal fun TimelineContextualBar(
         Box(modifier = Modifier.width(1.dp).height(28.dp).background(colors.surfaceControl))
         Box(
             modifier =
-                Modifier.defaultMinSize(44.dp, 44.dp)
+                Modifier
+                    .defaultMinSize(44.dp, 44.dp)
                     .semantics { contentDescription = "Dismiss selection" }
                     .clickable(role = Role.Button) { onClose() },
             contentAlignment = Alignment.Center,
@@ -185,7 +211,10 @@ private fun ContextChip(
     val contentColor = tint ?: if (active) colors.accentPrimary else colors.inkSecondary
     Column(
         modifier =
-            Modifier.defaultMinSize(52.dp, 44.dp).alpha(if (enabled) 1f else 0.38f).clip(RoundedCornerShape(8.dp))
+            Modifier
+                .defaultMinSize(52.dp, 44.dp)
+                .alpha(if (enabled) 1f else 0.38f)
+                .clip(RoundedCornerShape(8.dp))
                 .background(if (active) colors.accentSoft else Color.Transparent)
                 .then(description?.let { desc -> Modifier.semantics { contentDescription = desc } } ?: Modifier)
                 .clickable(enabled = enabled, role = Role.Button) { onClick() }
@@ -195,8 +224,12 @@ private fun ContextChip(
     ) {
         Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(16.dp))
         Text(
-            label, color = contentColor, fontSize = 11.sp,
-            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+            label,
+            color = contentColor,
+            fontSize = 11.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -213,6 +246,8 @@ private fun ContextMoreMenu(
     isVideoClip: Boolean,
     onOpenTransform: (() -> Unit)?,
     onOpenMask: (() -> Unit)?,
+    onOpenColor: (() -> Unit)?,
+    onOpenNodeStudio: (() -> Unit)?,
     onExtractAudio: (() -> Unit)?,
     onDetachAudio: (() -> Unit)?,
     isExtractingAudio: Boolean,
@@ -239,6 +274,12 @@ private fun ContextMoreMenu(
     ) {
         onOpenTransform?.let { open -> ContextMenuRow("Transform", StudioIcons.TextTitle) { commit(open) } }
         if (isVideoClip) onOpenMask?.let { open -> ContextMenuRow("Mask", StudioIcons.Fullscreen) { commit(open) } }
+        onOpenColor?.let { open -> ContextMenuRow("Color", StudioIcons.Sliders) { commit(open) } }
+        onOpenNodeStudio?.let { open ->
+            ContextMenuRow("Open in Node Comp", StudioIcons.Layers, testTag = "clip_open_node_comp") {
+                commit(open)
+            }
+        }
         (onExtractAudio ?: onDetachAudio)?.let { extract ->
             val label =
                 when {
@@ -259,10 +300,10 @@ private fun ContextMoreMenu(
                 val maxInUs = clipEndUs - minClipDurationUs
                 val minOutUs = clipStartUs + minClipDurationUs
                 ContextMenuRow("Trim In", StudioIcons.TrimIn, enabled = !locked) {
-                    commit { trim(clipId, (clipStartUs + TrimStepUs).coerceAtMost(maxInUs), clipEndUs) }
+                    commit { trim(clipId, (clipStartUs + TRIM_STEP_US).coerceAtMost(maxInUs), clipEndUs) }
                 }
                 ContextMenuRow("Trim Out", StudioIcons.TrimOut, enabled = !locked) {
-                    commit { trim(clipId, clipStartUs, (clipEndUs - TrimStepUs).coerceAtLeast(minOutUs)) }
+                    commit { trim(clipId, clipStartUs, (clipEndUs - TRIM_STEP_US).coerceAtLeast(minOutUs)) }
                 }
             }
         }
@@ -270,12 +311,12 @@ private fun ContextMoreMenu(
             ContextMenuRow("Ripple Trim", StudioIcons.TrimOut, enabled = !locked) { commit(ripple) }
         }
         onSlipClip?.let { slip ->
-            ContextMenuRow("Slip -", StudioIcons.SkipPrevious, enabled = !locked) { commit { slip(-TrimStepUs) } }
-            ContextMenuRow("Slip +", StudioIcons.SkipNext, enabled = !locked) { commit { slip(TrimStepUs) } }
+            ContextMenuRow("Slip -", StudioIcons.SkipPrevious, enabled = !locked) { commit { slip(-TRIM_STEP_US) } }
+            ContextMenuRow("Slip +", StudioIcons.SkipNext, enabled = !locked) { commit { slip(TRIM_STEP_US) } }
         }
         onSlideClip?.let { slide ->
-            ContextMenuRow("Slide -", StudioIcons.Undo, enabled = !locked) { commit { slide(-TrimStepUs) } }
-            ContextMenuRow("Slide +", StudioIcons.Redo, enabled = !locked) { commit { slide(TrimStepUs) } }
+            ContextMenuRow("Slide -", StudioIcons.Undo, enabled = !locked) { commit { slide(-TRIM_STEP_US) } }
+            ContextMenuRow("Slide +", StudioIcons.Redo, enabled = !locked) { commit { slide(TRIM_STEP_US) } }
         }
     }
 }
@@ -285,6 +326,7 @@ private fun ContextMenuRow(
     label: String,
     icon: ImageVector,
     enabled: Boolean = true,
+    testTag: String? = null,
     onClick: () -> Unit,
 ) {
     val colors = LocalKinetixColors.current
@@ -297,6 +339,6 @@ private fun ContextMenuRow(
         },
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.heightIn(min = 44.dp),
+        modifier = Modifier.heightIn(min = 44.dp).then(testTag?.let { Modifier.testTag(it) } ?: Modifier),
     )
 }

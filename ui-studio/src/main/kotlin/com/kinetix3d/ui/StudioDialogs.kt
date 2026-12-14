@@ -1300,16 +1300,22 @@ internal fun StudioDialogHost(
         graph = effectiveNodeGraph,
         onDismiss = { holder.showPresetShareSheetState.value = false },
         onImportPayload = { payload ->
-            val importedGraph = PresetShareCardUiHelper.toNodeGraph(payload)
-            nodeGraph.applyPreset(importedGraph)
-            resolveFxTargetClipId(
-                holder.timeline.demoState,
-                holder.selectedClipIdState.value,
-                activeClipProvider(),
-            )?.let { clipId ->
-                holder.timeline.updateClipNodeGraph(clipId, importedGraph, "Preset applied")
+            val lockTarget =
+                resolveFxTargetClipId(
+                    holder.timeline.demoState,
+                    holder.selectedClipIdState.value,
+                    activeClipProvider(),
+                )
+            if (lockTarget != null && holder.timeline.isClipOnLockedTrack(lockTarget)) {
+                holder.postStatusBanner("Unlock track to edit")
+            } else {
+                val importedGraph = PresetShareCardUiHelper.toNodeGraph(payload)
+                nodeGraph.applyPreset(importedGraph)
+                lockTarget?.let { clipId ->
+                    holder.timeline.updateClipNodeGraph(clipId, importedGraph, "Preset applied")
+                }
+                holder.showPresetShareSheetState.value = false
             }
-            holder.showPresetShareSheetState.value = false
         },
         onTextInputOrModalActiveChange = { active ->
             holder.textInputFocusedRawState.value = active

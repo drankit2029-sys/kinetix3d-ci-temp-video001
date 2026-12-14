@@ -60,6 +60,9 @@ import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * Pure-UI compile error: line number + message. Defined inside :ui-studio so
@@ -163,10 +166,20 @@ fun LiveGlslEditorSheet(
 
     val draft = draftValue.text
     val validateState = rememberUpdatedState(validateGlsl)
-    val validation = remember(draft) { validateState.value(draft) }
+    // 150 ms debounce + off-main validation: keystrokes never block the UI thread.
+    var validation by remember { mutableStateOf(GlslValidationUi(null, emptyList())) }
+    LaunchedEffect(draft) {
+        delay(150L)
+        validation = withContext(Dispatchers.Default) { validateState.value(draft) }
+    }
     val activeError = compileError ?: validation.error
-    var paramValues by remember(validation.params) {
-        mutableStateOf(validation.params.associate { it.name to it.defaultValue.toFloatArray() })
+    // Preserve already-edited @param values across code edits; hydrate new params.
+    var paramValues by remember { mutableStateOf(emptyMap<String, FloatArray>()) }
+    LaunchedEffect(validation.params) {
+        paramValues =
+            validation.params.associate { param ->
+                param.name to (paramValues[param.name] ?: param.defaultValue.toFloatArray())
+            }
     }
     val previewState = rememberUpdatedState(onParamPreview)
     val commitState = rememberUpdatedState(onParamCommit)
@@ -265,7 +278,7 @@ fun LiveGlslEditorSheet(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 120.dp)
+                            .heightIn(min = 120.dp, max = 220.dp)
                             .background(
                                 if (activeError != null) {
                                     LocalKinetixColors.current.semanticDanger.copy(alpha = 0.10f)
@@ -403,9 +416,10 @@ fun LiveGlslEditorSheet(
                 )
                 GlslActionButton(
                     label = "Apply",
-                    onClick = { onApply(draft) },
+                    onClick = { if (activeError == null) onApply(draft) },
                     modifier = Modifier.weight(1f),
-                    accent = true,
+                    accent = activeError == null,
+                    enabled = activeError == null,
                     minTouchTarget = actionTarget,
                 )
             }
@@ -512,6 +526,7 @@ private fun GlslActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     accent: Boolean = false,
+    enabled: Boolean = true,
     minTouchTarget: Dp = GLSL_ACTION_MIN_TARGET,
 ) {
     Box(
@@ -521,7 +536,7 @@ private fun GlslActionButton(
                 .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .background(
                     if (accent) LocalKinetixColors.current.accentPrimary else LocalKinetixColors.current.surfaceControl,
-                ).clickable(role = Role.Button, onClick = onClick)
+                ).clickable(role = Role.Button, enabled = enabled, onClick = onClick)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {

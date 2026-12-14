@@ -49,6 +49,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +83,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -192,11 +194,19 @@ internal fun StudioViewportContainer(
             .firstOrNull()
     },
     layoutMode: StudioLayoutMode = StudioLayoutMode.COMPACT_PORTRAIT,
+    viewportPaneSwitcherSlot: (@Composable () -> Unit)? = null,
 ) {
     // Leaf read (TASK-007I-C §1.2): the root passes a provider so playhead-
     // derived path changes never recompose KinetixStudioApp.
     val activeSourcePath = activeSourcePathProvider()
     val colors = LocalKinetixColors.current
+    val recompCount = remember { intArrayOf(0) }
+    SideEffect {
+        recompCount[0]++
+        Log.d("KinetixRecomp", "scope=StudioViewportContainer count=${recompCount[0]}")
+    }
+    val isCompactLandscapeUnder360dp =
+        layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE && LocalConfiguration.current.screenWidthDp <= 360
     val previewVisibleState = holder.previewVisibleState
     val previewBoundsState = holder.previewBoundsState
     // Compose-phase read: overlays below must not be first composed while
@@ -245,7 +255,7 @@ internal fun StudioViewportContainer(
     }
 
     // Layer 1: single permanently mounted preview surface (no recomposition on bounds updates)
-    Box(
+    Column(
         modifier =
             Modifier
                 .absoluteOffset {
@@ -278,613 +288,659 @@ internal fun StudioViewportContainer(
                     layout(w, h) {
                         if (w > 0 && h > 0) p.place(0, 0)
                     }
-                }.background(colors.canvas)
-                .testTag("preview_viewport_rect")
-                .onSizeChanged { size ->
-                    holder.loupeContainerSizeState.value =
-                        androidx.compose.ui.geometry
-                            .Size(size.width.toFloat(), size.height.toFloat())
-                },
+                }.background(colors.canvas),
     ) {
-        AndroidView(
-            factory = { ctx ->
-                KinetixRenderView(ctx).also { view ->
-                    // NEVER call setZOrderOnTop(true)
-                    decoderPool?.let { view.setDecoderPool(it) }
-                    onRegisterRenderView(view)
-                    view.onStats = { stats -> holder.renderStatsState.value = stats }
-                    view.onSourceError = { err -> holder.mediaImport.mediaErrorState.value = err }
-                    holder.renderViewState.value = view
-                    view.setSourcePath(activeSourcePath)
-                    val callback =
-                        object : SurfaceHolder.Callback {
-                            override fun surfaceCreated(holder: SurfaceHolder) {
-                                runCatching { Log.i("KinetixRenderView", "event=surfaceCreated") }
-                            }
+        Box(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("preview_viewport_rect")
+                    .onSizeChanged { size ->
+                        holder.loupeContainerSizeState.value =
+                            androidx.compose.ui.geometry
+                                .Size(size.width.toFloat(), size.height.toFloat())
+                    },
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    KinetixRenderView(ctx).also { view ->
+                        // NEVER call setZOrderOnTop(true)
+                        decoderPool?.let { view.setDecoderPool(it) }
+                        onRegisterRenderView(view)
+                        view.onStats = { stats -> holder.renderStatsState.value = stats }
+                        view.onSourceError = { err -> holder.mediaImport.mediaErrorState.value = err }
+                        holder.renderViewState.value = view
+                        view.setSourcePath(activeSourcePath)
+                        val callback =
+                            object : SurfaceHolder.Callback {
+                                override fun surfaceCreated(holder: SurfaceHolder) {
+                                    runCatching { Log.i("KinetixRenderView", "event=surfaceCreated") }
+                                }
 
-                            override fun surfaceChanged(
-                                holder: SurfaceHolder,
-                                format: Int,
-                                width: Int,
-                                height: Int,
-                            ) {
-                                runCatching { Log.i("KinetixRenderView", "event=surfaceChanged w=$width h=$height") }
-                            }
+                                override fun surfaceChanged(
+                                    holder: SurfaceHolder,
+                                    format: Int,
+                                    width: Int,
+                                    height: Int,
+                                ) {
+                                    runCatching {
+                                        Log.i(
+                                            "KinetixRenderView",
+                                            "event=surfaceChanged w=$width h=$height",
+                                        )
+                                    }
+                                }
 
-                            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                runCatching { Log.i("KinetixRenderView", "event=surfaceDestroyed") }
+                                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                    runCatching { Log.i("KinetixRenderView", "event=surfaceDestroyed") }
+                                }
                             }
-                        }
-                    surfaceCallbackRef[0] = callback
-                    view.holder.addCallback(callback)
-                }
-            },
-            update = {},
-            onRelease = { view ->
-                surfaceCallbackRef[0]?.let { view.holder.removeCallback(it) }
-                surfaceCallbackRef[0] = null
-            },
-            // CRITICAL: never clip this SurfaceView below API 33.
-            modifier = Modifier.fillMaxSize(),
-        )
-        // FIX-005: calibrated obsidian grid on the empty/error canvas (never pure
-        // black). Zero-recomp Canvas, no pointer input, reads no playhead state.
-        // Rendered right above AndroidView and below the prompt/recovery card.
-        if (previewVisibleState.value && (activeSourcePath == null || mediaError != null)) {
-            CalibratedViewportGrid(modifier = Modifier.matchParentSize())
-        }
-        // Empty-canvas prompt / decode-error pill: non-blocking overlay
-        // (no clickable modifier) above the dark preview surface.
-        if (mediaError != null && hasPreviewBounds) {
-            Column(
-                modifier =
-                    Modifier
-                        .align(Alignment.Center)
-                        .padding(12.dp)
-                        .background(colors.surfaceElevated, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(Modifier.size(6.dp).background(colors.semanticWarn, CircleShape))
-                    Text(
-                        text = mediaError,
-                        color = colors.inkPrimary,
-                        fontSize = 11.sp,
-                        maxLines = 2,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(colors.accentPrimary, RoundedCornerShape(999.dp))
-                                .clickable(role = Role.Button) { onRelinkMedia() }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "Relink Media",
-                            color = colors.onAccent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
+                        surfaceCallbackRef[0] = callback
+                        view.holder.addCallback(callback)
                     }
-                    Box(
-                        modifier =
-                            Modifier
-                                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(colors.surfaceControl, RoundedCornerShape(999.dp))
-                                .clickable(role = Role.Button) { onClearBrokenSource() }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "Reset",
-                            color = colors.inkPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
-                }
+                },
+                update = {},
+                onRelease = { view ->
+                    surfaceCallbackRef[0]?.let { view.holder.removeCallback(it) }
+                    surfaceCallbackRef[0] = null
+                },
+                // CRITICAL: never clip this SurfaceView below API 33.
+                modifier = Modifier.fillMaxSize(),
+            )
+            // FIX-005: calibrated obsidian grid on the empty/error canvas (never pure
+            // black). Zero-recomp Canvas, no pointer input, reads no playhead state.
+            // Rendered right above AndroidView and below the prompt/recovery card.
+            if (previewVisibleState.value && (activeSourcePath == null || mediaError != null)) {
+                CalibratedViewportGrid(modifier = Modifier.matchParentSize())
             }
-        } else if (activeSourcePath == null && previewVisibleState.value && hasPreviewBounds) {
-            // Explicit-size merged wrapper: wrap-content card subtree under this
-            // custom-layout container never enters the a11y tree (dump shows only
-            // the explicit-size preview_viewport_rect sibling), so surface the card
-            // through a matchParentSize semantics node like that sibling.
-            Box(
-                modifier =
-                    Modifier
-                        .matchParentSize()
-                        .semantics(mergeDescendants = true) { contentDescription = "Import Media" },
-            ) {
+            // Empty-canvas prompt / decode-error pill: non-blocking overlay
+            // (no clickable modifier) above the dark preview surface.
+            if (mediaError != null && hasPreviewBounds) {
                 Column(
                     modifier =
                         Modifier
                             .align(Alignment.Center)
-                            .padding(16.dp)
-                            .background(colors.surfaceElevated.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(12.dp)
+                            .background(colors.surfaceElevated, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = "Import a video or photo to start editing",
-                        color = colors.inkSecondary,
-                        fontSize = 12.sp,
-                    )
-                    Box(
-                        modifier =
-                            Modifier
-                                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(colors.accentPrimary, RoundedCornerShape(999.dp))
-                                .semantics(mergeDescendants = true) { contentDescription = "Import Media" }
-                                .testTag("empty_import_media_button")
-                                .clickable(role = Role.Button) { onRelinkMedia() }
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        Box(Modifier.size(6.dp).background(colors.semanticWarn, CircleShape))
                         Text(
-                            text = "Import Media",
-                            color = colors.onAccent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
+                            text = mediaError,
+                            color = colors.inkPrimary,
+                            fontSize = 11.sp,
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(colors.accentPrimary, RoundedCornerShape(999.dp))
+                                    .clickable(role = Role.Button) { onRelinkMedia() }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Relink Media",
+                                color = colors.onAccent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                        Box(
+                            modifier =
+                                Modifier
+                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(colors.surfaceControl, RoundedCornerShape(999.dp))
+                                    .clickable(role = Role.Button) { onClearBrokenSource() }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Reset",
+                                color = colors.inkPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
-            }
-        }
-        // Layer-1 matchParentSize overlays above AndroidView (Layer 2 reserved for FullscreenExitOverlay)
-        if (previewVisibleState.value) {
-            MagneticAxisGuide(
-                axisLockProvider = { holder.previewAxisLockState.value },
-                modifier = Modifier.matchParentSize(),
-                compositionRect = compositionRect,
-            )
-        }
-        // Phase 7A: 9:16 creator safe-zone overlay (non-interactive; excluded from export).
-        if (previewVisibleState.value) {
-            SafeZoneOverlay(
-                preset = holder.safeZonePresetState.value,
-                modifier = Modifier.matchParentSize(),
-                compositionRect = compositionRect,
-                clearBottomQuickTools = !previewFullscreen && activeSourcePath != null && mediaError == null,
-                polygonPenEnabled = polygonPenEnabled,
-            )
-            compositionRect?.let { rect ->
+            } else if (activeSourcePath == null && previewVisibleState.value && hasPreviewBounds) {
+                // Explicit-size merged wrapper: wrap-content card subtree under this
+                // custom-layout container never enters the a11y tree (dump shows only
+                // the explicit-size preview_viewport_rect sibling), so surface the card
+                // through a matchParentSize semantics node like that sibling.
                 Box(
                     modifier =
                         Modifier
-                            .absoluteOffset { IntOffset(rect.left.toInt(), rect.top.toInt()) }
-                            .size(
-                                with(LocalDensity.current) {
-                                    androidx.compose.ui.unit
-                                        .Dp(rect.width / density)
-                                },
-                                with(LocalDensity.current) {
-                                    androidx.compose.ui.unit
-                                        .Dp(rect.height / density)
-                                },
-                            ).semantics { contentDescription = "preview_viewport_rect" },
-                )
-            }
-        }
-        // Phase 6D: unified ViewportOverlayMode.STAGE_3D_CAMERA camera gestures.
-        // 120 Hz deltas are forwarded imperatively (KinetixRecomp == 0).
-        if (stage3DCameraMode && previewVisibleState.value && !imeVisible) {
-            val stage3DCameraNodeId =
-                effectiveNodeGraph.nodes.values
-                    .firstOrNull { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
-                    ?.nodeId
-                    ?: "stage3d-preview"
-
-            fun publishStage3DCamera(camera: Stage3DCamera) {
-                transientMutationManager.setBatch(
-                    mapOf(
-                        com.kinetix3d.model.OverrideKey(stage3DCameraNodeId, "orbitYaw") to camera.yawDeg,
-                        com.kinetix3d.model.OverrideKey(stage3DCameraNodeId, "orbitPitch") to camera.pitchDeg,
-                        com.kinetix3d.model.OverrideKey(stage3DCameraNodeId, "dolly") to camera.dolly,
-                        com.kinetix3d.model.OverrideKey(stage3DCameraNodeId, "fov") to camera.fovDeg,
-                    ),
-                )
-                holder.renderViewState.value?.setTransientOverrides(transientMutationManager.snapshot())
-            }
-            Stage3DViewportOverlay(
-                onCameraDelta = { delta ->
-                    val cam = stage3DCameraAccumulator.value
-                    val next =
-                        cam.copy(
-                            yawDeg = Stage3DViewportMath.normalizeYaw(cam.yawDeg + delta.yawDeltaDeg),
-                            pitchDeg = Stage3DViewportMath.clampPitch(cam.pitchDeg + delta.pitchDeltaDeg),
-                            dolly = Stage3DViewportMath.clampDolly(cam.dolly * delta.dollyFactor),
-                            fovDeg = Stage3DViewportMath.clampFov(cam.fovDeg + delta.fovDeltaDeg),
-                            panOffset = cam.panOffset + delta.panDelta,
+                            .matchParentSize()
+                            .semantics(mergeDescendants = true) { contentDescription = "Import Media" },
+                ) {
+                    Column(
+                        modifier =
+                            Modifier
+                                .align(Alignment.Center)
+                                .padding(16.dp)
+                                .background(colors.surfaceElevated.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Import a video or photo to start editing",
+                            color = colors.inkSecondary,
+                            fontSize = 12.sp,
                         )
-                    stage3DCameraAccumulator.value = next
-                    publishStage3DCamera(next)
-                },
-                onCameraChanged = { camera ->
-                    stage3DCameraAccumulator.value = camera
-                    publishStage3DCamera(camera)
-                },
-                onTransientOverridesChanged = { active ->
-                    if (!active) {
-                        // Gesture released: keep the last camera snapshot (no snap-back).
-                        publishStage3DCamera(stage3DCameraAccumulator.value)
+                        Box(
+                            modifier =
+                                Modifier
+                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(colors.accentPrimary, RoundedCornerShape(999.dp))
+                                    .semantics(mergeDescendants = true) { contentDescription = "Import Media" }
+                                    .testTag("empty_import_media_button")
+                                    .clickable(role = Role.Button) { onRelinkMedia() }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Import Media",
+                                color = colors.onAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
                     }
-                },
-            )
-        }
-        // PolygonPenOverlay (seeded from existing mask) — mounted before loupe so loupe draws above
-        val penClipId = holder.selectedClipIdState.value ?: currentActiveClipIdProvider() ?: ""
-        val penClip =
-            holder.timeline.demoState
-                .activeComposition()
-                .clips[penClipId]
-        val existingShape: com.kinetix3d.model.PolygonShape? =
-            run {
-                val polyNode =
-                    penClip
-                        ?.nodeGraph
-                        ?.nodes
-                        ?.values
-                        ?.firstOrNull { it.schemaId == "kinetix.polygon" }
-                val targetId =
-                    (
-                        polyNode?.inputs?.get(
-                            "targetPolygonId",
-                        ) as? com.kinetix3d.model.NodeInput.Literal
-                    )?.value
-                if (targetId != null) {
-                    holder.timeline.demoState
-                        .activeComposition()
-                        .polygons[targetId]
-                } else {
-                    holder.timeline.demoState
-                        .activeComposition()
-                        .polygons.values
-                        .firstOrNull()
                 }
             }
-        // Passive dashed contour preview when mask exists and not in pen mode
-        if (!polygonPenEnabled && existingShape != null && compositionRect != null && previewVisibleState.value) {
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val pts =
-                    PolygonMaskMath.toViewportPoints(
-                        existingShape,
-                        compositionRect!!.left,
-                        compositionRect.top,
-                        compositionRect.width,
-                        compositionRect.height,
-                    )
-                if (pts.size >= 2) {
-                    val path =
-                        androidx.compose.ui.graphics
-                            .Path()
-                    path.moveTo(pts.first().x, pts.first().y)
-                    for (i in 1 until pts.size) path.lineTo(pts[i].x, pts[i].y)
-                    if (existingShape.closed) path.close()
-                    drawPath(
-                        path,
-                        colors.accentPrimary,
-                        style =
-                            androidx.compose.ui.graphics.drawscope.Stroke(
-                                width = 1.5.dp.toPx(),
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f)),
-                            ),
+            // Layer-1 matchParentSize overlays above AndroidView (Layer 2 reserved for FullscreenExitOverlay)
+            if (previewVisibleState.value) {
+                MagneticAxisGuide(
+                    axisLockProvider = { holder.previewAxisLockState.value },
+                    modifier = Modifier.matchParentSize(),
+                    compositionRect = compositionRect,
+                )
+            }
+            // Phase 7A: 9:16 creator safe-zone overlay (non-interactive; excluded from export).
+            if (previewVisibleState.value) {
+                SafeZoneOverlay(
+                    preset = holder.safeZonePresetState.value,
+                    modifier = Modifier.matchParentSize(),
+                    compositionRect = compositionRect,
+                    clearBottomQuickTools = !previewFullscreen && activeSourcePath != null && mediaError == null,
+                    polygonPenEnabled = polygonPenEnabled,
+                )
+                compositionRect?.let { rect ->
+                    Box(
+                        modifier =
+                            Modifier
+                                .absoluteOffset { IntOffset(rect.left.toInt(), rect.top.toInt()) }
+                                .size(
+                                    with(LocalDensity.current) {
+                                        androidx.compose.ui.unit
+                                            .Dp(rect.width / density)
+                                    },
+                                    with(LocalDensity.current) {
+                                        androidx.compose.ui.unit
+                                            .Dp(rect.height / density)
+                                    },
+                                ).semantics { contentDescription = "preview_viewport_rect" },
                     )
                 }
             }
-        }
-        PolygonPenOverlay(
-            modifier = Modifier.matchParentSize(),
-            enabled = polygonPenEnabled && !previewFullscreen && previewVisibleState.value && !viewerSplitEnabled,
-            initialVertices =
-                if (existingShape != null && compositionRect != null) {
-                    PolygonMaskMath
-                        .toViewportPoints(
+            // Phase 6D: unified ViewportOverlayMode.STAGE_3D_CAMERA camera gestures.
+            // 120 Hz deltas are forwarded imperatively (KinetixRecomp == 0).
+            if (stage3DCameraMode && previewVisibleState.value && !imeVisible) {
+                val stage3DCameraNodeId =
+                    effectiveNodeGraph.nodes.values
+                        .firstOrNull { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
+                        ?.nodeId
+                        ?: "stage3d-preview"
+
+                fun publishStage3DCamera(camera: Stage3DCamera) {
+                    transientMutationManager.setBatch(
+                        mapOf(
+                            com.kinetix3d.model.OverrideKey(stage3DCameraNodeId, "orbitYaw") to camera.yawDeg,
+                            com.kinetix3d.model.OverrideKey(stage3DCameraNodeId, "orbitPitch") to camera.pitchDeg,
+                            com.kinetix3d.model.OverrideKey(stage3DCameraNodeId, "dolly") to camera.dolly,
+                            com.kinetix3d.model.OverrideKey(stage3DCameraNodeId, "fov") to camera.fovDeg,
+                        ),
+                    )
+                    holder.renderViewState.value?.setTransientOverrides(transientMutationManager.snapshot())
+                }
+                Stage3DViewportOverlay(
+                    onCameraDelta = { delta ->
+                        val cam = stage3DCameraAccumulator.value
+                        val next =
+                            cam.copy(
+                                yawDeg = Stage3DViewportMath.normalizeYaw(cam.yawDeg + delta.yawDeltaDeg),
+                                pitchDeg = Stage3DViewportMath.clampPitch(cam.pitchDeg + delta.pitchDeltaDeg),
+                                dolly = Stage3DViewportMath.clampDolly(cam.dolly * delta.dollyFactor),
+                                fovDeg = Stage3DViewportMath.clampFov(cam.fovDeg + delta.fovDeltaDeg),
+                                panOffset = cam.panOffset + delta.panDelta,
+                            )
+                        stage3DCameraAccumulator.value = next
+                        publishStage3DCamera(next)
+                    },
+                    onCameraChanged = { camera ->
+                        stage3DCameraAccumulator.value = camera
+                        publishStage3DCamera(camera)
+                    },
+                    onTransientOverridesChanged = { active ->
+                        if (!active) {
+                            // Gesture released: keep the last camera snapshot (no snap-back).
+                            publishStage3DCamera(stage3DCameraAccumulator.value)
+                        }
+                    },
+                )
+            }
+            // PolygonPenOverlay (seeded from existing mask) — mounted before loupe so loupe draws above
+            val penClipId = holder.selectedClipIdState.value ?: currentActiveClipIdProvider() ?: ""
+            val penClip =
+                holder.timeline.demoState
+                    .activeComposition()
+                    .clips[penClipId]
+            val existingShape: com.kinetix3d.model.PolygonShape? =
+                run {
+                    val polyNode =
+                        penClip
+                            ?.nodeGraph
+                            ?.nodes
+                            ?.values
+                            ?.firstOrNull { it.schemaId == "kinetix.polygon" }
+                    val targetId =
+                        (
+                            polyNode?.inputs?.get(
+                                "targetPolygonId",
+                            ) as? com.kinetix3d.model.NodeInput.Literal
+                        )?.value
+                    if (targetId != null) {
+                        holder.timeline.demoState
+                            .activeComposition()
+                            .polygons[targetId]
+                    } else {
+                        holder.timeline.demoState
+                            .activeComposition()
+                            .polygons.values
+                            .firstOrNull()
+                    }
+                }
+            // Passive dashed contour preview when mask exists and not in pen mode
+            if (!polygonPenEnabled && existingShape != null && compositionRect != null && previewVisibleState.value) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val pts =
+                        PolygonMaskMath.toViewportPoints(
                             existingShape,
                             compositionRect!!.left,
                             compositionRect.top,
                             compositionRect.width,
                             compositionRect.height,
-                        ).map { vp ->
-                            PenVertex(
-                                position = Offset(vp.x, vp.y),
-                                inHandle = Offset(vp.inX, vp.inY),
-                                outHandle = Offset(vp.outX, vp.outY),
-                            )
-                        }
-                } else {
-                    emptyList()
-                },
-            initialClosed = existingShape?.closed ?: false,
-            seedKey = if (penClipId.isNotEmpty()) "$penClipId:${existingShape?.polygonId ?: ""}" else "",
-            compositionRect = compositionRect,
-            onPointerPositionChanged = { active, posPx ->
-                holder.loupeActiveState.value = active
-                if (active) holder.loupeAnchorPxState.value = posPx
-            },
-            onContourChanged = { verts, closedFlag ->
-                if (compositionRect != null && penClipId.isNotEmpty()) {
-                    val polygonId = existingShape?.polygonId ?: "mask-$penClipId"
-                    val vps =
-                        verts.map { v ->
-                            ViewportPoint2D(
-                                v.position.x,
-                                v.position.y,
-                                v.inHandle.x,
-                                v.inHandle.y,
-                                v.outHandle.x,
-                                v.outHandle.y,
-                            )
-                        }
-                    val shape =
-                        PolygonMaskMath.toNormalizedPolygon(
-                            polygonId,
-                            vps,
-                            compositionRect!!.left,
-                            compositionRect.top,
-                            compositionRect.width,
-                            compositionRect.height,
-                            closed = closedFlag,
-                            feather =
-                                existingShape?.feather ?: 0f,
                         )
-                    holder.renderViewState.value?.setPolygons(mapOf(polygonId to shape))
-                }
-            },
-            onContourCommit = { verts, closedFlag ->
-                if (compositionRect != null && penClipId.isNotEmpty()) {
-                    val polygonId = existingShape?.polygonId ?: "mask-$penClipId"
-                    val vps =
-                        verts.map { v ->
-                            ViewportPoint2D(
-                                v.position.x,
-                                v.position.y,
-                                v.inHandle.x,
-                                v.inHandle.y,
-                                v.outHandle.x,
-                                v.outHandle.y,
-                            )
-                        }
-                    val shape =
-                        PolygonMaskMath.toNormalizedPolygon(
-                            polygonId,
-                            vps,
-                            compositionRect!!.left,
-                            compositionRect.top,
-                            compositionRect.width,
-                            compositionRect.height,
-                            closed = closedFlag,
-                            feather =
-                                existingShape?.feather ?: 0f,
+                    if (pts.size >= 2) {
+                        val path =
+                            androidx.compose.ui.graphics
+                                .Path()
+                        path.moveTo(pts.first().x, pts.first().y)
+                        for (i in 1 until pts.size) path.lineTo(pts[i].x, pts[i].y)
+                        if (existingShape.closed) path.close()
+                        drawPath(
+                            path,
+                            colors.accentPrimary,
+                            style =
+                                androidx.compose.ui.graphics.drawscope.Stroke(
+                                    width = 1.5.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f)),
+                                ),
                         )
-                    val committedOk = holder.timeline.commitPolygonContour(penClipId, shape)
-                    if (committedOk) {
-                        holder.renderViewState.value?.setPolygons(emptyMap())
-                        val updatedClip =
-                            holder.timeline.demoState
-                                .activeComposition()
-                                .clips[penClipId]
-                        if (updatedClip != null && penClipId == holder.selectedClipIdState.value) {
-                            syncNodeGraphFromClip(holder.nodeGraph, updatedClip.nodeGraph)
-                        }
                     }
                 }
-                holder.viewportOverlayModeState.value = ViewportOverlayMode.NONE
-                holder.renderViewState.value?.setPolygons(emptyMap())
-            },
-        )
-        OffsetLoupeOverlay(
-            anchorXPx = loupeAnchorPx.x,
-            anchorYPx = loupeAnchorPx.y,
-            containerWidthPx = loupeContainerSize.width,
-            containerHeightPx = loupeContainerSize.height,
-            modifier = Modifier.zIndex(2f),
-            visible = polygonPenEnabled && loupeActive && !viewerSplitEnabled && previewVisibleState.value,
-            active = polygonPenEnabled && loupeActive && !viewerSplitEnabled,
-            onLoupeStateChanged = { loupeState ->
-                holder.renderViewState.value?.setLoupeSpec(
-                    LoupeSpec(
-                        active = loupeState.active,
-                        sampleNormX = loupeState.sampleNormX,
-                        sampleNormY = loupeState.sampleNormY,
-                        displayNormX = loupeState.displayNormX,
-                        displayNormY = loupeState.displayNormY,
-                        radiusNormY = loupeState.radiusNormY,
-                        zoom = 3f,
-                    ),
-                )
-            },
-        )
-        // Layer-1 ViewerSplitOverlay (matchParentSize): mutually exclusive with
-        // PolygonPenOverlay / OffsetLoupeOverlay; hidden when !previewVisibleState.value.
-        // Forward onSplitFractionChanged imperatively; KinetixRecomp stays 0.
-        val viewerSplitVisible =
-            viewerSplitEnabled &&
-                previewVisibleState.value &&
-                !loupeActive
-        if (viewerSplitVisible) {
-            ViewerSplitOverlay(
+            }
+            PolygonPenOverlay(
                 modifier = Modifier.matchParentSize(),
-                initialFraction =
-                    remember(viewerSplitVisible) {
-                        Snapshot.withoutReadObservation { holder.splitFractionState.floatValue }
-                    },
-                onSplitFractionChanged = { fraction ->
-                    holder.splitFractionState.floatValue = fraction
-                    // imperative forward; KinetixRecomp==0
-                    holder.renderViewState.value?.setViewerSplit(activeCompareNodeId, fraction)
-                },
-            )
-        }
-        if (viewportOverlayMode == ViewportOverlayMode.NONE &&
-            !previewFullscreen &&
-            previewVisibleState.value &&
-            !imeVisible &&
-            activeSourcePath != null &&
-            mediaError == null &&
-            compositionRect != null
-        ) {
-            val gizmoClipId = holder.selectedClipIdState.value ?: currentActiveClipIdProvider() ?: ""
-            val gizmoClip =
-                holder.timeline.demoState
-                    .activeComposition()
-                    .clips[gizmoClipId]
-            if (gizmoClip != null) {
-                ViewportTransformGizmoOverlay(
-                    compRect = compositionRect!!,
-                    viewportBounds = Rect(0f, 0f, loupeContainerSize.width, loupeContainerSize.height),
-                    clipTransform = gizmoClip.transform,
-                    clipId = gizmoClipId,
-                    transientMutationManager = transientMutationManager,
-                    playheadUsProvider = {
-                        val c =
-                            holder.timeline.demoState
-                                .activeComposition()
-                                .clips[gizmoClipId]
-                        if (c != null) {
-                            // playhead read only inside pointer/draw scopes via provider invocation there;
-                            // provider itself is invoked from those scopes, not composition.
-                            (holder.playheadUsState.longValue - c.timelineInUs).coerceIn(0L, c.durationUs)
-                        } else {
-                            0L
-                        }
-                    },
-                    allowAnchorDrag = resolveGizmoAllowAnchorDrag(hasSelectedClip = true),
-                    onTransientOverridesChanged = { overrides ->
-                        holder.renderViewState.value?.setTransientOverrides(overrides)
-                    },
-                    onAxisLockChanged = { lock -> holder.previewAxisLockState.value = lock },
-                    rightEdgeSashExclusionPx =
-                        if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE) {
-                            with(LocalDensity.current) { 24.dp.toPx() }
-                        } else {
-                            0f
-                        },
-                    onCommit = { updatedTransform, clipLocalUs ->
-                        // Commit via updateClipTransform with a constructed override map is complex;
-                        // gizmo already committed transient manager internally via onCommit(updatedTransform).
-                        // Persist updatedTransform directly in 1 Undo step:
-                        val before = holder.timeline.demoState
-                        val compBefore = before.activeComposition()
-                        val clipBefore = compBefore.clips[gizmoClipId]
-                        if (clipBefore != null) {
-                            val updatedComp =
-                                compBefore.copy(
-                                    clips =
-                                        compBefore.clips.putting(
-                                            gizmoClipId,
-                                            clipBefore.copy(transform = updatedTransform),
-                                        ),
-                                )
-                            val updatedState =
-                                before.copy(
-                                    compositions = before.compositions.putting(compBefore.compositionId, updatedComp),
-                                )
-                            holder.timeline.applyEdit(updatedState)
-                            holder.timeline.onPersist(updatedState, "clip transform saved")
-                            val resolvedCommitted =
-                                ClipTransformMath.resolveTransform(
-                                    updatedTransform,
-                                    TransientOverrideMap.EMPTY,
-                                    gizmoClipId,
-                                    clipLocalUs,
-                                )
-                            runCatching {
-                                Log.i(
-                                    "KinetixWorkflow",
-                                    "event=transform_commit clipId=$gizmoClipId " +
-                                        "posX=${updatedTransform.position.x} " +
-                                        "posY=${updatedTransform.position.y} " +
-                                        "scaleX=${updatedTransform.scale.x} " +
-                                        "rotDeg=${resolvedCommitted.rotationZDeg}",
+                enabled = polygonPenEnabled && !previewFullscreen && previewVisibleState.value && !viewerSplitEnabled,
+                initialVertices =
+                    if (existingShape != null && compositionRect != null) {
+                        PolygonMaskMath
+                            .toViewportPoints(
+                                existingShape,
+                                compositionRect!!.left,
+                                compositionRect.top,
+                                compositionRect.width,
+                                compositionRect.height,
+                            ).map { vp ->
+                                PenVertex(
+                                    position = Offset(vp.x, vp.y),
+                                    inHandle = Offset(vp.inX, vp.inY),
+                                    outHandle = Offset(vp.outX, vp.outY),
                                 )
                             }
-                        }
-                        holder.renderViewState.value?.setTransientOverrides(TransientOverrideMap.EMPTY)
+                    } else {
+                        emptyList()
                     },
+                initialClosed = existingShape?.closed ?: false,
+                seedKey = if (penClipId.isNotEmpty()) "$penClipId:${existingShape?.polygonId ?: ""}" else "",
+                compositionRect = compositionRect,
+                onPointerPositionChanged = { active, posPx ->
+                    holder.loupeActiveState.value = active
+                    if (active) holder.loupeAnchorPxState.value = posPx
+                },
+                onContourChanged = { verts, closedFlag ->
+                    if (compositionRect != null && penClipId.isNotEmpty()) {
+                        val polygonId = existingShape?.polygonId ?: "mask-$penClipId"
+                        val vps =
+                            verts.map { v ->
+                                ViewportPoint2D(
+                                    v.position.x,
+                                    v.position.y,
+                                    v.inHandle.x,
+                                    v.inHandle.y,
+                                    v.outHandle.x,
+                                    v.outHandle.y,
+                                )
+                            }
+                        val shape =
+                            PolygonMaskMath.toNormalizedPolygon(
+                                polygonId,
+                                vps,
+                                compositionRect!!.left,
+                                compositionRect.top,
+                                compositionRect.width,
+                                compositionRect.height,
+                                closed = closedFlag,
+                                feather =
+                                    existingShape?.feather ?: 0f,
+                            )
+                        holder.renderViewState.value?.setPolygons(mapOf(polygonId to shape))
+                    }
+                },
+                onContourCommit = { verts, closedFlag ->
+                    if (compositionRect != null && penClipId.isNotEmpty()) {
+                        val polygonId = existingShape?.polygonId ?: "mask-$penClipId"
+                        val vps =
+                            verts.map { v ->
+                                ViewportPoint2D(
+                                    v.position.x,
+                                    v.position.y,
+                                    v.inHandle.x,
+                                    v.inHandle.y,
+                                    v.outHandle.x,
+                                    v.outHandle.y,
+                                )
+                            }
+                        val shape =
+                            PolygonMaskMath.toNormalizedPolygon(
+                                polygonId,
+                                vps,
+                                compositionRect!!.left,
+                                compositionRect.top,
+                                compositionRect.width,
+                                compositionRect.height,
+                                closed = closedFlag,
+                                feather =
+                                    existingShape?.feather ?: 0f,
+                            )
+                        val committedOk = holder.timeline.commitPolygonContour(penClipId, shape)
+                        if (committedOk) {
+                            holder.renderViewState.value?.setPolygons(emptyMap())
+                            val updatedClip =
+                                holder.timeline.demoState
+                                    .activeComposition()
+                                    .clips[penClipId]
+                            if (updatedClip != null && penClipId == holder.selectedClipIdState.value) {
+                                syncNodeGraphFromClip(holder.nodeGraph, updatedClip.nodeGraph)
+                            }
+                        }
+                    }
+                    holder.viewportOverlayModeState.value = ViewportOverlayMode.NONE
+                    holder.renderViewState.value?.setPolygons(emptyMap())
+                },
+            )
+            OffsetLoupeOverlay(
+                anchorXPx = loupeAnchorPx.x,
+                anchorYPx = loupeAnchorPx.y,
+                containerWidthPx = loupeContainerSize.width,
+                containerHeightPx = loupeContainerSize.height,
+                modifier = Modifier.zIndex(2f),
+                visible = polygonPenEnabled && loupeActive && !viewerSplitEnabled && previewVisibleState.value,
+                active = polygonPenEnabled && loupeActive && !viewerSplitEnabled,
+                onLoupeStateChanged = { loupeState ->
+                    holder.renderViewState.value?.setLoupeSpec(
+                        LoupeSpec(
+                            active = loupeState.active,
+                            sampleNormX = loupeState.sampleNormX,
+                            sampleNormY = loupeState.sampleNormY,
+                            displayNormX = loupeState.displayNormX,
+                            displayNormY = loupeState.displayNormY,
+                            radiusNormY = loupeState.radiusNormY,
+                            zoom = 3f,
+                        ),
+                    )
+                },
+            )
+            // Layer-1 ViewerSplitOverlay (matchParentSize): mutually exclusive with
+            // PolygonPenOverlay / OffsetLoupeOverlay; hidden when !previewVisibleState.value.
+            // Forward onSplitFractionChanged imperatively; KinetixRecomp stays 0.
+            val viewerSplitVisible =
+                viewerSplitEnabled &&
+                    previewVisibleState.value &&
+                    !loupeActive
+            if (viewerSplitVisible) {
+                ViewerSplitOverlay(
                     modifier = Modifier.matchParentSize(),
+                    initialFraction =
+                        remember(viewerSplitVisible) {
+                            Snapshot.withoutReadObservation { holder.splitFractionState.floatValue }
+                        },
+                    onSplitFractionChanged = { fraction ->
+                        holder.splitFractionState.floatValue = fraction
+                        // imperative forward; KinetixRecomp==0
+                        holder.renderViewState.value?.setViewerSplit(activeCompareNodeId, fraction)
+                    },
                 )
             }
-        }
-        if (!previewFullscreen && previewVisibleState.value) {
-            Box(
-                modifier =
-                    Modifier
-                        .matchParentSize(),
-            )
-        }
-        // TASK-012C Floating Frosted Viewport HUD + floating top-right Viewport options.
-        // Outer hasPreviewBounds guard preserves the 183–188 cold-start invariant (0x0 bounds
-        // never compose semantics nodes); AnimatedVisibility fades the HUD per
-        // UI-MOTION-BLUEPRINT-LOCKED.md:206.
-        if (hasPreviewBounds) {
-            if (!previewFullscreen && previewVisibleState.value && !polygonPenEnabled) {
-                val originalSourcePath = originalSourcePathProvider()
-                val matchedAsset =
-                    holder.timeline.demoState.mediaPool.values.firstOrNull {
-                        (originalSourcePath != null && it.uri == originalSourcePath) ||
-                            (activeSourcePath != null && it.proxyUri == activeSourcePath)
-                    }
-                val rawName =
-                    matchedAsset?.displayName()
-                        ?: originalSourcePath?.let { File(it).name }
-                        ?: "Procedural"
-                val cleanDisplayName = sanitizeTelemetryDisplayName(rawName)
-                val isProxy = activeSourcePath != null && activeSourcePath != originalSourcePath
-                TelemetryStatusPillLeaf(
-                    displayName = cleanDisplayName,
-                    fpsProvider = {
-                        holder.renderStatsState.value.fps
-                            .toInt()
-                            .coerceAtLeast(0)
-                    },
-                    isProxy = isProxy,
-                    modifier =
-                        Modifier
-                            .align(Alignment.TopStart)
-                            .padding(top = 9.dp, start = 9.dp, end = 60.dp),
-                    onClick = { holder.showSettingsState.value = true },
-                )
-                Row(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 9.dp, end = 0.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ViewportOptionsMenuButton(holder = holder)
+            if (viewportOverlayMode == ViewportOverlayMode.NONE &&
+                !previewFullscreen &&
+                previewVisibleState.value &&
+                !imeVisible &&
+                activeSourcePath != null &&
+                mediaError == null &&
+                compositionRect != null
+            ) {
+                val gizmoClipId = holder.selectedClipIdState.value ?: currentActiveClipIdProvider() ?: ""
+                val gizmoClip =
+                    holder.timeline.demoState
+                        .activeComposition()
+                        .clips[gizmoClipId]
+                if (gizmoClip != null) {
+                    ViewportTransformGizmoOverlay(
+                        compRect = compositionRect!!,
+                        viewportBounds = Rect(0f, 0f, loupeContainerSize.width, loupeContainerSize.height),
+                        clipTransform = gizmoClip.transform,
+                        clipId = gizmoClipId,
+                        transientMutationManager = transientMutationManager,
+                        playheadUsProvider = {
+                            val c =
+                                holder.timeline.demoState
+                                    .activeComposition()
+                                    .clips[gizmoClipId]
+                            if (c != null) {
+                                // playhead read only inside pointer/draw scopes via provider invocation there;
+                                // provider itself is invoked from those scopes, not composition.
+                                (holder.playheadUsState.longValue - c.timelineInUs).coerceIn(0L, c.durationUs)
+                            } else {
+                                0L
+                            }
+                        },
+                        allowAnchorDrag = resolveGizmoAllowAnchorDrag(hasSelectedClip = true),
+                        onTransientOverridesChanged = { overrides ->
+                            holder.renderViewState.value?.setTransientOverrides(overrides)
+                        },
+                        onAxisLockChanged = { lock -> holder.previewAxisLockState.value = lock },
+                        rightEdgeSashExclusionPx =
+                            if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE) {
+                                with(LocalDensity.current) { 24.dp.toPx() }
+                            } else {
+                                0f
+                            },
+                        onCommit = { updatedTransform, clipLocalUs ->
+                            // Commit via updateClipTransform with a constructed override map is complex;
+                            // gizmo already committed transient manager internally via onCommit(updatedTransform).
+                            // Persist updatedTransform directly in 1 Undo step:
+                            val before = holder.timeline.demoState
+                            val compBefore = before.activeComposition()
+                            val clipBefore = compBefore.clips[gizmoClipId]
+                            if (clipBefore != null) {
+                                val updatedComp =
+                                    compBefore.copy(
+                                        clips =
+                                            compBefore.clips.putting(
+                                                gizmoClipId,
+                                                clipBefore.copy(transform = updatedTransform),
+                                            ),
+                                    )
+                                val updatedState =
+                                    before.copy(
+                                        compositions =
+                                            before.compositions.putting(
+                                                compBefore.compositionId,
+                                                updatedComp,
+                                            ),
+                                    )
+                                holder.timeline.applyEdit(updatedState)
+                                holder.timeline.onPersist(updatedState, "clip transform saved")
+                                val resolvedCommitted =
+                                    ClipTransformMath.resolveTransform(
+                                        updatedTransform,
+                                        TransientOverrideMap.EMPTY,
+                                        gizmoClipId,
+                                        clipLocalUs,
+                                    )
+                                runCatching {
+                                    Log.i(
+                                        "KinetixWorkflow",
+                                        "event=transform_commit clipId=$gizmoClipId " +
+                                            "posX=${updatedTransform.position.x} " +
+                                            "posY=${updatedTransform.position.y} " +
+                                            "scaleX=${updatedTransform.scale.x} " +
+                                            "rotDeg=${resolvedCommitted.rotationZDeg}",
+                                    )
+                                }
+                            }
+                            holder.renderViewState.value?.setTransientOverrides(TransientOverrideMap.EMPTY)
+                        },
+                        modifier = Modifier.matchParentSize(),
+                    )
                 }
             }
-            AnimatedVisibility(
-                visible =
-                    !previewFullscreen &&
-                        previewVisibleState.value &&
-                        !polygonPenEnabled &&
-                        activeSourcePath != null &&
-                        mediaError == null,
-                enter = fadeIn(studioMotionSpec(tween(StudioMotion.SHORT_MS, easing = StudioMotion.EnterEasing))),
-                exit = fadeOut(studioMotionSpec(tween(120, easing = StudioMotion.ExitEasing))),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 9.dp),
-            ) {
-                FloatingViewportHud(
-                    holder = holder,
-                    layoutMode = layoutMode,
-                    viewportWidth = viewportWidth,
+            if (!previewFullscreen && previewVisibleState.value) {
+                Box(
+                    modifier =
+                        Modifier
+                            .matchParentSize(),
                 )
             }
+            // TASK-012C Floating Frosted Viewport HUD + floating top-right Viewport options.
+            // Outer hasPreviewBounds guard preserves the 183–188 cold-start invariant (0x0 bounds
+            // never compose semantics nodes); AnimatedVisibility fades the HUD per
+            // UI-MOTION-BLUEPRINT-LOCKED.md:206.
+            if (hasPreviewBounds) {
+                if (!previewFullscreen && previewVisibleState.value) {
+                    val originalSourcePath = originalSourcePathProvider()
+                    val matchedAsset =
+                        holder.timeline.demoState.mediaPool.values.firstOrNull {
+                            (originalSourcePath != null && it.uri == originalSourcePath) ||
+                                (activeSourcePath != null && it.proxyUri == activeSourcePath)
+                        }
+                    val rawName =
+                        matchedAsset?.displayName()
+                            ?: originalSourcePath?.let { File(it).name }
+                            ?: "Procedural"
+                    val cleanDisplayName = sanitizeTelemetryDisplayName(rawName)
+                    val isProxy = activeSourcePath != null && activeSourcePath != originalSourcePath
+                    Row(
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .padding(top = 4.dp, start = 4.dp, end = 52.dp)
+                                .zIndex(2f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!previewFullscreen &&
+                            previewVisibleState.value &&
+                            !holder.bspController.splitModeActiveState.value
+                        ) {
+                            viewportPaneSwitcherSlot?.invoke()
+                        }
+                        if (!polygonPenEnabled) {
+                            TelemetryStatusPillLeaf(
+                                displayName = cleanDisplayName,
+                                fpsProvider = {
+                                    holder.renderStatsState.value.fps
+                                        .toInt()
+                                        .coerceAtLeast(0)
+                                },
+                                isProxy = isProxy,
+                                onClick = { holder.showSettingsState.value = true },
+                            )
+                        }
+                    }
+                    if (!polygonPenEnabled) {
+                        Row(
+                            modifier = Modifier.align(Alignment.TopEnd).padding(top = 9.dp, end = 0.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ViewportOptionsMenuButton(holder = holder)
+                        }
+                    }
+                }
+                ViewportHudOverlay(
+                    visible =
+                        !previewFullscreen &&
+                            previewVisibleState.value &&
+                            !polygonPenEnabled &&
+                            activeSourcePath != null &&
+                            mediaError == null,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 9.dp),
+                ) {
+                    FloatingViewportHud(
+                        holder = holder,
+                        layoutMode = layoutMode,
+                        viewportWidth = viewportWidth,
+                    )
+                }
+            }
+        }
+        if (hasPreviewBounds && !previewFullscreen && !isCompactLandscapeUnder360dp) {
+            ViewportFrameScrubber(
+                playheadUsProvider = { holder.playheadUsState.longValue },
+                durationUsProvider = {
+                    holder.timeline.demoState
+                        .activeComposition()
+                        .clips
+                        .values
+                        .maxOfOrNull { it.timelineInUs + it.durationUs } ?: 1_000_000L
+                },
+                onSeek = { holder.playheadUsState.longValue = it },
+                frameRate =
+                    holder.timeline.demoState.settings.fps
+                        .toFloat(),
+            )
         }
     }
 
@@ -901,106 +957,6 @@ internal fun StudioViewportContainer(
         exit = fadeOut(studioMotionSpec(tween(120, easing = StudioMotion.ExitEasing))),
     ) {
         FullscreenExitOverlay(onExit = { holder.previewFullscreenState.value = false })
-    }
-}
-
-/**
- * FIX-005 calibrated obsidian technical grid for the empty/error viewport.
- * Pure-Compose Canvas: zero pointer input / clickable (touches pass through to
- * the layer below), never reads playhead state, zero-size guarded.
- */
-@Composable
-private fun CalibratedViewportGrid(modifier: Modifier = Modifier) {
-    val colors = LocalKinetixColors.current
-    val baseColor = colors.canvas
-    val gridColor = colors.surfaceControl
-    val frameColor = colors.dividerHairline
-    Canvas(modifier = modifier) {
-        if (size.width <= 0f || size.height <= 0f) return@Canvas
-        drawRect(baseColor)
-        val stepPx = 24.dp.toPx()
-        if (stepPx > 0f) {
-            var x = stepPx
-            while (x < size.width) {
-                drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                x += stepPx
-            }
-            var y = stepPx
-            while (y < size.height) {
-                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                y += stepPx
-            }
-        }
-        val centerX = size.width / 2f
-        val centerY = size.height / 2f
-        val reticlePx = 24.dp.toPx()
-        drawLine(
-            frameColor,
-            Offset(centerX - reticlePx, centerY),
-            Offset(centerX + reticlePx, centerY),
-            strokeWidth = 1f,
-        )
-        drawLine(
-            frameColor,
-            Offset(centerX, centerY - reticlePx),
-            Offset(centerX, centerY + reticlePx),
-            strokeWidth = 1f,
-        )
-        drawCircle(
-            frameColor,
-            radius = 6.dp.toPx(),
-            center = Offset(centerX, centerY),
-            style =
-                androidx.compose.ui.graphics.drawscope
-                    .Stroke(width = 1f),
-        )
-        val insetPx = 16.dp.toPx()
-        val armPx = 24.dp.toPx()
-        // Corner framing brackets.
-        drawLine(frameColor, Offset(insetPx, insetPx), Offset(insetPx + armPx, insetPx), strokeWidth = 1f)
-        drawLine(frameColor, Offset(insetPx, insetPx), Offset(insetPx, insetPx + armPx), strokeWidth = 1f)
-        drawLine(
-            frameColor,
-            Offset(size.width - insetPx - armPx, insetPx),
-            Offset(size.width - insetPx, insetPx),
-            strokeWidth = 1f,
-        )
-        drawLine(
-            frameColor,
-            Offset(size.width - insetPx, insetPx),
-            Offset(size.width - insetPx, insetPx + armPx),
-            strokeWidth = 1f,
-        )
-        drawLine(
-            frameColor,
-            Offset(insetPx, size.height - insetPx - armPx),
-            Offset(insetPx, size.height - insetPx),
-            strokeWidth = 1f,
-        )
-        drawLine(
-            frameColor,
-            Offset(insetPx, size.height - insetPx),
-            Offset(insetPx + armPx, size.height - insetPx),
-            strokeWidth = 1f,
-        )
-        drawLine(
-            frameColor,
-            Offset(size.width - insetPx, size.height - insetPx - armPx),
-            Offset(
-                size.width - insetPx,
-                size.height - insetPx,
-            ),
-            strokeWidth = 1f,
-        )
-        drawLine(
-            frameColor,
-            Offset(size.width - insetPx - armPx, size.height - insetPx),
-            Offset(
-                size.width - insetPx,
-                size.height - insetPx,
-            ),
-            strokeWidth = 1f,
-        )
     }
 }
 
@@ -1302,7 +1258,10 @@ internal fun StudioTopBar(
                     DropdownMenu(
                         expanded = overflowOpen,
                         onDismissRequest = { overflowOpen = false },
-                        modifier = Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.65f).dp),
+                        modifier =
+                            Modifier
+                                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.65f).dp)
+                                .semantics { testTagsAsResourceId = true },
                     ) {
                         val root = holder.bspController.rootState.value
                         val canSplitMore = root.leafCount() < BSP_MAX_LEAVES
@@ -1783,7 +1742,11 @@ private fun FloatingViewportHud(
                         modifier = Modifier.size(16.dp),
                     )
                 }
-                DropdownMenu(expanded = toolsOpen, onDismissRequest = { toolsOpen = false }) {
+                DropdownMenu(
+                    expanded = toolsOpen,
+                    onDismissRequest = { toolsOpen = false },
+                    modifier = Modifier.semantics { testTagsAsResourceId = true },
+                ) {
                     DropdownMenuItem(
                         text = { Text("A/B") },
                         onClick = {
@@ -1831,7 +1794,11 @@ private fun ViewportOptionsMenuButton(holder: StudioStateHolder) {
                 modifier = Modifier.size(18.dp),
             )
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
+        ) {
             DropdownMenuItem(
                 text = { Text("Onion Skin") },
                 leadingIcon =
@@ -2066,4 +2033,20 @@ internal fun StudioRenderViewEffects(
             view.setPlaybackState(state.playheadUs, state.overlayPtsUs, state.playing)
         }
     }
+}
+
+/** File-scope HUD fade wrapper: avoids the ambiguous ColumnScope AnimatedVisibility receiver. */
+@Composable
+private fun ViewportHudOverlay(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.animation.AnimatedVisibilityScope.() -> Unit,
+) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(studioMotionSpec(tween(StudioMotion.SHORT_MS, easing = StudioMotion.EnterEasing))),
+        exit = fadeOut(studioMotionSpec(tween(120, easing = StudioMotion.ExitEasing))),
+        modifier = modifier,
+        content = content,
+    )
 }
