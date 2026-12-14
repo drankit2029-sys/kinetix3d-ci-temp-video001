@@ -1,0 +1,302 @@
+/* Kinetix3D Studio - ui-studio: bottom-aligned scrollable contextual clip bar with right-pinned dismiss. */
+
+package com.kinetix3d.ui.timeline
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kinetix3d.model.MIN_CLIP_DURATION_US
+import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.StudioIcons
+
+private const val TrimStepUs = 500_000L
+
+/**
+ * Bottom-pinned contextual clip bar. [playheadUsProvider] is only evaluated
+ * inside [derivedStateOf], so the caller never reads the playhead during
+ * composition and the bar recomposes only on the rare split-boundary flip.
+ */
+@Composable
+internal fun TimelineContextualBar(
+    clipStartUs: Long,
+    clipEndUs: Long,
+    playheadUsProvider: () -> Long,
+    clipId: String = "",
+    isSelectedTrackLocked: Boolean = false,
+    muted: Boolean = false,
+    speedLabel: String = "Speed",
+    isVideoClip: Boolean = true,
+    minClipDurationUs: Long = MIN_CLIP_DURATION_US,
+    onSplit: () -> Unit = {},
+    onOpenFx: () -> Unit = {},
+    onOpenCurve: () -> Unit = {},
+    onToggleMute: () -> Unit = {},
+    onCycleClipSpeed: () -> Unit = {},
+    onDelete: () -> Unit = {},
+    onClose: () -> Unit = {},
+    onOpenTransform: (() -> Unit)? = null,
+    onOpenMask: (() -> Unit)? = null,
+    onExtractAudio: (() -> Unit)? = null,
+    onDetachAudio: (() -> Unit)? = null,
+    isExtractingAudio: Boolean = false,
+    canExtractAudio: Boolean = true,
+    hasExtractedAudioForSelection: Boolean = false,
+    onCopyFx: (() -> Unit)? = null,
+    onPasteFx: (() -> Unit)? = null,
+    canCopyFx: Boolean = true,
+    copiedFxSummary: String? = null,
+    onTrimCommit: ((clipId: String, newInUs: Long, newOutUs: Long) -> Unit)? = null,
+    onRippleTrimClip: (() -> Unit)? = null,
+    onSlipClip: ((Long) -> Unit)? = null,
+    onSlideClip: ((Long) -> Unit)? = null,
+    speedIcon: ImageVector = StudioIcons.SkipNext,
+    splitIcon: ImageVector = StudioIcons.Scissors,
+    fxIcon: ImageVector = StudioIcons.Sliders,
+    curveIcon: ImageVector = StudioIcons.Layers,
+    closeIcon: ImageVector = StudioIcons.Close,
+    moreIcon: ImageVector = StudioIcons.MoreVert,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalKinetixColors.current
+    val currentPlayheadProvider by rememberUpdatedState(playheadUsProvider)
+    val canSplitAtPlayhead by remember(clipStartUs, clipEndUs, minClipDurationUs) {
+        derivedStateOf {
+            val ph = currentPlayheadProvider()
+            ph > clipStartUs + minClipDurationUs && ph < clipEndUs - minClipDurationUs
+        }
+    }
+    var moreExpanded by remember { mutableStateOf(false) }
+    Row(
+        modifier =
+            modifier.fillMaxWidth().heightIn(min = 44.dp).background(colors.surfaceChrome)
+                .semantics { contentDescription = "Contextual Clip Bar" }.testTag("contextual_clip_bar"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ContextChip("Split", splitIcon, onSplit, enabled = canSplitAtPlayhead && !isSelectedTrackLocked)
+            ContextChip("FX", fxIcon, onOpenFx)
+            ContextChip("Curve", curveIcon, onOpenCurve)
+            ContextChip(
+                if (muted) "Unmute" else "Mute",
+                if (muted) StudioIcons.VolumeOff else StudioIcons.VolumeUp,
+                onToggleMute,
+                enabled = !isSelectedTrackLocked,
+                active = muted,
+            )
+            ContextChip(speedLabel, speedIcon, onCycleClipSpeed, enabled = !isSelectedTrackLocked)
+            ContextChip(
+                "Delete", StudioIcons.Delete, onDelete,
+                enabled = !isSelectedTrackLocked, tint = colors.semanticDanger,
+            )
+            Box {
+                ContextChip("More", moreIcon, { moreExpanded = true }, description = "More clip actions")
+                ContextMoreMenu(
+                    expanded = moreExpanded,
+                    onDismiss = { moreExpanded = false },
+                    clipId = clipId,
+                    clipStartUs = clipStartUs,
+                    clipEndUs = clipEndUs,
+                    minClipDurationUs = minClipDurationUs,
+                    isSelectedTrackLocked = isSelectedTrackLocked,
+                    isVideoClip = isVideoClip,
+                    onOpenTransform = onOpenTransform,
+                    onOpenMask = onOpenMask,
+                    onExtractAudio = onExtractAudio,
+                    onDetachAudio = onDetachAudio,
+                    isExtractingAudio = isExtractingAudio,
+                    canExtractAudio = canExtractAudio,
+                    hasExtractedAudioForSelection = hasExtractedAudioForSelection,
+                    onCopyFx = onCopyFx,
+                    onPasteFx = onPasteFx,
+                    canCopyFx = canCopyFx,
+                    copiedFxSummary = copiedFxSummary,
+                    onTrimCommit = onTrimCommit,
+                    onRippleTrimClip = onRippleTrimClip,
+                    onSlipClip = onSlipClip,
+                    onSlideClip = onSlideClip,
+                )
+            }
+        }
+        Box(modifier = Modifier.width(1.dp).height(28.dp).background(colors.surfaceControl))
+        Box(
+            modifier =
+                Modifier.defaultMinSize(44.dp, 44.dp)
+                    .semantics { contentDescription = "Dismiss selection" }
+                    .clickable(role = Role.Button) { onClose() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(closeIcon, contentDescription = null, tint = colors.inkSecondary, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun ContextChip(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    active: Boolean = false,
+    tint: Color? = null,
+    description: String? = null,
+) {
+    val colors = LocalKinetixColors.current
+    val contentColor = tint ?: if (active) colors.accentPrimary else colors.inkSecondary
+    Column(
+        modifier =
+            Modifier.defaultMinSize(52.dp, 44.dp).alpha(if (enabled) 1f else 0.38f).clip(RoundedCornerShape(8.dp))
+                .background(if (active) colors.accentSoft else Color.Transparent)
+                .then(description?.let { desc -> Modifier.semantics { contentDescription = desc } } ?: Modifier)
+                .clickable(enabled = enabled, role = Role.Button) { onClick() }
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(16.dp))
+        Text(
+            label, color = contentColor, fontSize = 11.sp,
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ContextMoreMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    clipId: String,
+    clipStartUs: Long,
+    clipEndUs: Long,
+    minClipDurationUs: Long,
+    isSelectedTrackLocked: Boolean,
+    isVideoClip: Boolean,
+    onOpenTransform: (() -> Unit)?,
+    onOpenMask: (() -> Unit)?,
+    onExtractAudio: (() -> Unit)?,
+    onDetachAudio: (() -> Unit)?,
+    isExtractingAudio: Boolean,
+    canExtractAudio: Boolean,
+    hasExtractedAudioForSelection: Boolean,
+    onCopyFx: (() -> Unit)?,
+    onPasteFx: (() -> Unit)?,
+    canCopyFx: Boolean,
+    copiedFxSummary: String?,
+    onTrimCommit: ((clipId: String, newInUs: Long, newOutUs: Long) -> Unit)?,
+    onRippleTrimClip: (() -> Unit)?,
+    onSlipClip: ((Long) -> Unit)?,
+    onSlideClip: ((Long) -> Unit)?,
+) {
+    val commit: (() -> Unit) -> Unit = { action ->
+        onDismiss()
+        action()
+    }
+    val locked = isSelectedTrackLocked
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
+    ) {
+        onOpenTransform?.let { open -> ContextMenuRow("Transform", StudioIcons.TextTitle) { commit(open) } }
+        if (isVideoClip) onOpenMask?.let { open -> ContextMenuRow("Mask", StudioIcons.Fullscreen) { commit(open) } }
+        (onExtractAudio ?: onDetachAudio)?.let { extract ->
+            val label =
+                when {
+                    hasExtractedAudioForSelection -> "Extracted Audio"
+                    isExtractingAudio -> "Extracting Audio"
+                    else -> "Extract Audio"
+                }
+            val enabled = !locked && canExtractAudio && !isExtractingAudio
+            ContextMenuRow(label, StudioIcons.DetachAudio, enabled = enabled) { commit(extract) }
+        }
+        onCopyFx?.let { copy -> ContextMenuRow("Copy FX", StudioIcons.Copy, enabled = canCopyFx) { commit(copy) } }
+        onPasteFx?.let { paste ->
+            val pasteLabel = copiedFxSummary?.let { "Paste FX ($it)" } ?: "Paste FX"
+            ContextMenuRow(pasteLabel, StudioIcons.Paste, enabled = !locked) { commit(paste) }
+        }
+        onTrimCommit?.let { trim ->
+            if (clipId.isNotEmpty()) {
+                val maxInUs = clipEndUs - minClipDurationUs
+                val minOutUs = clipStartUs + minClipDurationUs
+                ContextMenuRow("Trim In", StudioIcons.TrimIn, enabled = !locked) {
+                    commit { trim(clipId, (clipStartUs + TrimStepUs).coerceAtMost(maxInUs), clipEndUs) }
+                }
+                ContextMenuRow("Trim Out", StudioIcons.TrimOut, enabled = !locked) {
+                    commit { trim(clipId, clipStartUs, (clipEndUs - TrimStepUs).coerceAtLeast(minOutUs)) }
+                }
+            }
+        }
+        onRippleTrimClip?.let { ripple ->
+            ContextMenuRow("Ripple Trim", StudioIcons.TrimOut, enabled = !locked) { commit(ripple) }
+        }
+        onSlipClip?.let { slip ->
+            ContextMenuRow("Slip -", StudioIcons.SkipPrevious, enabled = !locked) { commit { slip(-TrimStepUs) } }
+            ContextMenuRow("Slip +", StudioIcons.SkipNext, enabled = !locked) { commit { slip(TrimStepUs) } }
+        }
+        onSlideClip?.let { slide ->
+            ContextMenuRow("Slide -", StudioIcons.Undo, enabled = !locked) { commit { slide(-TrimStepUs) } }
+            ContextMenuRow("Slide +", StudioIcons.Redo, enabled = !locked) { commit { slide(TrimStepUs) } }
+        }
+    }
+}
+
+@Composable
+private fun ContextMenuRow(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val colors = LocalKinetixColors.current
+    DropdownMenuItem(
+        text = {
+            Text(label, color = colors.inkPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        leadingIcon = {
+            Icon(icon, contentDescription = null, tint = colors.inkSecondary, modifier = Modifier.size(18.dp))
+        },
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.heightIn(min = 44.dp),
+    )
+}
