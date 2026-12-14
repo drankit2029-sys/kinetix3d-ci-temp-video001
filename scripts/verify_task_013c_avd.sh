@@ -58,6 +58,59 @@ EOF
 }
 
 
+header_visibility_plan() {
+  local xml_file="$1" row_id="$2" header_id="$3"
+  python3 - "$xml_file" "$row_id" "$header_id" << 'EOF'
+import re, sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+row = hdr = None
+def bounds(n):
+    m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.attrib.get("bounds", ""))
+    return tuple(map(int, m.groups())) if m else None
+for n in root.iter("node"):
+    rid = n.attrib.get("resource-id")
+    if rid == sys.argv[2]:
+        row = bounds(n)
+    elif rid == sys.argv[3]:
+        hdr = bounds(n)
+if hdr is None:
+    print("missing")
+    sys.exit(0)
+if row is None:
+    print("norow")
+    sys.exit(0)
+if hdr[1] >= row[1] and hdr[3] <= row[3]:
+    print("visible")
+    sys.exit(0)
+sx = (row[0] + row[2]) // 2
+sy_bot = row[1] + (row[3] - row[1]) * 80 // 100
+sy_top = row[1] + (row[3] - row[1]) * 40 // 100
+print(f"swipe {sx} {sy_bot} {sy_top}")
+EOF
+}
+
+
+ensure_header_fully_visible() {
+  local xml_file="$1" row_id="$2" header_id="$3"
+  local attempt plan
+  for attempt in 0 1 2 3 4 5 6; do
+    plan="$(header_visibility_plan "$xml_file" "$row_id" "$header_id")"
+    case "$plan" in
+      visible) return 0 ;;
+      swipe\ *)
+        [ "$attempt" -eq 6 ] && return 1
+        read -r _ sx sy_bot sy_top <<< "$plan"
+        adb -s "$SERIAL" shell input swipe "$sx" "$sy_bot" "$sx" "$sy_top" 250
+        sleep 0.5
+        dump_ui "$xml_file"
+        ;;
+      *) return 1 ;;
+    esac
+  done
+  return 1
+}
+
+
 in_strip_bounds() {
   local xml_file="$1" xy="$2"
   [ -n "$xy" ] || return 1
@@ -358,12 +411,18 @@ print(f"{tid} {cx} {cy}")
 EOF
 )"
 read -r added_track_id hdr_x hdr_y <<< "$added_track_info"
-adb -s "$SERIAL" shell input tap "$hdr_x" "$hdr_y"
+if ! ensure_header_fully_visible "$OUT_DIR/track_added.xml" "timeline_tracks_row" "track_header_${added_track_id}"; then
+  echo "FAIL: track_header_${added_track_id} not tappable after scroll" >&2
+  exit 1
+fi
+hdr_xy="$(find_center_by_attr "$OUT_DIR/track_added.xml" "resource-id" "track_header_${added_track_id}" || true)"
+test -n "$hdr_xy" || { echo "FAIL: track_header_${added_track_id} not tappable after scroll" >&2; exit 1; }
+adb -s "$SERIAL" shell input tap "${hdr_xy%% *}" "${hdr_xy##* }"
 sleep 1
 dump_ui "$OUT_DIR/track_options.xml"
 
 
-del_xy="$(find_center_by_attr "$OUT_DIR/track_options.xml" "resource-id" "track_delete_${added_track_id}")"
+del_xy="$(find_center_by_attr "$OUT_DIR/track_options.xml" "resource-id" "track_delete_${added_track_id}" || true)"
 test -n "$del_xy" || { echo "FAIL: track_delete_${added_track_id} missing in Track Options popover" >&2; exit 1; }
 adb -s "$SERIAL" shell input tap "${del_xy%% *}" "${del_xy##* }"
 sleep 1
