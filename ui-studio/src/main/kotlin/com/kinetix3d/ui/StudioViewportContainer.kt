@@ -263,7 +263,13 @@ internal fun StudioViewportContainer(
                         }
                     // Phase 5D 0x0 parking: when preview hidden (or the phone IME is up),
                     // measure 0x0 but keep SurfaceView mounted (zero detach / EGL teardown).
-                    val previewVisible = previewVisibleState.value && !imeVisible
+                    // Split Mode parks it too: the interop SurfaceView wins pointer dispatch
+                    // over the full-screen BspSplitModeOverlay, so a thumb drag starting on
+                    // the viewport never reached the overlay. 0x0 keeps it mounted (no
+                    // surfaceDestroyed) while the overlay owns the gesture.
+                    val previewVisible =
+                        previewVisibleState.value && !imeVisible &&
+                            !holder.bspController.splitModeActiveState.value
                     val w =
                         if (!previewVisible) 0 else target.width.coerceIn(0, constraints.maxWidth)
                     val h =
