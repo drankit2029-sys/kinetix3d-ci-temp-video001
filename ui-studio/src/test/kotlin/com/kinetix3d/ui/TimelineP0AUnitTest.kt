@@ -63,8 +63,11 @@ class TimelineP0AUnitTest {
         // b: left=400 right=700, left gap=0 so outer=0, inner expands to 44.
         assertEquals(ClipEdge.START, hit(410f, proj, "b", 20f)?.edge)
         assertEquals(ClipEdge.START, hit(443f, proj, "b", 20f)?.edge)
-        // Inside neighbor a near the cut must not be stolen.
-        assertNull(hit(390f, proj, "b", 20f))
+        // Inside neighbor a near the cut: b's windows miss, so the standard
+        // fallthrough resolves a's END edge instead of stealing the touch.
+        val neighborHit = hit(390f, proj, "b", 20f)
+        assertEquals("a", neighborHit?.clip?.id)
+        assertEquals(ClipEdge.END, neighborHit?.edge)
         // Right edge has no neighbor: full outer.
         assertEquals(ClipEdge.END, hit(715f, proj, "b", 20f)?.edge)
     }
@@ -141,6 +144,32 @@ class TimelineP0AUnitTest {
         assertEquals(100, computePinchZoomScrollPx(0f, 144f, 100f, 50f))
         assertEquals(100, computePinchZoomScrollPx(72f, Float.NaN, 100f, 50f))
         assertEquals(0, computePinchZoomScrollPx(72f, 144f, 0f, 0f))
+    }
+
+    @Test
+    fun formatTrimDeltaBadgeNegativeDeltaIncludesMinusSign() {
+        assertEquals("-00:00.500", formatTrimDeltaBadge(-500L))
+        assertEquals("-00:01.250", formatTrimDeltaBadge(-1_250L))
+    }
+
+    @Test
+    fun formatTrimDeltaBadgePositiveDeltaIncludesPlusSign() {
+        assertEquals("+00:00.500", formatTrimDeltaBadge(500L))
+        assertEquals("+00:00.000", formatTrimDeltaBadge(0L))
+    }
+
+    @Test
+    fun rippleTrimPreviewShiftsDownstreamPeersAndAllowsOutwardExtend() {
+        val state = demoProjectState()
+        val clipId = "Winter Olympics"
+        // Non-ripple: B-Roll at 8s blocks the outward extend.
+        val blocked = resolveTrimPreviewBounds(state, clipId, 0L, 10_000_000L, ripple = false)
+        assertTrue(blocked != null && blocked.peerOverrides.isEmpty())
+        assertEquals(8_000_000L, blocked?.endUs)
+        // Ripple: the same extend succeeds and shifts downstream peers live.
+        val rippled = resolveTrimPreviewBounds(state, clipId, 0L, 10_000_000L, ripple = true)
+        assertEquals(10_000_000L, rippled?.endUs)
+        assertEquals(10_000_000L to 16_000_000L, rippled?.peerOverrides?.get("B-Roll"))
     }
 
     private fun asset(

@@ -910,7 +910,7 @@ internal fun Modifier.studioKeyboardShortcuts(
 
             Key.L -> {
                 if (!holder.playback.isPlayingState.value) {
-                    holder.playback.isPlayingState.value = true
+                    holder.playback.setPlaying(true)
                 } else {
                     holder.playback.onPlayheadChange(
                         (holder.playheadUsState.longValue + stepFrameUs).coerceAtMost(durationUsProvider()),
@@ -1017,7 +1017,7 @@ internal fun Modifier.studioKeyboardShortcuts(
             }
 
             Key.Spacebar -> {
-                holder.playback.isPlayingState.value = !holder.playback.isPlayingState.value
+                holder.playback.togglePlayback()
                 true
             }
 
