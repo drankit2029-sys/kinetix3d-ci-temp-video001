@@ -113,7 +113,6 @@ import com.kinetix3d.render.computeLetterboxViewport
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
-import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioDialog
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioMotion
@@ -122,7 +121,9 @@ import com.kinetix3d.ui.theme.sanitizeTelemetryDisplayName
 import com.kinetix3d.ui.theme.studioMotionSpec
 import com.kinetix3d.ui.theme.studioSurfaceClickable
 import com.kinetix3d.ui.theme.studioTactilePressScale
+import com.kinetix3d.ui.workspace.BSP_MAX_LEAVES
 import com.kinetix3d.ui.workspace.WorkspacePaneType
+import com.kinetix3d.ui.workspace.leafCount
 import com.kinetix3d.ui.workspace.sanitizeBspPresetName
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -141,6 +142,9 @@ internal fun shouldActivateLoupe(
     mode: ViewportOverlayMode,
     pressed: Boolean,
 ): Boolean = mode == ViewportOverlayMode.POLYGON_PEN && pressed
+
+/** TASK-013B §4.2: gizmos-first anchor/pivot drag is gated only by clip selection. */
+internal fun resolveGizmoAllowAnchorDrag(hasSelectedClip: Boolean): Boolean = hasSelectedClip
 
 /** Layer-1 + Layer-2 preview surface with 0x0 parking and exclusive overlays. */
 @Composable
@@ -751,7 +755,7 @@ internal fun StudioViewportContainer(
                             0L
                         }
                     },
-                    allowAnchorDrag = holder.activeTrackpadModeState.value == OmniTrackpadMode.PIVOT,
+                    allowAnchorDrag = resolveGizmoAllowAnchorDrag(hasSelectedClip = true),
                     onTransientOverridesChanged = { overrides ->
                         holder.renderViewState.value?.setTransientOverrides(overrides)
                     },
@@ -1034,7 +1038,46 @@ private fun MagneticAxisGuide(
     }
 }
 
-/** Studio top bar (project pill/undo/redo/settings/workspace/search/presets/export). */
+/** TASK-013B §3.1: pruned Global Top Bar overflow actions (no legacy tab switchers). */
+internal enum class TopBarOverflowAction(
+    val label: String,
+) {
+    SPLIT_PANE("Split Pane"),
+    RESET_LAYOUT("Reset Layout"),
+    PROJECTS("Projects"),
+    SETTINGS("Settings"),
+    SAVE_WORKSPACE_PRESET("Save Workspace Preset…"),
+    REDO("Redo"),
+}
+
+internal fun resolveTopBarOverflowItems(
+    showRedoInBar: Boolean,
+    canSplitMore: Boolean = true,
+): List<TopBarOverflowAction> =
+    buildList {
+        if (canSplitMore) add(TopBarOverflowAction.SPLIT_PANE)
+        add(TopBarOverflowAction.RESET_LAYOUT)
+        add(TopBarOverflowAction.PROJECTS)
+        add(TopBarOverflowAction.SETTINGS)
+        add(TopBarOverflowAction.SAVE_WORKSPACE_PRESET)
+        if (!showRedoInBar) add(TopBarOverflowAction.REDO)
+    }
+
+private fun dispatchTopBarOverflowAction(
+    action: TopBarOverflowAction,
+    holder: StudioStateHolder,
+) {
+    when (action) {
+        TopBarOverflowAction.SPLIT_PANE -> holder.bspController.enterSplitMode()
+        TopBarOverflowAction.RESET_LAYOUT -> holder.bspController.resetLayout()
+        TopBarOverflowAction.PROJECTS -> holder.showProjectsState.value = true
+        TopBarOverflowAction.SETTINGS -> holder.showSettingsState.value = true
+        TopBarOverflowAction.SAVE_WORKSPACE_PRESET -> holder.showSaveWorkspacePresetDialogState.value = true
+        TopBarOverflowAction.REDO -> holder.timeline.redo()
+    }
+}
+
+/** Studio top bar (project pill/undo/redo/overflow/export). */
 @Composable
 internal fun StudioTopBar(
     modifier: Modifier,
@@ -1042,9 +1085,12 @@ internal fun StudioTopBar(
     layoutMode: StudioLayoutMode,
     minTouchTarget: Dp,
     thermalStatusFlow: StateFlow<ThermalStatus>? = null,
-    isLandscapeFxActive: Boolean = false,
-    onToggleLandscapeFx: (() -> Unit)? = null,
-    onSelectWorkspaceMode: (StudioWorkspaceMode) -> Unit = { holder.workspaceModeState.value = it },
+    // Retained defaulted until W3A · WS-4 updates the KinetixStudioApp call site.
+    @Suppress("UNUSED_PARAMETER") isLandscapeFxActive: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") onToggleLandscapeFx: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onSelectWorkspaceMode: (StudioWorkspaceMode) -> Unit = {
+        holder.workspaceModeState.value = it
+    },
 ) {
     val timeline = holder.timeline
     val colors = LocalKinetixColors.current
@@ -1081,16 +1127,9 @@ internal fun StudioTopBar(
                 108.dp
             }
         val fullTier = availableWidth >= 900.dp
-        val showSegmentedBar = availableWidth >= 660.dp && !isCompactLandscape
-        val showSettings = fullTier
-        val showInspector = isCompactPortrait && availableWidth >= 480.dp
-        val showSearch = fullTier
-        val showPresets = fullTier
-        val showAudioMixer = fullTier
-        val showLandscapeFx = isCompactLandscape && onToggleLandscapeFx != null
         // Redo folds into the Overflow menu when the bar cannot afford it.
         val showRedo = !ultraCompact && !(availableWidth < 412.dp && showThermalBadge)
-        // Always present: workspace presets / reset stay reachable on every form factor.
+        // Always present: workspace presets / reset / split mode stay reachable on every form factor.
         val showOverflow = true
         // Never below the 36.dp compact floor; 320.dp rows stay tappable.
         val iconTouchTarget = if (ultraCompact) 36.dp else minTouchTarget.coerceAtLeast(36.dp)
@@ -1109,18 +1148,11 @@ internal fun StudioTopBar(
         val exportHorizontalPadding = if (availableWidth < 600.dp) 10.dp else 14.dp
         val visibleIconCount =
             listOf(
-                showSettings,
-                showInspector,
                 showOverflow,
-                showSearch,
-                showPresets,
-                showAudioMixer,
-                showLandscapeFx,
                 showRedo,
             ).count { it } + 1 // undo is always visible
         val childCount =
             visibleIconCount +
-                (if (showSegmentedBar) 1 else 0) +
                 (if (showThermalBadge) 1 else 0) +
                 1 + // Export
                 1 + // project pill
@@ -1134,7 +1166,6 @@ internal fun StudioTopBar(
                 rowSpacing * (childCount - 1) +
                 iconActualWidth * visibleIconCount +
                 exportReserve +
-                (if (showSegmentedBar) 200.dp else 0.dp) +
                 thermalBadgeWidth
         val pillMinWidth = if (ultraCompact) 48.dp else 72.dp
         val projectPillMaxWidth = (availableWidth - reservedWidth).coerceIn(pillMinWidth, 260.dp)
@@ -1250,116 +1281,6 @@ internal fun StudioTopBar(
                     tint = colors.inkSecondary,
                 )
             }
-            if (showSettings) {
-                ObsidianIconButton(
-                    icon = StudioIcons.Settings,
-                    contentDescription = "Settings",
-                    onClick = { holder.showSettingsState.value = true },
-                    minTouchTarget = iconTouchTarget,
-                    tint = colors.inkSecondary,
-                )
-            }
-            if (showInspector) {
-                ObsidianIconButton(
-                    icon = StudioIcons.Sliders,
-                    contentDescription = "Inspector",
-                    onClick = {
-                        if (!holder.bspController.togglePortraitBottomPane(WorkspacePaneType.INSPECTOR_FX)) {
-                            holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.INSPECTOR_FX)
-                        }
-                    },
-                    minTouchTarget = iconTouchTarget,
-                    tint = colors.inkSecondary,
-                )
-            }
-            // Phase 5D: TIMELINE <-> NODE_STUDIO workspace toggle (clock stays hoisted).
-            // Bounded width keeps its natural ~188.dp size finite inside this row.
-            if (showSegmentedBar) {
-                ObsidianSegmentedBar(
-                    modifier = Modifier.widthIn(max = 200.dp),
-                    items = listOf("Timeline", "Node Studio"),
-                    selectedIndex =
-                        if (holder.workspaceModeState.value == StudioWorkspaceMode.NODE_STUDIO) {
-                            1
-                        } else {
-                            0
-                        },
-                    onSelect = { idx ->
-                        onSelectWorkspaceMode(
-                            if (idx ==
-                                1
-                            ) {
-                                StudioWorkspaceMode.NODE_STUDIO
-                            } else {
-                                StudioWorkspaceMode.TIMELINE
-                            },
-                        )
-                    },
-                    minTouchTarget = iconTouchTarget,
-                )
-            }
-            if (showSearch) {
-                ObsidianIconButton(
-                    icon = StudioIcons.Search,
-                    contentDescription = "Operator search",
-                    onClick = { holder.showOperatorSearchState.value = true },
-                    minTouchTarget = iconTouchTarget,
-                    tint = colors.inkSecondary,
-                )
-            }
-            if (showPresets) {
-                ObsidianIconButton(
-                    icon = StudioIcons.Sliders,
-                    contentDescription = "Presets",
-                    onClick = { holder.nodeGraph.showPresetManagerState.value = true },
-                    minTouchTarget = iconTouchTarget,
-                    tint = colors.inkSecondary,
-                )
-            }
-            if (showAudioMixer) {
-                ObsidianIconButton(
-                    icon = StudioIcons.DetachAudio,
-                    contentDescription = "Audio Mixer",
-                    onClick = {
-                        if (!holder.bspController.togglePortraitBottomPane(WorkspacePaneType.AUDIO_MIXER)) {
-                            holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.AUDIO_MIXER)
-                        }
-                    },
-                    minTouchTarget = iconTouchTarget.coerceAtLeast(44.dp),
-                    tint = colors.inkSecondary,
-                )
-            }
-            if (showLandscapeFx) {
-                Box(
-                    modifier =
-                        Modifier
-                            .defaultMinSize(minWidth = 36.dp, minHeight = 36.dp)
-                            .studioSurfaceClickable(
-                                shape = RoundedCornerShape(StudioShapeTokens.radiusPill),
-                                containerColor = colors.surfaceControl,
-                                borderWidth = if (isLandscapeFxActive) 1.dp else 0.dp,
-                                borderColor = colors.accentPrimary,
-                                minTouchW = 36.dp,
-                                minTouchH = 36.dp,
-                                role = Role.Button,
-                            ) { onToggleLandscapeFx?.invoke() }
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = "FX & Color"
-                                selected = isLandscapeFxActive
-                                stateDescription = if (isLandscapeFxActive) "Active" else "Inactive"
-                            },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "FX",
-                        color = if (isLandscapeFxActive) colors.accentPrimary else colors.inkPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
             if (showOverflow) {
                 Box {
                     ObsidianIconButton(
@@ -1374,91 +1295,22 @@ internal fun StudioTopBar(
                         onDismissRequest = { overflowOpen = false },
                         modifier = Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.65f).dp),
                     ) {
-                        if (!showSettings) {
+                        val root = holder.bspController.rootState.value
+                        val canSplitMore = root.leafCount() < BSP_MAX_LEAVES
+                        val overflowItems =
+                            resolveTopBarOverflowItems(
+                                showRedoInBar = showRedo,
+                                canSplitMore = canSplitMore,
+                            )
+                        overflowItems.forEach { action ->
                             DropdownMenuItem(
-                                text = { Text("Settings", maxLines = 1) },
+                                text = { Text(action.label, maxLines = 1) },
                                 onClick = {
                                     overflowOpen = false
-                                    holder.showSettingsState.value = true
+                                    dispatchTopBarOverflowAction(action, holder)
                                 },
                             )
                         }
-                        if (isCompactPortrait && !showInspector) {
-                            DropdownMenuItem(
-                                text = { Text("Inspector", maxLines = 1) },
-                                onClick = {
-                                    overflowOpen = false
-                                    if (!holder.bspController.togglePortraitBottomPane(
-                                            WorkspacePaneType.INSPECTOR_FX,
-                                        )
-                                    ) {
-                                        holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.INSPECTOR_FX)
-                                    }
-                                },
-                            )
-                        }
-                        if (!showSegmentedBar) {
-                            DropdownMenuItem(
-                                text = {
-                                    WorkspaceMenuLabel(
-                                        label = "Timeline",
-                                        selected = holder.workspaceModeState.value == StudioWorkspaceMode.TIMELINE,
-                                    )
-                                },
-                                onClick = {
-                                    overflowOpen = false
-                                    onSelectWorkspaceMode(StudioWorkspaceMode.TIMELINE)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    WorkspaceMenuLabel(
-                                        label = "Node Studio",
-                                        selected = holder.workspaceModeState.value == StudioWorkspaceMode.NODE_STUDIO,
-                                    )
-                                },
-                                onClick = {
-                                    overflowOpen = false
-                                    onSelectWorkspaceMode(StudioWorkspaceMode.NODE_STUDIO)
-                                },
-                            )
-                        }
-                        if (!showSearch) {
-                            DropdownMenuItem(
-                                text = { Text("Operator search", maxLines = 1) },
-                                onClick = {
-                                    overflowOpen = false
-                                    holder.showOperatorSearchState.value = true
-                                },
-                            )
-                        }
-                        if (!showPresets) {
-                            DropdownMenuItem(
-                                text = { Text("Presets", maxLines = 1) },
-                                onClick = {
-                                    overflowOpen = false
-                                    holder.nodeGraph.showPresetManagerState.value = true
-                                },
-                            )
-                        }
-                        if (!showAudioMixer) {
-                            DropdownMenuItem(
-                                text = { Text("Audio Mixer", maxLines = 1) },
-                                onClick = {
-                                    overflowOpen = false
-                                    if (!holder.bspController.togglePortraitBottomPane(WorkspacePaneType.AUDIO_MIXER)) {
-                                        holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.AUDIO_MIXER)
-                                    }
-                                },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Save Workspace Preset…", maxLines = 1) },
-                            onClick = {
-                                overflowOpen = false
-                                holder.showSaveWorkspacePresetDialogState.value = true
-                            },
-                        )
                         // Custom presets are read strictly inside this expanded menu content so
                         // StudioTopBar and KinetixStudioApp stay KinetixRecomp == 0.
                         val customPresets = holder.bspController.customPresetsState.value
@@ -1491,22 +1343,6 @@ internal fun StudioTopBar(
                                     )
                                 }
                             }
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Reset Workspace Layout", maxLines = 1) },
-                            onClick = {
-                                overflowOpen = false
-                                holder.bspController.resetLayout()
-                            },
-                        )
-                        if (!showRedo) {
-                            DropdownMenuItem(
-                                text = { Text("Redo", maxLines = 1) },
-                                onClick = {
-                                    overflowOpen = false
-                                    timeline.redo()
-                                },
-                            )
                         }
                     }
                 }
@@ -1615,28 +1451,6 @@ private fun SaveWorkspacePresetDialog(holder: StudioStateHolder) {
             TextButton(onClick = { holder.showSaveWorkspacePresetDialogState.value = false }) { Text("Cancel") }
         },
     )
-}
-
-@Composable
-private fun WorkspaceMenuLabel(
-    label: String,
-    selected: Boolean,
-) {
-    val colors = LocalKinetixColors.current
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (selected) {
-            Icon(
-                imageVector = StudioIcons.Check,
-                contentDescription = null,
-                tint = colors.accentPrimary,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-        Text(label, maxLines = 1)
-    }
 }
 
 @Composable
@@ -2045,6 +1859,13 @@ private fun ViewportOptionsMenuButton(holder: StudioStateHolder) {
                             CanvasAspectPreset.fromDimensions(settings.width, settings.height),
                         )
                     holder.timeline.applySettings(next.width, next.height, settings.fps)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Trackpad") },
+                onClick = {
+                    menuOpen = false
+                    holder.showTrackpadSheetState.value = true
                 },
             )
             DropdownMenuItem(
