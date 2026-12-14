@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -655,6 +656,213 @@ class WorkspaceBspModelAndCodecTest {
         } finally {
             base.deleteRecursively()
         }
+    }
+
+    // ---------------- TASK-013B WS-1: 7-pane migration, slide-to-merge, split mode ----------------
+
+    @Test
+    fun codec_migratesLegacyStage3dGlslLayoutToInspectorFx() {
+        val json =
+            """{"schemaVersion":1,"formFactor":"STANDARD_PORTRAIT","root":""" +
+                """{"kind":"split","splitId":"split-root","axis":"VERTICAL","ratio":0.46,""" +
+                """"first":{"kind":"leaf","paneId":"pane-viewport","paneType":"VIEWPORT"},""" +
+                """"second":{"kind":"leaf","paneId":"pane-legacy-stage","paneType":"STAGE_3D_GLSL"}}}"""
+        val decoded = assertNotNull(decodeOrNull(json), "legacy STAGE_3D_GLSL layout must not be wiped")
+        assertEquals(2, decoded.leafCount())
+        assertEquals(WorkspacePaneType.INSPECTOR_FX, decoded.findLeaf("pane-legacy-stage")?.type)
+        assertEquals(WorkspacePaneType.VIEWPORT, decoded.findLeaf("pane-viewport")?.type)
+        // The migrated layout survives decodeOrDefault for its own form factor.
+        assertEquals(decoded, decodeOrDefault(json, WorkspaceFormFactor.STANDARD_PORTRAIT))
+    }
+
+    @Test
+    fun codec_migratesLegacyStage3dGlslCustomPresetToInspectorFx() {
+        val json =
+            """{"schemaVersion":1,"presets":[{"id":"legacy","name":"Legacy 3D","formFactor":""" +
+                """"STANDARD_PORTRAIT","savedAtEpochMs":42,"root":""" +
+                """{"kind":"leaf","paneId":"pane-stage","paneType":"STAGE_3D_GLSL"}}]}"""
+        val presets = decodeCustomPresets(json, expectedFormFactor = WorkspaceFormFactor.STANDARD_PORTRAIT)
+        assertEquals(1, presets.size)
+        assertEquals("legacy", presets[0].id)
+        assertEquals(WorkspacePaneType.INSPECTOR_FX, presets[0].root.findLeaf("pane-stage")?.type)
+    }
+
+    @Test
+    fun paneTypes_canonicalCountIsSevenWithoutStage3dGlsl() {
+        assertEquals(7, WorkspacePaneType.entries.size)
+        assertTrue(WorkspacePaneType.entries.none { it.name == "STAGE_3D_GLSL" })
+        assertEquals(
+            listOf(
+                "VIEWPORT",
+                "TIMELINE",
+                "INSPECTOR_FX",
+                "MEDIA_POOL",
+                "NODE_STUDIO",
+                "CURVE_EDITOR",
+                "AUDIO_MIXER",
+            ),
+            WorkspacePaneType.entries.map { it.name },
+        )
+    }
+
+    @Test
+    fun collapseSplit_keepFirstDropsSecondLeaf() {
+        val tree = defaultWorkspaceBspTree(WorkspaceFormFactor.COMPACT_PORTRAIT)
+        val collapsed = tree.collapseSplit("split-root", keepFirst = true)
+        assertIs<WorkspaceBspNode.Leaf>(collapsed)
+        assertEquals("pane-viewport", collapsed.paneId)
+        assertEquals(1, collapsed.leafCount())
+    }
+
+    @Test
+    fun collapseSplit_keepSecondDropsFirstNestedSubtree() {
+        val tree = defaultWorkspaceBspTree(WorkspaceFormFactor.TABLET_LANDSCAPE)
+        val root = tree as WorkspaceBspNode.Split
+        val nested = root.second as WorkspaceBspNode.Split
+        val collapsed = tree.collapseSplit("split-root", keepFirst = false)
+        assertEquals(nested, collapsed)
+        assertEquals(2, collapsed.leafCount())
+        assertNull(collapsed.findSplit("split-root"))
+        assertNotNull(collapsed.findSplit("split-secondary"))
+        assertNull(collapsed.findLeaf("pane-viewport"))
+    }
+
+    @Test
+    fun collapseSplit_unknownSplitIdLeavesTreeUnchanged() {
+        val tree = defaultWorkspaceBspTree(WorkspaceFormFactor.FOLDABLE_UNFOLDED)
+        assertEquals(tree, tree.collapseSplit("split-missing", keepFirst = true))
+        assertEquals(tree, tree.collapseSplit("split-missing", keepFirst = false))
+    }
+
+    @Test
+    fun computeRootCoordSashRatio_exactOneToOneTrackingOnSplitAxis() {
+        // available = 400 - 40 = 360px: 36px of root delta is exactly 0.1 of the split axis.
+        assertEquals(0.5f, computeRootCoordSashRatio(0.4f, 36f, 400f, 40f), 1e-4f)
+        assertEquals(0.6f, computeRootCoordSashRatio(0.5f, 36f, 400f, 40f), 1e-4f)
+        assertEquals(0.25f, computeRootCoordSashRatio(0.5f, -90f, 400f, 40f), 1e-4f)
+        // The sash thickness is excluded from the denominator (36 / 360, never 36 / 400).
+        assertNotEquals(0.59f, computeRootCoordSashRatio(0.5f, 36f, 400f, 40f), 1e-4f)
+    }
+
+    @Test
+    fun computeRootCoordSashRatio_nestedSplitUsesOwnAxisDenominator() {
+        // A nested split measures 200px on its own axis: 30px delta over 180px available.
+        val nested = computeRootCoordSashRatio(0.5f, 30f, 200f, 20f)
+        assertEquals(0.5f + 30f / 180f, nested, 1e-4f)
+        // The root container axis (1000px) must never be used for the nested split.
+        assertNotEquals(computeRootCoordSashRatio(0.5f, 30f, 1000f, 20f), nested, 1e-4f)
+    }
+
+    @Test
+    fun computeRootCoordSashRatio_nonFiniteInputsPreserveStartRatio() {
+        assertEquals(0.5f, computeRootCoordSashRatio(Float.NaN, 0f, 100f, 10f), 1e-4f)
+        assertEquals(0.4f, computeRootCoordSashRatio(0.4f, Float.NaN, 100f, 10f), 1e-4f)
+        assertEquals(0.4f, computeRootCoordSashRatio(0.4f, 10f, Float.POSITIVE_INFINITY, 10f), 1e-4f)
+        assertEquals(0.4f, computeRootCoordSashRatio(0.4f, 10f, 100f, Float.NaN), 1e-4f)
+        // Out-of-window start ratios clamp to the global window before the delta is applied.
+        assertEquals(BSP_MAX_RATIO, computeRootCoordSashRatio(2f, 0f, 100f, 0f), 1e-4f)
+    }
+
+    @Test
+    fun resolveSlideToMergeTarget_triggersAtLowAndHighThresholds() {
+        assertEquals(
+            BspMergePreviewTarget("split-root", collapseFirst = true),
+            resolveSlideToMergeTarget("split-root", BSP_SLIDE_MERGE_LOW_THRESHOLD),
+        )
+        assertEquals(
+            BspMergePreviewTarget("split-root", collapseFirst = true),
+            resolveSlideToMergeTarget("split-root", 0f),
+        )
+        assertEquals(
+            BspMergePreviewTarget("split-root", collapseFirst = false),
+            resolveSlideToMergeTarget("split-root", BSP_SLIDE_MERGE_HIGH_THRESHOLD),
+        )
+        assertEquals(
+            BspMergePreviewTarget("split-root", collapseFirst = false),
+            resolveSlideToMergeTarget("split-root", 1f),
+        )
+    }
+
+    @Test
+    fun resolveSlideToMergeTarget_returnsNullInsideSafeBandAndForNaN() {
+        assertNull(resolveSlideToMergeTarget("split-root", 0.1401f))
+        assertNull(resolveSlideToMergeTarget("split-root", 0.5f))
+        assertNull(resolveSlideToMergeTarget("split-root", 0.8599f))
+        assertNull(resolveSlideToMergeTarget("split-root", Float.NaN))
+    }
+
+    @Test
+    fun resolvePreferredMergeKeepFirst_preservesViewportInSecondChild() {
+        val viewportSecond =
+            WorkspaceBspNode.Split(
+                splitId = "split-root",
+                axis = BspSplitAxis.VERTICAL,
+                ratio = 0.5f,
+                first = WorkspaceBspNode.Leaf("pane-timeline", WorkspacePaneType.TIMELINE),
+                second = WorkspaceBspNode.Leaf("pane-viewport", WorkspacePaneType.VIEWPORT),
+            )
+        assertFalse(resolvePreferredMergeKeepFirst(viewportSecond))
+        val viewportFirst =
+            viewportSecond.copy(
+                first = WorkspaceBspNode.Leaf("pane-viewport", WorkspacePaneType.VIEWPORT),
+                second = WorkspaceBspNode.Leaf("pane-timeline", WorkspacePaneType.TIMELINE),
+            )
+        assertTrue(resolvePreferredMergeKeepFirst(viewportFirst))
+        // No viewport at all (or one in each child) keeps the first child.
+        assertTrue(
+            resolvePreferredMergeKeepFirst(
+                viewportSecond.copy(second = WorkspaceBspNode.Leaf("pane-media", WorkspacePaneType.MEDIA_POOL)),
+            ),
+        )
+        assertTrue(resolvePreferredMergeKeepFirst(viewportSecond.copy(first = viewportSecond.second)))
+    }
+
+    @Test
+    fun resolveSplitModeCut_horizontalDragProducesVerticalCutAtExactRatio() {
+        val cut =
+            assertNotNull(
+                resolveSplitModeCut(
+                    startX = 10f,
+                    startY = 10f,
+                    currentX = 210f,
+                    currentY = 20f,
+                    leafWidthPx = 400f,
+                    leafHeightPx = 300f,
+                ),
+            )
+        assertEquals(BspSplitAxis.HORIZONTAL, cut.axis)
+        assertEquals(210f / 400f, cut.ratio, 1e-4f)
+    }
+
+    @Test
+    fun resolveSplitModeCut_verticalDragProducesHorizontalCutAtExactRatio() {
+        val cut =
+            assertNotNull(
+                resolveSplitModeCut(
+                    startX = 10f,
+                    startY = 10f,
+                    currentX = 20f,
+                    currentY = 160f,
+                    leafWidthPx = 400f,
+                    leafHeightPx = 300f,
+                ),
+            )
+        assertEquals(BspSplitAxis.VERTICAL, cut.axis)
+        assertEquals(160f / 300f, cut.ratio, 1e-4f)
+    }
+
+    @Test
+    fun resolveSplitModeCut_rejectsSubSlopDragAndClampsOutOfBoundsRatio() {
+        // Below the 24px slop, non-finite coordinates and degenerate leaves are rejected.
+        assertNull(resolveSplitModeCut(0f, 0f, 10f, 10f, 400f, 300f))
+        assertNull(resolveSplitModeCut(0f, 0f, Float.NaN, 10f, 400f, 300f))
+        assertNull(resolveSplitModeCut(0f, 0f, 100f, 10f, 0f, 300f))
+        // Out-of-bounds cuts clamp into the global ratio window.
+        val low =
+            assertNotNull(resolveSplitModeCut(10f, 10f, 12f, 10f, 400f, 300f, minDragPx = 1f))
+        assertEquals(BSP_MIN_RATIO, low.ratio, 1e-4f)
+        val high = assertNotNull(resolveSplitModeCut(10f, 10f, 390f, 10f, 400f, 300f))
+        assertEquals(BSP_MAX_RATIO, high.ratio, 1e-4f)
     }
 
     // ---------------- helpers ----------------

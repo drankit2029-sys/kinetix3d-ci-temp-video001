@@ -37,6 +37,8 @@ class WorkspaceBspController(
     val focusedPaneIdState: MutableState<String?> =
         mutableStateOf(defaultWorkspaceBspTree(initialFormFactor).allLeaves().firstOrNull()?.paneId)
     val maximizedPaneIdState: MutableState<String?> = mutableStateOf(null)
+    val splitModeActiveState: MutableState<Boolean> = mutableStateOf(false)
+    val mergePreviewTargetState: MutableState<BspMergePreviewTarget?> = mutableStateOf(null)
     var priorPortraitBottomPaneType: WorkspacePaneType = WorkspacePaneType.TIMELINE
 
     // ---- Per-form-factor in-memory caches (only written when hydrated) ----
@@ -93,23 +95,14 @@ class WorkspaceBspController(
             mutableFloatStateOf(if (fallbackRatio.isFinite()) fallbackRatio else 0.5f)
         }
 
-    /** Mutates ONLY the sash float state (KinetixRecomp == 0). Never touches [rootState]. */
+    /** Mutates ONLY the sash float state (KinetixRecomp == 0) using live drag range [0.08f..0.92f]. */
     fun updateLiveSashRatio(
         splitId: String,
         newRatio: Float,
-        containerSizeDp: BspSizeDp? = null,
+        @Suppress("UNUSED_PARAMETER") containerSizeDp: BspSizeDp? = null,
     ) {
-        val root = rootState.value
-        val split = root.findSplit(splitId) ?: return
-        val clamped =
-            root.clampRatioForBounds(
-                splitId = splitId,
-                requestedRatio = newRatio,
-                containerSizeDp = containerSizeDp,
-                formFactor = formFactorState.value,
-                inspectorActive = isInspectorActive(),
-            )
-        sashRatioState(splitId, split.ratio).floatValue = clamped
+        val split = rootState.value.findSplit(splitId) ?: return
+        sashRatioState(splitId, split.ratio).floatValue = clampLiveSashDragRatio(newRatio)
     }
 
     /** Commits the live sash ratio to [rootState], logs telemetry and persists on IO. */
@@ -128,6 +121,7 @@ class WorkspaceBspController(
                 formFactor = formFactorState.value,
                 inspectorActive = isInspectorActive(),
             )
+        sashRatioState(splitId, clamped).floatValue = clamped
         if (clamped == split.ratio) return
         rootState.value = root.updateSplitRatio(splitId, clamped)
         markLayoutMutated()
@@ -157,11 +151,13 @@ class WorkspaceBspController(
         paneId: String,
         axis: BspSplitAxis = BspSplitAxis.VERTICAL,
         newType: WorkspacePaneType? = null,
+        ratio: Float = 0.5f,
     ): Boolean {
         val before = rootState.value
         if (!before.canSplitPane(paneId)) return false
-        val after = before.splitPane(paneId = paneId, axis = axis, newType = newType)
+        val after = before.splitPane(paneId = paneId, axis = axis, newType = newType, ratio = ratio)
         if (after == before) return false
+        splitModeActiveState.value = false
         val newLeaf =
             after.allLeaves().firstOrNull { leaf -> before.findLeaf(leaf.paneId) == null }
         rootState.value = after
@@ -171,7 +167,51 @@ class WorkspaceBspController(
         }
         syncSashRatioStates()
         markLayoutMutated()
-        logBsp("event=split paneId=$paneId axis=${axis.name} leaves=${after.leafCount()}")
+        logBsp("event=split paneId=$paneId axis=${axis.name} ratio=${formatRatio(ratio)} leaves=${after.leafCount()}")
+        persistLayout()
+        return true
+    }
+
+    fun enterSplitMode(): Boolean {
+        if (rootState.value.leafCount() >= BSP_MAX_LEAVES) return false
+        maximizedPaneIdState.value = null
+        mergePreviewTargetState.value = null
+        splitModeActiveState.value = true
+        logBsp("event=split_mode active=true leaves=${rootState.value.leafCount()}")
+        return true
+    }
+
+    fun exitSplitMode() {
+        if (splitModeActiveState.value) {
+            splitModeActiveState.value = false
+            logBsp("event=split_mode active=false")
+        }
+    }
+
+    fun updateMergePreviewTarget(target: BspMergePreviewTarget?) {
+        if (mergePreviewTargetState.value != target) {
+            mergePreviewTargetState.value = target
+        }
+    }
+
+    /** Collapses [splitId] into its first or second child (slide-to-merge or tap-pill Merge). */
+    fun mergeSplitCollapse(
+        splitId: String,
+        keepFirst: Boolean,
+    ): Boolean {
+        val before = rootState.value
+        if (before.findSplit(splitId) == null) return false
+        val after = before.collapseSplit(splitId, keepFirst)
+        if (after == before) return false
+        mergePreviewTargetState.value = null
+        rootState.value = after
+        maximizedPaneIdState.value = maximizedPaneIdState.value?.takeIf { after.findLeaf(it) != null }
+        syncSashRatioStates()
+        reconcileFocusedPane()
+        reconcileActiveViewport()
+        onWorkspaceModeSync?.invoke()
+        markLayoutMutated()
+        logBsp("event=merge splitId=$splitId keepFirst=$keepFirst leaves=${after.leafCount()}")
         persistLayout()
         return true
     }
@@ -224,11 +264,32 @@ class WorkspaceBspController(
             }
             return true
         }
-        val target =
-            focusedPaneIdState.value?.let { root.findLeaf(it) }
+        val viewportIds = root.findViewportPaneIds()
+        val focusedLeaf = focusedPaneIdState.value?.let { root.findLeaf(it) }
+        val isSoleViewportFocused =
+            targetType != WorkspacePaneType.VIEWPORT &&
+                focusedLeaf != null &&
+                focusedLeaf.type == WorkspacePaneType.VIEWPORT &&
+                viewportIds.size == 1
+        val secondaryNonViewport =
+            (root as? WorkspaceBspNode.Split)
+                ?.second
+                ?.allLeaves()
+                ?.firstOrNull { it.type != WorkspacePaneType.VIEWPORT }
+        val anyNonViewport =
+            secondaryNonViewport
                 ?: root.allLeaves().firstOrNull { it.type != WorkspacePaneType.VIEWPORT }
-                ?: return false
-        return swapPaneType(target.paneId, targetType)
+        val target =
+            when {
+                isSoleViewportFocused -> anyNonViewport ?: focusedLeaf
+                focusedLeaf != null -> focusedLeaf
+                else -> anyNonViewport ?: root.allLeaves().firstOrNull() ?: return false
+            }
+        val swapped = swapPaneType(target.paneId, targetType)
+        if (swapped) {
+            focusedPaneIdState.value = target.paneId
+        }
+        return swapped
     }
 
     fun focusViewportPane(paneId: String): Boolean {
@@ -341,6 +402,8 @@ class WorkspaceBspController(
                 emptyList()
             }
         maximizedPaneIdState.value = null
+        splitModeActiveState.value = false
+        mergePreviewTargetState.value = null
         priorPortraitBottomPaneType = WorkspacePaneType.TIMELINE
         syncSashRatioStates()
         focusedPaneIdState.value =
@@ -393,6 +456,8 @@ class WorkspaceBspController(
         val formFactor = formFactorState.value
         rootState.value = defaultWorkspaceBspTree(formFactor)
         maximizedPaneIdState.value = null
+        splitModeActiveState.value = false
+        mergePreviewTargetState.value = null
         priorPortraitBottomPaneType = WorkspacePaneType.TIMELINE
         syncSashRatioStates()
         focusedPaneIdState.value =
@@ -536,8 +601,7 @@ class WorkspaceBspController(
                 ?.allLeaves()
                 ?.any {
                     it.type == WorkspacePaneType.INSPECTOR_FX ||
-                        it.type == WorkspacePaneType.AUDIO_MIXER ||
-                        it.type == WorkspacePaneType.STAGE_3D_GLSL
+                        it.type == WorkspacePaneType.AUDIO_MIXER
                 }
         return lower == true
     }
@@ -587,7 +651,6 @@ class WorkspaceBspController(
             setOf(
                 WorkspacePaneType.INSPECTOR_FX,
                 WorkspacePaneType.AUDIO_MIXER,
-                WorkspacePaneType.STAGE_3D_GLSL,
             )
     }
 }
