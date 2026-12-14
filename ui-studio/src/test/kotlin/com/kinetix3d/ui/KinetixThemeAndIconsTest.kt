@@ -15,7 +15,7 @@ import org.junit.Test
 
 class KinetixThemeAndIconsTest {
     @Test
-    fun `all 29 custom studio icons instantiate with 24dp viewport`() {
+    fun `all 35 custom studio icons instantiate with 24dp viewport`() {
         val icons: List<ImageVector> =
             listOf(
                 StudioIcons.Pause,
@@ -48,8 +48,15 @@ class KinetixThemeAndIconsTest {
                 StudioIcons.JoinPane,
                 StudioIcons.ResetLayout,
                 StudioIcons.WorkspaceGrid,
+                // TASK-013C WS-1: timeline lock / shy / snap / loop / speed / reorder glyphs
+                StudioIcons.Lock,
+                StudioIcons.LockOpen,
+                StudioIcons.Magnet,
+                StudioIcons.Loop,
+                StudioIcons.Speed,
+                StudioIcons.DragHandle,
             )
-        assertEquals(29, icons.size)
+        assertEquals(35, icons.size)
         icons.forEach { icon ->
             assertEquals(24f, icon.viewportWidth, 0.01f)
             assertEquals(24f, icon.viewportHeight, 0.01f)

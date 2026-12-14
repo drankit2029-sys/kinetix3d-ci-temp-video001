@@ -24,7 +24,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -38,9 +37,14 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.evaluator.SpringConfig
@@ -112,6 +116,9 @@ fun DualModeGraphEditor(
     paramOptions: List<CurveParamTarget> = emptyList(),
     selectedParam: CurveParamTarget? = null,
     onSelectParam: (CurveParamTarget) -> Unit = {},
+    keyframedOnly: Boolean = false,
+    onToggleKeyframedOnly: (() -> Unit)? = null,
+    canMutateKeyframes: Boolean = !(mode == GraphEditorMode.VALUE && keyframedOnly && paramOptions.isEmpty()),
     // TASK-009A §2.3: curve clipboard hooks.
     onCopyCurve: (() -> Unit)? = null,
     onPasteCurve: (() -> Unit)? = null,
@@ -133,6 +140,10 @@ fun DualModeGraphEditor(
 ) {
     var localMode by remember(mode) { mutableStateOf(mode) }
     val currentMode = localMode
+    val effectiveCanMutate =
+        canMutateKeyframes &&
+            !(currentMode == GraphEditorMode.VALUE && keyframedOnly && paramOptions.isEmpty())
+    val isSpeedChannel = currentMode == GraphEditorMode.VELOCITY || selectedParam?.kind == CurveTargetKind.SPEED_CHANNEL
     val haptics = hapticsAndInput ?: rememberHapticsAndInputApiManager()
     val density = LocalDensity.current.density
     val handleHitRadiusPx = GraphEditorMath.bezierHandleHitRadiusPx(density)
@@ -143,6 +154,43 @@ fun DualModeGraphEditor(
         val rulerHeight = if (isCompactLandscape) 32.dp else 44.dp
         val canvasHeight = if (compactHeight) 80.dp else 140.dp
         val rootPadding = if (compactHeight) 6.dp else 12.dp
+        // D-18 filter + parameter strip. Hoisted above the canvas in short panes so
+        // the chip row never clips against the pane's bottom edge / gesture inset.
+        val paramStrip: @Composable () -> Unit = {
+            if (currentMode == GraphEditorMode.VALUE && (paramOptions.isNotEmpty() || keyframedOnly)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onToggleKeyframedOnly != null) {
+                        EasingChip(
+                            label = if (keyframedOnly) "Keyframed Only" else "All Keyframes",
+                            selected = keyframedOnly,
+                            onClick = onToggleKeyframedOnly,
+                            modifier =
+                                Modifier.semantics {
+                                    testTag = "curve_keyframed_filter_chip"
+                                    text = AnnotatedString(if (keyframedOnly) "Keyframed Only" else "All Keyframes")
+                                    contentDescription = if (keyframedOnly) "Keyframed Only" else "All Keyframes"
+                                    selected = keyframedOnly
+                                },
+                        )
+                    }
+                    paramOptions.forEach { target ->
+                        EasingChip(
+                            label = CurveGraphBinding.formatParamChipLabel(target),
+                            selected =
+                                selectedParam != null &&
+                                    selectedParam.kind == target.kind &&
+                                    selectedParam.nodeId == target.nodeId &&
+                                    selectedParam.paramKey == target.paramKey,
+                            onClick = { onSelectParam(target) },
+                        )
+                    }
+                }
+            }
+        }
         Column(
             modifier =
                 Modifier
@@ -228,6 +276,8 @@ fun DualModeGraphEditor(
                 }
             }
 
+            if (compactHeight) paramStrip()
+
             // Keyframe nav bar (leaf derivedStateOf isolation)
             GraphKeyframeNavLeaf(
                 curve = curve,
@@ -236,6 +286,7 @@ fun DualModeGraphEditor(
                 onSeekPlayhead = onSeekPlayhead,
                 onCurveCommit = onCurveCommit,
                 onCurveChanged = onCurveChanged,
+                canMutateKeyframes = effectiveCanMutate,
             )
 
             // Dedicated scrubbable time ruler (44dp primary / 32dp compact landscape)
@@ -272,6 +323,7 @@ fun DualModeGraphEditor(
                     selectedSegmentIndex = selectedSegmentIndex,
                     onSelectKey = onSelectKey,
                     onSelectSegment = onSelectSegment,
+                    canMutateKeyframes = effectiveCanMutate,
                 )
                 // tabular monospace axis labels
                 Text(
@@ -281,7 +333,7 @@ fun DualModeGraphEditor(
                     modifier = Modifier.align(Alignment.BottomStart).padding(4.dp),
                 )
                 Text(
-                    text = if (currentMode == GraphEditorMode.VALUE) "value" else "speed ×",
+                    text = if (isSpeedChannel) "speed ×" else "value",
                     color = LocalKinetixColors.current.inkSecondary,
                     style = studioTimecodeStyle(),
                     modifier = Modifier.align(Alignment.TopStart).padding(4.dp),
@@ -290,24 +342,7 @@ fun DualModeGraphEditor(
 
             // parameter selector strip (VALUE mode): choose which real
             // ParamChannel curve this editor binds to.
-            if (currentMode == GraphEditorMode.VALUE && paramOptions.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    paramOptions.forEach { target ->
-                        EasingChip(
-                            label = target.label,
-                            selected =
-                                selectedParam != null &&
-                                    selectedParam.nodeId == target.nodeId &&
-                                    selectedParam.paramKey == target.paramKey,
-                            onClick = { onSelectParam(target) },
-                        )
-                    }
-                }
-            }
+            if (!compactHeight) paramStrip()
 
             if (!emptyMessage.isNullOrBlank()) {
                 Text(
@@ -333,10 +368,16 @@ fun DualModeGraphEditor(
                             onEasingChanged(preset.easing)
                             onSegmentEasingCommit(selectedSegmentIndex, preset.easing)
                         },
+                        enabled = effectiveCanMutate,
                     )
                 }
-                EasingChip(label = "Apply All", selected = false, onClick = { onApplyEasingToAll(easing) })
-                if (currentMode == GraphEditorMode.VELOCITY && onResetSpeedToConstant != null) {
+                EasingChip(
+                    label = "Apply All",
+                    selected = false,
+                    onClick = { onApplyEasingToAll(easing) },
+                    enabled = effectiveCanMutate,
+                )
+                if (isSpeedChannel && onResetSpeedToConstant != null) {
                     TextButton(
                         onClick = onResetSpeedToConstant,
                         modifier = Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp),
@@ -372,6 +413,7 @@ private fun GraphKeyframeNavLeaf(
     onSeekPlayhead: (Long) -> Unit,
     onCurveCommit: (KeyframeCurve<Float>, String) -> Unit,
     onCurveChanged: (KeyframeCurve<Float>) -> Unit,
+    canMutateKeyframes: Boolean = true,
 ) {
     val provider by rememberUpdatedState(playheadUsProvider)
     val nearKeyIdxState = remember(curve) { derivedStateOf { GraphEditorMath.hasKeyframeNear(curve, provider()) } }
@@ -403,7 +445,8 @@ private fun GraphKeyframeNavLeaf(
         Box(
             Modifier
                 .defaultMinSize(minWidth = 64.dp, minHeight = 44.dp)
-                .clickable(role = Role.Button) {
+                .testTag("curve_key_toggle")
+                .clickable(role = Role.Button, enabled = canMutateKeyframes) {
                     val t = provider()
                     val updated =
                         if (nearKeyIdx >= 0 && currentCurve.keyframes.size > 1) {
@@ -432,7 +475,7 @@ private fun GraphKeyframeNavLeaf(
                     } else {
                         "+ Key"
                     },
-                color = LocalKinetixColors.current.inkPrimary,
+                color = LocalKinetixColors.current.inkPrimary.copy(alpha = if (canMutateKeyframes) 1f else 0.38f),
                 maxLines = 1,
                 softWrap = false,
             )
@@ -593,6 +636,7 @@ private fun GraphCanvas(
     selectedSegmentIndex: Int = 0,
     onSelectKey: (Int) -> Unit = {},
     onSelectSegment: (Int) -> Unit = {},
+    canMutateKeyframes: Boolean = true,
 ) {
     val drag =
         remember {
@@ -604,6 +648,7 @@ private fun GraphCanvas(
         }
     val currentCurve by rememberUpdatedState(curve)
     val currentMode by rememberUpdatedState(mode)
+    val currentCanMutate by rememberUpdatedState(canMutateKeyframes)
     val currentHandleHitRadiusPx by rememberUpdatedState(handleHitRadiusPx)
     val currentOnCurveChanged by rememberUpdatedState(onCurveChanged)
     val currentOnCurveCommit by rememberUpdatedState(onCurveCommit)
@@ -669,6 +714,7 @@ private fun GraphCanvas(
                                     change.consume()
                                     pendingCurve = null
                                     drag.target = GraphDragTarget.NONE
+                                    if (!currentCanMutate) continue
                                     if (liveCurve.keyframes.isEmpty()) continue
                                     // 1. handles of selected segment
                                     val segIdx =
@@ -1092,10 +1138,12 @@ private fun EasingChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     Box(
         modifier =
-            Modifier
+            modifier
                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                 .background(
                     if (selected) {
@@ -1104,13 +1152,20 @@ private fun EasingChip(
                         androidx.compose.ui.graphics.Color.Transparent
                     },
                     RoundedCornerShape(StudioShapeTokens.radiusSm),
-                ).clickable(role = Role.Button, onClick = onClick)
+                ).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            color = if (selected) LocalKinetixColors.current.accentPrimary else LocalKinetixColors.current.inkSecondary,
+            color =
+                (
+                    if (selected) {
+                        LocalKinetixColors.current.accentPrimary
+                    } else {
+                        LocalKinetixColors.current.inkSecondary
+                    }
+                ).copy(alpha = if (enabled) 1f else 0.38f),
             style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
         )

@@ -34,6 +34,7 @@ import com.kinetix3d.model.PresetBundle
 import com.kinetix3d.model.ProjectEditor
 import com.kinetix3d.model.ProjectState
 import com.kinetix3d.model.StudioClipboardHelper
+import com.kinetix3d.model.TimeRemapSpec
 import com.kinetix3d.model.TrackType
 import com.kinetix3d.model.TransformBlock
 import com.kinetix3d.model.TransformEdgeMode
@@ -129,6 +130,20 @@ class TimelineEditCoordinator(
 
     val undoStackDepth: Int get() = undoStack.size
 
+    /** True when [trackId] exists and is locked. */
+    fun isTrackLocked(trackId: String): Boolean =
+        demoState.activeComposition().tracks.firstOrNull { it.trackId == trackId }?.isLocked == true
+
+    /** True when [clipId] sits on a locked track or is linked to a companion on one. */
+    fun isClipOnLockedTrack(clipId: String): Boolean {
+        val comp = demoState.activeComposition()
+        val clip = comp.clips[clipId] ?: return false
+        val lockedTrackIds = comp.tracks.filter { it.isLocked }.map { it.trackId }.toSet()
+        return clip.trackId in lockedTrackIds ||
+            (clip.linkGroupId != null &&
+                comp.clips.values.any { it.linkGroupId == clip.linkGroupId && it.trackId in lockedTrackIds })
+    }
+
     fun overlapCount(): Int {
         val clips = demoState.activeComposition().clips.values
         var count = 0
@@ -156,6 +171,7 @@ class TimelineEditCoordinator(
         newOutUs: Long,
         ripple: Boolean = false,
     ) {
+        if (isClipOnLockedTrack(clipId)) return
         val clip = demoState.activeComposition().clips[clipId] ?: return
         val onlyOutChanged = newInUs == clip.timelineInUs && newOutUs != clip.timelineOutUs
         val updated =
@@ -174,6 +190,8 @@ class TimelineEditCoordinator(
         newStartUs: Long,
         targetTrackId: String? = null,
     ) {
+        if (isClipOnLockedTrack(clipId)) return
+        if (targetTrackId != null && isTrackLocked(targetTrackId)) return
         val updated =
             if (targetTrackId != null) {
                 ProjectEditor.moveClipToTrack(demoState, clipId, targetTrackId, newStartUs)
@@ -189,6 +207,7 @@ class TimelineEditCoordinator(
         id: String,
         newOutUs: Long,
     ) {
+        if (isClipOnLockedTrack(id)) return
         val updated = ProjectEditor.rippleTrimOut(demoState, id, newOutUs)
         if (updated == demoState) return
         applyEdit(updated)
@@ -273,6 +292,7 @@ class TimelineEditCoordinator(
 
     /** Flips [clipId]'s reverse playback flag in one Undo entry. */
     fun toggleReverseClip(clipId: String): Boolean {
+        if (isClipOnLockedTrack(clipId)) return false
         val composition = demoState.activeComposition()
         val clip = composition.clips[clipId] ?: return false
         val updatedClip = clip.copy(reversed = !clip.reversed)
@@ -296,7 +316,7 @@ class TimelineEditCoordinator(
         playheadUs: Long,
         freezeDurationUs: Long = 1_500_000L,
     ): ClipNode? {
-        if (freezeDurationUs <= 0L) return null
+        if (freezeDurationUs <= 0L || isClipOnLockedTrack(clipId)) return null
         val composition = demoState.activeComposition()
         val clip = composition.clips[clipId] ?: return null
         val splitPtsUs =
@@ -417,6 +437,7 @@ class TimelineEditCoordinator(
         clipId: String,
         blendMode: BlendMode,
     ): Boolean {
+        if (isClipOnLockedTrack(clipId)) return false
         val composition = demoState.activeComposition()
         val clip = composition.clips[clipId] ?: return false
         val shaderMode = BlendModeMapper.toShaderMode(blendMode).toFloat()
@@ -450,6 +471,7 @@ class TimelineEditCoordinator(
         durationUs: Long = 500_000L,
     ): CutTransition? {
         if (outgoingClipId == incomingClipId) return null
+        if (isClipOnLockedTrack(outgoingClipId) || isClipOnLockedTrack(incomingClipId)) return null
         val composition = demoState.activeComposition()
         val outgoing = composition.clips[outgoingClipId] ?: return null
         val incoming = composition.clips[incomingClipId] ?: return null
@@ -518,6 +540,49 @@ class TimelineEditCoordinator(
         return true
     }
 
+    /** Toggles [trackId]'s lock flag in one Undo + Persist commit. */
+    fun toggleTrackLock(trackId: String): Boolean {
+        val composition = demoState.activeComposition()
+        val index = composition.tracks.indexOfFirst { it.trackId == trackId }
+        if (index < 0) return false
+        val updatedTrack = composition.tracks[index].copy(isLocked = !composition.tracks[index].isLocked)
+        val updatedComposition = composition.copy(tracks = composition.tracks.set(index, updatedTrack))
+        val updated =
+            demoState.copy(compositions = demoState.compositions.putting(composition.compositionId, updatedComposition))
+        applyEdit(updated)
+        onPersist(updated, if (updatedTrack.isLocked) "track locked" else "track unlocked")
+        return true
+    }
+
+    /** Toggles [trackId]'s visibility/shy flag in one Undo + Persist commit. */
+    fun toggleTrackShy(trackId: String): Boolean {
+        val composition = demoState.activeComposition()
+        val index = composition.tracks.indexOfFirst { it.trackId == trackId }
+        if (index < 0) return false
+        val updatedTrack = composition.tracks[index].copy(isShy = !composition.tracks[index].isShy)
+        val updatedComposition = composition.copy(tracks = composition.tracks.set(index, updatedTrack))
+        val updated =
+            demoState.copy(compositions = demoState.compositions.putting(composition.compositionId, updatedComposition))
+        applyEdit(updated)
+        onPersist(updated, if (updatedTrack.isShy) "track hidden" else "track shown")
+        return true
+    }
+
+    /** Reorders a track from [fromIndex] to [toIndex] in one Undo + Persist commit. */
+    fun reorderTrack(fromIndex: Int, toIndex: Int): Boolean {
+        val composition = demoState.activeComposition()
+        val tracks = composition.tracks
+        if (fromIndex !in tracks.indices || toIndex !in tracks.indices || fromIndex == toIndex) return false
+        val mutable = tracks.toMutableList()
+        mutable.add(toIndex, mutable.removeAt(fromIndex))
+        val updatedComposition = composition.copy(tracks = mutable.toPersistentList())
+        val updated =
+            demoState.copy(compositions = demoState.compositions.putting(composition.compositionId, updatedComposition))
+        applyEdit(updated)
+        onPersist(updated, "track reordered")
+        return true
+    }
+
     /**
      * Commits a clip's sidechain/fade-curve sidecar metadata through the
      * lockstep ducking undo stack (zero [ProjectState] mutation).
@@ -528,7 +593,7 @@ class TimelineEditCoordinator(
         duckingRole: AudioDuckingRole,
         duckGainDb: Float = -12f,
     ): Boolean {
-        if (clipId.isEmpty()) return false
+        if (clipId.isEmpty() || isClipOnLockedTrack(clipId)) return false
         if (!demoState.activeComposition().clips.containsKey(clipId)) return false
         val config =
             ClipAudioDuckingConfig(
@@ -573,7 +638,7 @@ class TimelineEditCoordinator(
         updatedGraph: NodeGraph,
         status: String,
     ) {
-        if (clipId.isEmpty()) return
+        if (clipId.isEmpty() || isClipOnLockedTrack(clipId)) return
         val composition = demoState.activeComposition()
         val clip = composition.clips[clipId] ?: return
         val updatedComposition =
@@ -598,7 +663,7 @@ class TimelineEditCoordinator(
         committed: TransientOverrideMap,
         clipLocalTimeUs: Long = 0L,
     ) {
-        if (clipId.isEmpty() || committed.isEmpty) return
+        if (clipId.isEmpty() || committed.isEmpty || isClipOnLockedTrack(clipId)) return
         val composition = demoState.activeComposition()
         val clip = composition.clips[clipId] ?: return
         val updatedTransform =
@@ -624,7 +689,7 @@ class TimelineEditCoordinator(
         channelKey: String,
         curve: KeyframeCurve<Float>,
     ) {
-        if (clipId.isEmpty()) return
+        if (clipId.isEmpty() || isClipOnLockedTrack(clipId)) return
         val updated = CurveGraphBinding.commitTransformCurve(demoState, clipId, channelKey, curve)
         if (updated == demoState) return
         applyEdit(updated)
@@ -638,6 +703,7 @@ class TimelineEditCoordinator(
         value: Float,
         clipDurationUs: Long,
     ) {
+        if (isClipOnLockedTrack(clipId)) return
         val composition = demoState.activeComposition()
         val clip = composition.clips[clipId] ?: return
         val existing = clip.transform.curves[channelKey]
@@ -671,7 +737,7 @@ class TimelineEditCoordinator(
         clipId: String,
         horizontal: Boolean,
     ) {
-        if (clipId.isEmpty()) return
+        if (clipId.isEmpty() || isClipOnLockedTrack(clipId)) return
         val updated =
             ProjectEditor.updateClipTransform(demoState, clipId) { tb ->
                 if (horizontal) tb.copy(flipH = !tb.flipH) else tb.copy(flipV = !tb.flipV)
@@ -683,7 +749,7 @@ class TimelineEditCoordinator(
     }
 
     fun cycleTransformEdgeMode(clipId: String) {
-        if (clipId.isEmpty()) return
+        if (clipId.isEmpty() || isClipOnLockedTrack(clipId)) return
         val clip = demoState.activeComposition().clips[clipId] ?: return
         val modes = TransformEdgeMode.entries
         val next = modes[(clip.transform.edgeMode.ordinal + 1) % modes.size]
@@ -701,6 +767,7 @@ class TimelineEditCoordinator(
         feather: Float = shape.feather,
         invert: Boolean = false,
     ) {
+        if (isClipOnLockedTrack(clipId)) return
         val shaped = shape.copy(feather = feather.coerceAtLeast(0f))
         commitPolygonInternal(clipId, shaped, modeId, invert, "preset")
     }
@@ -709,6 +776,7 @@ class TimelineEditCoordinator(
         clipId: String,
         shape: PolygonShape,
     ): Boolean {
+        if (isClipOnLockedTrack(clipId)) return false
         if (shape.vertices.size < 2) return false
         if (shape.closed && shape.vertices.size < 3) return false
         // delegate with mode from existing polygon node if present else mask
@@ -723,6 +791,7 @@ class TimelineEditCoordinator(
     }
 
     fun clearClipMask(clipId: String) {
+        if (isClipOnLockedTrack(clipId)) return
         val composition = demoState.activeComposition()
         val clip = composition.clips[clipId] ?: return
         // Remove polygon shape(s) referenced by clip's polygon node and remove node, rewiring output to input/upstream
@@ -833,7 +902,7 @@ class TimelineEditCoordinator(
         clipId: String,
         curve: KeyframeCurve<Float>,
     ) {
-        if (clipId.isEmpty()) return
+        if (clipId.isEmpty() || isClipOnLockedTrack(clipId)) return
         if (demoState.activeComposition().clips[clipId] == null) return
         val updated = CurveGraphBinding.commitSpeedCurve(demoState, clipId, curve)
         applyEdit(updated)
@@ -845,11 +914,64 @@ class TimelineEditCoordinator(
         clipId: String,
         rate: Float = 1f,
     ) {
-        if (clipId.isEmpty()) return
+        if (clipId.isEmpty() || isClipOnLockedTrack(clipId)) return
         if (demoState.activeComposition().clips[clipId] == null) return
         val updated = CurveGraphBinding.resetSpeedToConstant(demoState, clipId, rate)
         applyEdit(updated)
         onPersist(updated, "speed curve reset")
+    }
+
+    /** Toggles [clipId]'s audio mute state in one Undo + Persist commit (guarded by track lock). */
+    fun toggleClipMute(clipId: String): Boolean {
+        if (isClipOnLockedTrack(clipId)) return false
+        val comp = demoState.activeComposition()
+        val clip = comp.clips[clipId] ?: return false
+        val updatedClip = clip.copy(audio = clip.audio.copy(isMuted = !clip.audio.isMuted))
+        val updatedComp = comp.copy(clips = comp.clips.putting(clipId, updatedClip))
+        val updated = demoState.copy(compositions = demoState.compositions.putting(comp.compositionId, updatedComp))
+        applyEdit(updated)
+        onPersist(updated, if (updatedClip.audio.isMuted) "clip muted" else "clip unmuted")
+        return true
+    }
+
+    /**
+     * Cycles [clipId] through 0.5x -> 1x -> 1.5x -> 2x -> 0.5x in one Undo + Persist commit.
+     */
+    fun cycleClipSpeed(clipId: String): Float? {
+        if (clipId.isEmpty() || isClipOnLockedTrack(clipId)) return null
+        val clip = demoState.activeComposition().clips[clipId] ?: return null
+        val rate = (clip.timeRemap as? TimeRemapSpec.ConstantRate)?.rate
+        val nextRate =
+            when {
+                rate == null -> 1.0f
+                rate < 0.75f -> 1.0f
+                rate < 1.25f -> 1.5f
+                rate < 1.75f -> 2.0f
+                else -> 0.5f
+            }
+        resetClipSpeedToConstant(clipId, nextRate)
+        return nextRate
+    }
+
+    /**
+     * Commits a clip audio envelope (`"audio.volumeDb"` / `"audio.pan"`) in one
+     * Undo + Persist commit (guarded by [isClipOnLockedTrack]).
+     */
+    fun updateClipAudioCurve(
+        clipId: String,
+        channelKey: String,
+        curve: KeyframeCurve<Float>,
+    ) {
+        if (clipId.isEmpty() || isClipOnLockedTrack(clipId)) return
+        val comp = demoState.activeComposition()
+        val clip = comp.clips[clipId] ?: return
+        val isVolume = channelKey == "audio.volumeDb"
+        if (!isVolume && channelKey != "audio.pan") return
+        val updatedAudio = if (isVolume) clip.audio.copy(volumeCurve = curve) else clip.audio.copy(panCurve = curve)
+        val updatedComp = comp.copy(clips = comp.clips.putting(clipId, clip.copy(audio = updatedAudio)))
+        val updated = demoState.copy(compositions = demoState.compositions.putting(comp.compositionId, updatedComp))
+        applyEdit(updated)
+        onPersist(updated, "audio curve saved")
     }
 
     /** TASK-006F: rebind the active/first V1 clip to [asset]; returns (state, playhead). */
@@ -874,6 +996,7 @@ class TimelineEditCoordinator(
         id: String,
         playheadUs: Long,
     ) {
+        if (isClipOnLockedTrack(id)) return
         val before = demoState
         val updated = ProjectEditor.splitClip(before, id, playheadUs)
         if (updated == before) return
@@ -890,7 +1013,13 @@ class TimelineEditCoordinator(
     }
 
     fun splitAll(playheadUs: Long) {
-        val updated = ProjectEditor.splitAll(demoState, playheadUs)
+        val composition = demoState.activeComposition()
+        val targets =
+            composition.clips.values.filter {
+                !isClipOnLockedTrack(it.clipId) && playheadUs in (it.timelineInUs + 1L)..(it.timelineOutUs - 1L)
+            }.map { it.clipId }
+        if (targets.isEmpty()) return
+        val updated = targets.fold(demoState) { acc, id -> ProjectEditor.splitClip(acc, id, playheadUs) }
         if (updated == demoState) return
         applyEdit(updated)
         selectedClipIdState.value = null
@@ -901,6 +1030,7 @@ class TimelineEditCoordinator(
         id: String,
         stepUs: Long,
     ) {
+        if (isClipOnLockedTrack(id)) return
         val clip = demoState.activeComposition().clips[id] ?: return
         val updated = ProjectEditor.rippleTrimOut(demoState, id, clip.timelineOutUs - stepUs)
         if (updated == demoState) return
@@ -910,6 +1040,7 @@ class TimelineEditCoordinator(
 
     fun moveSelected(deltaUs: Long) {
         val id = selectedClipIdState.value ?: return
+        if (isClipOnLockedTrack(id)) return
         val clip = demoState.activeComposition().clips[id] ?: return
         val updated = ProjectEditor.moveClip(demoState, id, (clip.timelineInUs + deltaUs).coerceAtLeast(0L))
         if (updated == demoState) return
@@ -921,6 +1052,7 @@ class TimelineEditCoordinator(
         id: String,
         deltaUs: Long,
     ) {
+        if (isClipOnLockedTrack(id)) return
         val updated = ProjectEditor.slipClip(demoState, id, deltaUs)
         if (updated == demoState) return
         applyEdit(updated)
@@ -931,6 +1063,7 @@ class TimelineEditCoordinator(
         id: String,
         deltaUs: Long,
     ) {
+        if (isClipOnLockedTrack(id)) return
         val updated = ProjectEditor.slideClip(demoState, id, deltaUs)
         if (updated == demoState) return
         applyEdit(updated)
@@ -938,6 +1071,7 @@ class TimelineEditCoordinator(
     }
 
     fun detachAudio(id: String) {
+        if (isClipOnLockedTrack(id)) return
         val updated = ProjectEditor.detachAudio(demoState, id)
         if (updated == demoState) return
         applyEdit(updated)
@@ -954,6 +1088,7 @@ class TimelineEditCoordinator(
         wavSizeBytes: Long,
         extractedDurationUs: Long,
     ): Boolean {
+        if (isClipOnLockedTrack(sourceClipId)) return false
         val updated =
             ExtractedAudioProjectHelper.attachExtractedAudioClip(
                 state = demoState,
@@ -973,6 +1108,7 @@ class TimelineEditCoordinator(
         targetClipId: String,
         copied: CopiedFxStack,
     ): Boolean {
+        if (isClipOnLockedTrack(targetClipId)) return false
         val updated = StudioClipboardHelper.pasteFxToClip(demoState, targetClipId, copied)
         if (updated == demoState) return false
         applyEdit(updated)
@@ -985,13 +1121,30 @@ class TimelineEditCoordinator(
         ripple: Boolean = false,
         syncAllTracks: Boolean = false,
     ) {
-        val updated =
+        if (isClipOnLockedTrack(id)) return
+        val before = demoState
+        val beforeComp = before.activeComposition()
+        var updated =
             if (ripple) {
-                ProjectEditor.rippleDelete(demoState, id, syncAllTracks = syncAllTracks)
+                ProjectEditor.rippleDelete(before, id, syncAllTracks = syncAllTracks)
             } else {
-                ProjectEditor.removeClip(demoState, id)
+                ProjectEditor.removeClip(before, id)
             }
-        if (updated == demoState) return
+        if (ripple && syncAllTracks) {
+            // Sync-lock ripple must never mutate a locked track: restore it verbatim.
+            val lockedTrackIds = beforeComp.tracks.filter { it.isLocked }.map { it.trackId }.toSet()
+            if (lockedTrackIds.isNotEmpty()) {
+                val updatedComp = updated.activeComposition()
+                var clips = updatedComp.clips
+                beforeComp.clips.values.filter { it.trackId in lockedTrackIds }.forEach { original ->
+                    clips = clips.putting(original.clipId, original)
+                }
+                val restoredComp = updatedComp.copy(clips = clips)
+                updated =
+                    updated.copy(compositions = updated.compositions.putting(updatedComp.compositionId, restoredComp))
+            }
+        }
+        if (updated == before) return
         applyEdit(updated)
         selectedClipIdState.value = null
         if (ripple) {
@@ -1003,7 +1156,7 @@ class TimelineEditCoordinator(
 
     /** Resets a clip's transform to identity [TransformBlock] in one undoable edit. */
     fun resetClipTransform(clipId: String) {
-        if (clipId.isEmpty()) return
+        if (clipId.isEmpty() || isClipOnLockedTrack(clipId)) return
         val updated = ProjectEditor.updateClipTransform(demoState, clipId) { TransformBlock() }
         if (updated == demoState) return
         applyEdit(updated)
@@ -1055,28 +1208,100 @@ class TimelineEditCoordinator(
         onPersist(updated, "track added")
     }
 
+    /** Deletes [trackId] and all its clips in one Undo + Persist commit (lock/last guarded). */
+    fun deleteTrack(trackId: String): Boolean {
+        val comp = demoState.activeComposition()
+        if (comp.tracks.size <= 1 || isTrackLocked(trackId)) return false
+        val updated = ProjectEditor.deleteTrack(demoState, trackId)
+        if (updated == demoState) return false
+        applyEdit(updated)
+        if (selectedClipIdState.value?.let { it !in updated.activeComposition().clips } == true) {
+            selectedClipIdState.value = null
+        }
+        onPersist(updated, "track deleted")
+        return true
+    }
+
+    /**
+     * Picks an unlocked destination track for an insertion: [preferredId] when
+     * free, else the first free track of [targetType], else a fresh track.
+     */
+    private fun resolveUnlockedTargetForInsert(
+        state: ProjectState,
+        targetType: TrackType,
+        preferredId: String,
+        startUs: Long,
+        durationUs: Long,
+    ): Pair<ProjectState, String> {
+        val composition = state.activeComposition()
+        val safeStart = startUs.coerceAtLeast(0L)
+        val safeEnd = safeStart + durationUs.coerceAtLeast(MIN_CLIP_DURATION_US)
+
+        fun hasOverlap(trackId: String): Boolean =
+            composition.clips.values.any {
+                it.trackId == trackId && it.timelineInUs < safeEnd && it.timelineOutUs > safeStart
+            }
+
+        val preferred = composition.tracks.firstOrNull { it.trackId == preferredId && it.type == targetType }
+        if (preferred != null && !preferred.isLocked && !hasOverlap(preferred.trackId)) {
+            return state to preferred.trackId
+        }
+        val freeTrack =
+            composition.tracks.firstOrNull { it.type == targetType && !it.isLocked && !hasOverlap(it.trackId) }
+        if (freeTrack != null) return state to freeTrack.trackId
+        val expanded = ProjectEditor.addTrack(state, targetType)
+        return expanded to expanded.activeComposition().tracks.last().trackId
+    }
+
+    private fun insertOnUnlockedTrack(
+        assetId: String,
+        isAudio: Boolean,
+        playheadUs: Long,
+        durationUs: Long,
+        sourceInUs: Long,
+        preferredTrackId: String,
+        status: String,
+    ) {
+        val (baseState, targetTrackId) =
+            resolveUnlockedTargetForInsert(
+                demoState,
+                if (isAudio) TrackType.AUDIO else TrackType.VIDEO,
+                preferredTrackId,
+                playheadUs,
+                durationUs,
+            )
+        val updated =
+            ProjectEditor.addClipNonOverlapping(
+                state = baseState,
+                preferredTrackId = targetTrackId,
+                startUs = playheadUs,
+                durationUs = durationUs,
+                sourceInUs = sourceInUs,
+                assetId = assetId,
+                isAudio = isAudio,
+            )
+        // Abort on media-duration failure so an auto-created track is never orphaned.
+        if (updated == baseState) return
+        applyEdit(updated)
+        onPersist(updated, status)
+    }
+
     fun addAssetToTimeline(
         asset: MediaAssetDescriptor,
         playheadUs: Long,
     ) {
-        // TASK-008A §4: audio assets route to A1 (spilling A1->A2... on
-        // overlap); video/image route to V1 (spilling V1->V2...). Missing
-        // tracks are auto-created inside the same undoable transition.
+        // TASK-008A §4: audio routes to A1, video/image to V1 (spilling on overlap);
+        // locked tracks are never an insertion target.
         val isAudio = asset.kind == AssetKind.AUDIO
-        val duration = if (asset.durationUs > 0L) minOf(asset.durationUs, 5_000_000L) else 3_000_000L
-        val updated =
-            ProjectEditor.addClipNonOverlapping(
-                state = demoState,
-                preferredTrackId = if (isAudio) "A1" else "V1",
-                startUs = playheadUs,
-                durationUs = duration,
-                sourceInUs = 0L,
-                assetId = asset.assetId,
-                isAudio = isAudio,
-            )
-        if (updated == demoState) return
-        applyEdit(updated)
-        onPersist(updated, "asset added")
+        insertOnUnlockedTrack(
+            assetId = asset.assetId,
+            isAudio = isAudio,
+            playheadUs = playheadUs,
+            durationUs = if (asset.durationUs > 0L) minOf(asset.durationUs, 5_000_000L) else 3_000_000L,
+            sourceInUs = 0L,
+            preferredTrackId = if (isAudio) "A1" else "V1",
+            status = "asset added",
+        )
     }
 
     fun addOverlay(
@@ -1084,25 +1309,17 @@ class TimelineEditCoordinator(
         activeMediaPath: String?,
     ) {
         val path = activeMediaPath ?: return
-        val assetId =
-            demoState.mediaPool.values
-                .firstOrNull { it.uri == path }
-                ?.assetId ?: path
-        // TASK-008A §4: overlays prefer V2 and spill V2->V3... on overlap
-        // (auto-creating the track in the same undoable transition).
-        val updated =
-            ProjectEditor.addClipNonOverlapping(
-                state = demoState,
-                preferredTrackId = "V2",
-                startUs = playheadUs,
-                durationUs = 3_000_000L,
-                sourceInUs = 500_000L,
-                assetId = assetId,
-                isAudio = false,
-            )
-        if (updated == demoState) return
-        applyEdit(updated)
-        onPersist(updated, "overlay added")
+        val assetId = demoState.mediaPool.values.firstOrNull { it.uri == path }?.assetId ?: path
+        // TASK-008A §4: overlays prefer V2 and spill V2->V3... on overlap.
+        insertOnUnlockedTrack(
+            assetId = assetId,
+            isAudio = false,
+            playheadUs = playheadUs,
+            durationUs = 3_000_000L,
+            sourceInUs = 500_000L,
+            preferredTrackId = "V2",
+            status = "overlay added",
+        )
     }
 
     /** Applies composition settings (resolution/fps) through the undo stack. */

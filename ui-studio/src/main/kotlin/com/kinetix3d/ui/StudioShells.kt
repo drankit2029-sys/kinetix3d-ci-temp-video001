@@ -5,15 +5,10 @@
 
 package com.kinetix3d.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -63,7 +57,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -78,18 +71,15 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.LocalReduceMotion
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioMotion
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioMotionSpec
-import com.kinetix3d.ui.workspace.WorkspacePaneType
 
 internal const val COMPACT_PORTRAIT_DOCK_ACTION_COUNT = 5
 
@@ -864,7 +854,6 @@ fun BspWorkspaceShell(
     modifier: Modifier = Modifier,
     portrait: Boolean = false,
     telemetrySlot: @Composable (Modifier) -> Unit = {},
-    contextualClipBarSlot: (@Composable (Modifier) -> Unit)? = null,
     bottomSheetSlot: @Composable () -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxSize()) {
@@ -872,124 +861,8 @@ fun BspWorkspaceShell(
         HDivider()
         if (portrait) {
             telemetrySlot(Modifier.fillMaxWidth())
-            contextualClipBarSlot?.invoke(Modifier.fillMaxWidth())
         }
         bspContentSlot(Modifier.fillMaxWidth().weight(1f))
     }
     bottomSheetSlot()
-}
-
-/**
- * TASK-012D §5.3: 1-tap contextual clip bar. Appears directly above the lower
- * BSP pane on Phone Portrait while a clip is selected; Reduce-Motion aware and
- * every chip keeps a >= 48.dp touch target.
- */
-@Composable
-internal fun StudioContextualClipBar(
-    modifier: Modifier,
-    holder: StudioStateHolder,
-    minTouchTarget: Dp,
-) {
-    val colors = LocalKinetixColors.current
-    val reduceMotion = LocalReduceMotion.current
-    val clipId = holder.selectedClipIdState.value
-    AnimatedVisibility(
-        visible = clipId != null,
-        enter = if (reduceMotion) EnterTransition.None else fadeIn(),
-        exit = if (reduceMotion) ExitTransition.None else fadeOut(),
-        modifier = modifier,
-    ) {
-        val currentClipId = clipId ?: return@AnimatedVisibility
-        val clip =
-            holder.timeline.demoState
-                .activeComposition()
-                .clips[currentClipId]
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .background(colors.surfaceChrome)
-                    .heightIn(min = if (minTouchTarget <= 40.dp) 40.dp else 48.dp)
-                    .padding(horizontal = 4.dp)
-                    .semantics {
-                        contentDescription = "Contextual Clip Bar"
-                    }.testTag("contextual_clip_bar"),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            @Composable
-            fun ClipChip(
-                label: String,
-                icon: androidx.compose.ui.graphics.vector.ImageVector,
-                onClick: () -> Unit,
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
-                            .clickable(role = Role.Button, onClick = onClick)
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = label,
-                        color = colors.inkSecondary,
-                        fontSize = 9.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            ClipChip("Split", StudioIcons.Scissors) {
-                holder.timeline.splitClip(currentClipId, holder.playheadUsState.longValue)
-            }
-            ClipChip("FX", StudioIcons.Sliders) {
-                holder.sidePanelTabState.intValue = 0
-                holder.bspController.togglePortraitBottomPane(WorkspacePaneType.INSPECTOR_FX)
-            }
-            ClipChip("Color", StudioIcons.Layers) {
-                holder.sidePanelTabState.intValue = 0
-                holder.bspController.togglePortraitBottomPane(WorkspacePaneType.INSPECTOR_FX)
-            }
-            ClipChip(
-                if (clip?.audio?.isMuted == true) "Unmute" else "Mute",
-                StudioIcons.VolumeUp,
-            ) {
-                if (clip != null) {
-                    holder.timeline.applyEdit(
-                        audioMixerUpdateClipAudio(
-                            holder.timeline.demoState,
-                            currentClipId,
-                            clip.audio.copy(isMuted = !clip.audio.isMuted),
-                        ),
-                    )
-                }
-            }
-            ClipChip("Speed", StudioIcons.Undo) {
-                val rate = (clip?.timeRemap as? com.kinetix3d.model.TimeRemapSpec.ConstantRate)?.rate ?: 1f
-                val next =
-                    when {
-                        rate <= 0.75f -> 1f
-                        rate <= 1.5f -> 2f
-                        else -> 0.5f
-                    }
-                holder.timeline.resetClipSpeedToConstant(currentClipId, next)
-            }
-            ClipChip("Delete", StudioIcons.Delete) {
-                holder.timeline.deleteClip(currentClipId)
-            }
-            ClipChip("Close", StudioIcons.Close) {
-                holder.selectedClipIdState.value = null
-            }
-        }
-    }
 }

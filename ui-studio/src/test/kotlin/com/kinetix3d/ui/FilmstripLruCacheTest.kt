@@ -1,6 +1,5 @@
 package com.kinetix3d.ui
 
-import androidx.compose.ui.unit.dp
 import com.kinetix3d.ui.state.FilmstripByteLruStore
 import com.kinetix3d.ui.state.FilmstripLruCache
 import com.kinetix3d.ui.state.FilmstripTileKey
@@ -108,29 +107,29 @@ class FilmstripLruCacheTest {
     }
 
     @Test
-    fun `narrow clip trim grip arbitration between 72 and 120 dp`() {
-        assertFalse(computeTrimGripHitZone(60.dp).enabled)
-        assertFalse(computeTrimGripHitZone(71.9.dp).enabled)
-        assertEquals(0f, computeTrimGripHitZone(71.9.dp).inwardDp.value, 0.01f)
+    fun `narrow clip trim grip arbitration between 56 and 112 dp`() {
+        assertFalse(resolveTrimGripSpec(40f).enabled)
+        assertFalse(resolveTrimGripSpec(55.9f).enabled)
+        assertEquals(0f, resolveTrimGripSpec(55.9f).inwardDp, 0.01f)
 
-        val atMin = computeTrimGripHitZone(72.dp)
+        val atMin = resolveTrimGripSpec(56f)
         assertTrue(atMin.enabled)
-        assertEquals(12f, atMin.inwardDp.value, 0.01f)
-        assertEquals(36f, atMin.outwardDp.value, 0.01f)
+        assertEquals(6f, atMin.inwardDp, 0.01f)
+        assertEquals(42f, atMin.outwardDp, 0.01f)
 
-        val mid = computeTrimGripHitZone(96.dp)
-        assertEquals(24f, mid.inwardDp.value, 0.01f)
-        assertEquals(24f, mid.outwardDp.value, 0.01f)
+        val mid = resolveTrimGripSpec(76f)
+        assertEquals(16f, mid.inwardDp, 0.01f)
+        assertEquals(32f, mid.outwardDp, 0.01f)
 
-        val atMax = computeTrimGripHitZone(120.dp)
+        val atMax = resolveTrimGripSpec(112f)
         assertTrue(atMax.enabled)
-        assertEquals(24f, atMax.inwardDp.value, 0.01f)
-        assertEquals(24f, atMax.outwardDp.value, 0.01f)
+        assertEquals(24f, atMax.inwardDp, 0.01f)
+        assertEquals(24f, atMax.outwardDp, 0.01f)
 
-        for (width in listOf(72.dp, 80.dp, 96.dp, 110.dp, 120.dp)) {
-            val zone = computeTrimGripHitZone(width)
-            assertEquals(48f, (zone.inwardDp + zone.outwardDp).value, 0.01f)
+        for (width in listOf(56f, 72f, 80f, 96f, 112f, 120f)) {
+            val zone = resolveTrimGripSpec(width)
+            assertEquals(48f, zone.inwardDp + zone.outwardDp, 0.01f)
         }
-        assertEquals(24f, computeTrimGripHitZone(240.dp).inwardDp.value, 0.01f)
+        assertEquals(24f, resolveTrimGripSpec(240f).inwardDp, 0.01f)
     }
 }

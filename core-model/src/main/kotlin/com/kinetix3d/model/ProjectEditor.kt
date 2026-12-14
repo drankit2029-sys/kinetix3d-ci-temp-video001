@@ -519,6 +519,61 @@ object ProjectEditor {
     }
 
     /**
+     * Removes [trackId] and every clip assigned to it in one pure state transition.
+     * Refuses when `tracks.size <= 1` (never leaves a 0-track composition), when
+     * [trackId] is absent, or when the target track is locked. Cleans up dangling
+     * transitions, `parentFolderId`, orphaned `linkGroupId`, `parentClipId` and
+     * `matteSourceClipId` references so `validateIntegrity()` stays empty.
+     */
+    fun deleteTrack(
+        state: ProjectState,
+        trackId: String,
+    ): ProjectState {
+        val composition = state.activeComposition()
+        if (composition.tracks.size <= 1) return state
+        val target = composition.tracks.firstOrNull { it.trackId == trackId } ?: return state
+        if (target.isLocked) return state
+        val removedClipIds =
+            composition.clips.values.filter { it.trackId == trackId }.map { it.clipId }.toSet()
+        val updatedTracks =
+            composition.tracks.filterNot { it.trackId == trackId }.map { track ->
+                if (track.parentFolderId == trackId) track.copy(parentFolderId = null) else track
+            }.toPersistentList()
+        var updatedClips = composition.clips
+        for (clipId in removedClipIds) {
+            updatedClips = updatedClips.remove(clipId)
+        }
+        if (removedClipIds.isNotEmpty()) {
+            val remainingLinkCounts =
+                updatedClips.values.mapNotNull { it.linkGroupId }.groupingBy { it }.eachCount()
+            for ((clipId, clip) in updatedClips) {
+                val clearParent = clip.parentClipId != null && clip.parentClipId in removedClipIds
+                val clearMatte = clip.matteSourceClipId != null && clip.matteSourceClipId in removedClipIds
+                val clearLink = clip.linkGroupId != null && (remainingLinkCounts[clip.linkGroupId] ?: 0) < 2
+                if (clearParent || clearMatte || clearLink) {
+                    val cleaned =
+                        clip.copy(
+                            parentClipId = if (clearParent) null else clip.parentClipId,
+                            matteSourceClipId = if (clearMatte) null else clip.matteSourceClipId,
+                            matteMode = if (clearMatte) MatteMode.NONE else clip.matteMode,
+                            linkGroupId = if (clearLink) null else clip.linkGroupId,
+                        )
+                    updatedClips = updatedClips.putting(clipId, cleaned)
+                }
+            }
+        }
+        val updatedTransitions =
+            composition.transitions
+                .filterNot { it.outgoingClipId in removedClipIds || it.incomingClipId in removedClipIds }
+                .toPersistentList()
+        val updatedComposition =
+            composition.copy(tracks = updatedTracks, clips = updatedClips, transitions = updatedTransitions)
+        return state.copy(
+            compositions = state.compositions.putting(composition.compositionId, updatedComposition),
+        )
+    }
+
+    /**
      * TASK-008A §4: inserts a clip at [startUs] onto the first non-overlapping
      * track of the target kind — [preferredTrackId] first (when it matches the
      * target type), then any existing free track, otherwise a freshly created
