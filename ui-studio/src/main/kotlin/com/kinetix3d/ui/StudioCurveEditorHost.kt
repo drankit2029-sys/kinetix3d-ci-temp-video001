@@ -848,7 +848,7 @@ internal fun StudioTimelinePanel(
         outPointUs = holder.outPointUsState.longValue,
         onPlayheadChange = { pts -> holder.playback.onPlayheadChange(pts) },
         isPlaying = holder.playback.isPlayingState.value,
-        onPlayingChange = { holder.playback.isPlayingState.value = it },
+        onPlayingChange = { playing -> holder.playback.setPlaying(playing) },
         muted = holder.playback.mutedState.value,
         onMutedChange = { holder.playback.mutedState.value = it },
         audioPositionUs = audioPositionUsProvider,
@@ -880,30 +880,17 @@ internal fun StudioTimelinePanel(
             timeline.commitTrim(id, newInUs, newOutUs, ripple = holder.rippleModeState.value)
         },
         onMoveCommit = { id, newStartUs -> timeline.commitMove(id, newStartUs) },
+        onMoveToTrackCommit = { id, targetTrackId, newStartUs ->
+            timeline.commitMove(id, newStartUs, targetTrackId)
+        },
         previewTrimBounds = { clipId, newInUs, newOutUs ->
-            val before = timeline.demoState
-            val updated = ProjectEditor.trimClip(before, clipId, newInUs, newOutUs)
-            val target = updated.activeComposition().clips[clipId]
-            if (target != null) {
-                val peers =
-                    updated
-                        .activeComposition()
-                        .clips.values
-                        .filter { it.clipId != clipId }
-                        .mapNotNull { c ->
-                            val orig = before.activeComposition().clips[c.clipId]
-                            if (orig != null &&
-                                (orig.timelineInUs != c.timelineInUs || orig.timelineOutUs != c.timelineOutUs)
-                            ) {
-                                c.clipId to (c.timelineInUs to c.timelineOutUs)
-                            } else {
-                                null
-                            }
-                        }.toMap()
-                TimelineDragBounds(target.timelineInUs, target.timelineOutUs, peers)
-            } else {
-                null
-            }
+            resolveTrimPreviewBounds(
+                before = timeline.demoState,
+                clipId = clipId,
+                newInUs = newInUs,
+                newOutUs = newOutUs,
+                ripple = holder.rippleModeState.value,
+            )
         },
         previewMoveBounds = { clipId, newStartUs ->
             val before = timeline.demoState
@@ -929,6 +916,14 @@ internal fun StudioTimelinePanel(
             } else {
                 null
             }
+        },
+        previewMoveToTrackBounds = { clipId, targetTrackId, newStartUs ->
+            resolveMoveToTrackBounds(
+                before = timeline.demoState,
+                clipId = clipId,
+                targetTrackId = targetTrackId,
+                newStartUs = newStartUs,
+            )
         },
         overlapCountProvider = { timeline.overlapCount() },
         undoStackDepthProvider = { timeline.undoStackDepth },
@@ -1021,6 +1016,9 @@ internal fun StudioTimelinePanel(
         beatSnapEnabled = holder.beatSnapEnabledState.value,
         layoutMode = layoutMode,
         formFactor = formFactor,
+        // Portrait renders StudioContextualClipBar in BspWorkspaceShell: skip the
+        // duplicate inline action bar and reclaim ~72.dp of track height.
+        showInlineSelectionBar = layoutMode != StudioLayoutMode.COMPACT_PORTRAIT,
         filmstripCache = filmstripCache,
         filmstripRevisionProvider = filmstripRevisionProvider,
         clipSourcePaths = clipSourcePaths,
@@ -1098,5 +1096,80 @@ internal fun StudioTimelinePanel(
             }
         },
         modifier = modifier.clip(RoundedCornerShape(StudioShapeTokens.radiusMd)),
+    )
+}
+
+/**
+ * Peer overrides for a drag preview: every other clip whose timeline span changed
+ * between [before] and [updated], keyed by clip id.
+ */
+private fun changedPeerOverrides(
+    before: ProjectState,
+    updated: ProjectState,
+    clipId: String,
+): Map<String, Pair<Long, Long>> =
+    updated
+        .activeComposition()
+        .clips
+        .values
+        .filter { it.clipId != clipId }
+        .mapNotNull { c ->
+            val orig = before.activeComposition().clips[c.clipId]
+            if (orig != null &&
+                (orig.timelineInUs != c.timelineInUs || orig.timelineOutUs != c.timelineOutUs)
+            ) {
+                c.clipId to (c.timelineInUs to c.timelineOutUs)
+            } else {
+                null
+            }
+        }.toMap()
+
+/**
+ * Ripple-aware trim preview mirroring [com.kinetix3d.ui.state.TimelineEditCoordinator.commitTrim]:
+ * a ripple out-trim shifts downstream peers live and outward ripple-extends are no
+ * longer blocked by the right neighbor.
+ */
+internal fun resolveTrimPreviewBounds(
+    before: ProjectState,
+    clipId: String,
+    newInUs: Long,
+    newOutUs: Long,
+    ripple: Boolean,
+): TimelineDragBounds? {
+    val origClip = before.activeComposition().clips[clipId]
+    val onlyOutChanged = origClip != null && newInUs == origClip.timelineInUs && newOutUs != origClip.timelineOutUs
+    val updated =
+        if (ripple && onlyOutChanged) {
+            ProjectEditor.rippleTrimOut(before, clipId, newOutUs)
+        } else {
+            ProjectEditor.trimClip(before, clipId, newInUs, newOutUs)
+        }
+    val target = updated.activeComposition().clips[clipId] ?: return null
+    return TimelineDragBounds(
+        startUs = target.timelineInUs,
+        endUs = target.timelineOutUs,
+        peerOverrides = changedPeerOverrides(before, updated, clipId),
+    )
+}
+
+/**
+ * Collision-honest cross-track move preview: [TimelineDragBounds.targetTrackId] is the
+ * clip's resolved track after [ProjectEditor.moveClipToTrack] (the source track when the
+ * hovered destination is occupied, the destination when it is free), so the ghost
+ * matches the commit 1:1.
+ */
+internal fun resolveMoveToTrackBounds(
+    before: ProjectState,
+    clipId: String,
+    targetTrackId: String,
+    newStartUs: Long,
+): TimelineDragBounds? {
+    val updated = ProjectEditor.moveClipToTrack(before, clipId, targetTrackId, newStartUs)
+    val target = updated.activeComposition().clips[clipId] ?: return null
+    return TimelineDragBounds(
+        startUs = target.timelineInUs,
+        endUs = target.timelineOutUs,
+        peerOverrides = changedPeerOverrides(before, updated, clipId),
+        targetTrackId = target.trackId,
     )
 }

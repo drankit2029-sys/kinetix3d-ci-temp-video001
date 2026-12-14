@@ -12,6 +12,7 @@ package com.kinetix3d.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -69,16 +70,22 @@ object BeatSnapMath {
 /**
  * Zero-recomposition beat marker overlay. Early-returns immediately when
  * [beatsUs] is empty or [durationUs] <= 0L. Pure Canvas; no gestures.
+ *
+ * [scrollPxProvider] / [viewportWidthPxProvider] are read in draw phase only so
+ * off-screen beats are culled without disturbing KinetixRecomp == 0.
  */
 @Composable
 fun BeatMarkersOverlay(
     beatsUs: List<Long>,
     durationUs: Long,
     modifier: Modifier = Modifier,
+    scrollPxProvider: () -> Float = { 0f },
+    viewportWidthPxProvider: () -> Float = { Float.MAX_VALUE },
 ) {
     if (beatsUs.isEmpty() || durationUs <= 0L) return
 
     val beatColor = LocalKinetixColors.current.semanticWarn
+    val diamondPath = remember { Path() }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -86,8 +93,11 @@ fun BeatMarkersOverlay(
 
         val diamondRadiusPx = 3f
         val diamondHalfHeightPx = 3f
+        val visibleLeft = scrollPxProvider()
+        val visibleRight = visibleLeft + viewportWidthPxProvider()
         beatsUs.forEach { beatUs ->
             val x = usToX(beatUs, w, durationUs)
+            if (x < visibleLeft - diamondRadiusPx || x > visibleRight + diamondRadiusPx) return@forEach
 
             // Crisp vertical translucent beat guide line.
             drawLine(
@@ -98,15 +108,13 @@ fun BeatMarkersOverlay(
             )
 
             // Subtle top-ruler beat diamond marker.
-            val diamond =
-                Path().apply {
-                    moveTo(x, 0f)
-                    lineTo(x + diamondRadiusPx, diamondHalfHeightPx)
-                    lineTo(x, diamondHalfHeightPx * 2f)
-                    lineTo(x - diamondRadiusPx, diamondHalfHeightPx)
-                    close()
-                }
-            drawPath(diamond, color = beatColor.copy(alpha = 0.6f))
+            diamondPath.reset()
+            diamondPath.moveTo(x, 0f)
+            diamondPath.lineTo(x + diamondRadiusPx, diamondHalfHeightPx)
+            diamondPath.lineTo(x, diamondHalfHeightPx * 2f)
+            diamondPath.lineTo(x - diamondRadiusPx, diamondHalfHeightPx)
+            diamondPath.close()
+            drawPath(diamondPath, color = beatColor.copy(alpha = 0.6f))
         }
     }
 }

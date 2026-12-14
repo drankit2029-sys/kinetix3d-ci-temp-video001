@@ -5,6 +5,7 @@
 
 package com.kinetix3d.model
 
+import kotlinx.collections.immutable.toPersistentList
 import kotlin.math.roundToLong
 
 const val MIN_CLIP_DURATION_US: Long = 100_000L
@@ -90,22 +91,53 @@ object ProjectEditor {
         val primaryLeftSourceOut = computeSplitSourceOutUs(clip, atUs) ?: return state
         val leftLinkGroup = clip.linkGroupId
         var clips = composition.clips
+        val retargetMap = mutableMapOf<String, String>()
+        val primarySplitSourceUs =
+            if (clip.reversed) {
+                (clip.sourceOutUs - (primaryLeftSourceOut - clip.sourceInUs))
+                    .coerceIn(clip.sourceInUs + 1L, clip.sourceOutUs - 1L)
+            } else {
+                primaryLeftSourceOut
+            }
         val left =
-            clip.copy(
-                timelineOutUs = atUs,
-                sourceOutUs = primaryLeftSourceOut,
-                linkGroupId = leftLinkGroup,
-            )
+            if (clip.reversed) {
+                // Reversed playback runs backward from sourceOutUs toward sourceInUs:
+                // the left (earlier) half keeps the upper source range.
+                clip.copy(
+                    timelineOutUs = atUs,
+                    sourceInUs = primarySplitSourceUs,
+                    sourceOutUs = clip.sourceOutUs,
+                    linkGroupId = leftLinkGroup,
+                )
+            } else {
+                clip.copy(
+                    timelineOutUs = atUs,
+                    sourceOutUs = primaryLeftSourceOut,
+                    linkGroupId = leftLinkGroup,
+                )
+            }
         val rightLinkGroup =
             leftLinkGroup?.let { uniqueLinkGroupId(composition, "$it-r") }
         val right =
-            clip.copy(
-                clipId = uniqueClipId(composition, clipId),
-                timelineInUs = atUs,
-                sourceInUs = primaryLeftSourceOut,
-                linkGroupId = rightLinkGroup,
-            )
+            if (clip.reversed) {
+                // The right (later) half keeps the lower source range.
+                clip.copy(
+                    clipId = uniqueClipId(composition, clipId),
+                    timelineInUs = atUs,
+                    sourceInUs = clip.sourceInUs,
+                    sourceOutUs = primarySplitSourceUs,
+                    linkGroupId = rightLinkGroup,
+                )
+            } else {
+                clip.copy(
+                    clipId = uniqueClipId(composition, clipId),
+                    timelineInUs = atUs,
+                    sourceInUs = primaryLeftSourceOut,
+                    linkGroupId = rightLinkGroup,
+                )
+            }
         clips = clips.putting(left.clipId, left).putting(right.clipId, right)
+        retargetMap[clipId] = right.clipId
         if (leftLinkGroup != null) {
             val companions =
                 composition.clips.values.filter { it.clipId != clipId && it.linkGroupId == leftLinkGroup }
@@ -116,20 +148,47 @@ object ProjectEditor {
                     spans -> {
                         val cLeftSourceOut = computeSplitSourceOutUs(c, atUs)
                         if (cLeftSourceOut != null) {
+                            val cSplitSourceUs =
+                                if (c.reversed) {
+                                    (c.sourceOutUs - (cLeftSourceOut - c.sourceInUs))
+                                        .coerceIn(c.sourceInUs + 1L, c.sourceOutUs - 1L)
+                                } else {
+                                    cLeftSourceOut
+                                }
                             val cLeft =
-                                c.copy(
-                                    timelineOutUs = atUs,
-                                    sourceOutUs = cLeftSourceOut,
-                                    linkGroupId = leftLinkGroup,
-                                )
+                                if (c.reversed) {
+                                    c.copy(
+                                        timelineOutUs = atUs,
+                                        sourceInUs = cSplitSourceUs,
+                                        sourceOutUs = c.sourceOutUs,
+                                        linkGroupId = leftLinkGroup,
+                                    )
+                                } else {
+                                    c.copy(
+                                        timelineOutUs = atUs,
+                                        sourceOutUs = cLeftSourceOut,
+                                        linkGroupId = leftLinkGroup,
+                                    )
+                                }
                             val cRight =
-                                c.copy(
-                                    clipId = uniqueClipId(composition.copy(clips = clips), c.clipId),
-                                    timelineInUs = atUs,
-                                    sourceInUs = cLeftSourceOut,
-                                    linkGroupId = rightLinkGroup,
-                                )
+                                if (c.reversed) {
+                                    c.copy(
+                                        clipId = uniqueClipId(composition.copy(clips = clips), c.clipId),
+                                        timelineInUs = atUs,
+                                        sourceInUs = c.sourceInUs,
+                                        sourceOutUs = cSplitSourceUs,
+                                        linkGroupId = rightLinkGroup,
+                                    )
+                                } else {
+                                    c.copy(
+                                        clipId = uniqueClipId(composition.copy(clips = clips), c.clipId),
+                                        timelineInUs = atUs,
+                                        sourceInUs = cLeftSourceOut,
+                                        linkGroupId = rightLinkGroup,
+                                    )
+                                }
                             clips = clips.putting(cLeft.clipId, cLeft).putting(cRight.clipId, cRight)
+                            retargetMap[c.clipId] = cRight.clipId
                         } else {
                             clips = clips.putting(c.clipId, c.copy(linkGroupId = null))
                         }
@@ -149,7 +208,13 @@ object ProjectEditor {
                 }
             }
         }
-        val updatedComposition = composition.copy(clips = clips)
+        val updatedTransitions =
+            composition.transitions
+                .map { transition ->
+                    val retargeted = retargetMap[transition.outgoingClipId]
+                    if (retargeted != null) transition.copy(outgoingClipId = retargeted) else transition
+                }.toPersistentList()
+        val updatedComposition = composition.copy(clips = clips, transitions = updatedTransitions)
         return state.copy(
             compositions = state.compositions.putting(composition.compositionId, updatedComposition),
         )
@@ -788,6 +853,132 @@ object ProjectEditor {
             }
         }
         val updatedComposition = composition.copy(clips = updatedClips)
+        return state.copy(
+            compositions = state.compositions.putting(composition.compositionId, updatedComposition),
+        )
+    }
+
+    /**
+     * Moves [clipId] (and its linked group if single-clip or compatible) to [targetTrackId] at [newStartUs].
+     * Rejects incompatible track types (e.g. VIDEO -> AUDIO) or non-existent tracks by returning [state] unchanged.
+     * Resolves collisions on [targetTrackId] using the same nearest-collision-free placement as [moveClip].
+     */
+    fun moveClipToTrack(
+        state: ProjectState,
+        clipId: String,
+        targetTrackId: String,
+        newStartUs: Long,
+    ): ProjectState {
+        val composition = state.activeComposition()
+        val clip = composition.clips[clipId] ?: return state
+        if (targetTrackId == clip.trackId) return moveClip(state, clipId, newStartUs)
+        val targetTrack = composition.trackById(targetTrackId) ?: return state
+        val sourceTrack = composition.trackById(clip.trackId) ?: return state
+        if (sourceTrack.type != targetTrack.type) return state
+        val group = linkedGroup(composition, clip)
+        val groupIds = group.map { it.clipId }.toSet()
+        val minTimelineDelta = -group.minOf { it.timelineInUs }
+        val rawDelta = (newStartUs - clip.timelineInUs).coerceAtLeast(minTimelineDelta)
+
+        fun destinationTrackIdFor(member: ClipNode): String =
+            if (member.clipId == clipId) targetTrackId else member.trackId
+
+        fun isGroupDeltaCollisionFree(delta: Long): Boolean {
+            for (m in group) {
+                val mStart = m.timelineInUs + delta
+                if (mStart < 0L) return false
+                val mEnd = m.timelineOutUs + delta
+                val destinationTrackId = destinationTrackIdFor(m)
+                for (other in composition.clips.values) {
+                    if (other.clipId in groupIds || other.trackId != destinationTrackId) continue
+                    if (other.timelineInUs < mEnd && other.timelineOutUs > mStart) return false
+                }
+            }
+            return true
+        }
+
+        val finalDelta =
+            when {
+                rawDelta == 0L -> {
+                    // Pure vertical cross-track move: still relocate when the destination is free.
+                    if (isGroupDeltaCollisionFree(0L)) 0L else return state
+                }
+
+                isGroupDeltaCollisionFree(rawDelta) -> {
+                    rawDelta
+                }
+
+                rawDelta > 0L -> {
+                    var maxRightDelta = rawDelta
+                    for (m in group) {
+                        val destinationTrackId = destinationTrackIdFor(m)
+                        val nearest =
+                            composition.clips.values
+                                .filter {
+                                    it.clipId !in groupIds && it.trackId == destinationTrackId &&
+                                        it.timelineInUs >= m.timelineOutUs
+                                }.minByOrNull { it.timelineInUs }
+                        if (nearest != null) {
+                            maxRightDelta = minOf(maxRightDelta, nearest.timelineInUs - m.timelineOutUs)
+                        }
+                    }
+                    if (maxRightDelta >= 0L && isGroupDeltaCollisionFree(maxRightDelta)) {
+                        maxRightDelta
+                    } else {
+                        return state
+                    }
+                }
+
+                else -> {
+                    var maxLeftDelta = rawDelta
+                    for (m in group) {
+                        val destinationTrackId = destinationTrackIdFor(m)
+                        val nearest =
+                            composition.clips.values
+                                .filter {
+                                    it.clipId !in groupIds && it.trackId == destinationTrackId &&
+                                        it.timelineOutUs <= m.timelineInUs
+                                }.maxByOrNull { it.timelineOutUs }
+                        if (nearest != null) {
+                            maxLeftDelta = maxOf(maxLeftDelta, nearest.timelineOutUs - m.timelineInUs)
+                        }
+                    }
+                    if (maxLeftDelta <= 0L && isGroupDeltaCollisionFree(maxLeftDelta)) {
+                        maxLeftDelta
+                    } else {
+                        return state
+                    }
+                }
+            }
+
+        var updatedClips = composition.clips
+        for (m in group) {
+            val movedStart = m.timelineInUs + finalDelta
+            updatedClips =
+                updatedClips.putting(
+                    m.clipId,
+                    m.copy(
+                        trackId = destinationTrackIdFor(m),
+                        timelineInUs = movedStart,
+                        timelineOutUs = movedStart + m.durationUs,
+                    ),
+                )
+        }
+        val updatedTransitions =
+            composition.transitions
+                .filterNot { transition ->
+                    val referencesMovedClip =
+                        transition.outgoingClipId == clipId || transition.incomingClipId == clipId
+                    if (!referencesMovedClip) {
+                        false
+                    } else {
+                        val outgoingTrack = updatedClips[transition.outgoingClipId]?.trackId
+                        val incomingTrack = updatedClips[transition.incomingClipId]?.trackId
+                        outgoingTrack == null || incomingTrack == null || outgoingTrack != incomingTrack
+                    }
+                }.toPersistentList()
+        val updatedComposition =
+            composition.copy(clips = updatedClips, transitions = updatedTransitions)
         return state.copy(
             compositions = state.compositions.putting(composition.compositionId, updatedComposition),
         )

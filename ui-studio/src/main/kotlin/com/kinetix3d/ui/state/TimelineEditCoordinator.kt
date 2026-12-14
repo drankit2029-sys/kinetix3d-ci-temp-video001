@@ -137,8 +137,7 @@ class TimelineEditCoordinator(
             val sorted = trackClips.sortedBy { it.timelineInUs }
             for (i in sorted.indices) {
                 for (j in i + 1 until sorted.size) {
-                    if (sorted[i].timelineOutUs > sorted[j].timelineOutUs &&
-                        sorted[j].timelineInUs < sorted[i].timelineOutUs &&
+                    if (sorted[j].timelineInUs < sorted[i].timelineOutUs &&
                         sorted[i].timelineInUs < sorted[j].timelineOutUs
                     ) {
                         count++
@@ -173,8 +172,14 @@ class TimelineEditCoordinator(
     fun commitMove(
         clipId: String,
         newStartUs: Long,
+        targetTrackId: String? = null,
     ) {
-        val updated = ProjectEditor.moveClip(demoState, clipId, newStartUs)
+        val updated =
+            if (targetTrackId != null) {
+                ProjectEditor.moveClipToTrack(demoState, clipId, targetTrackId, newStartUs)
+            } else {
+                ProjectEditor.moveClip(demoState, clipId, newStartUs)
+            }
         if (updated == demoState) return
         applyEdit(updated)
         onPersist(updated, "moved")
@@ -233,8 +238,14 @@ class TimelineEditCoordinator(
         redoStack.add(TimelineUndoEntry(demoState, clipDuckingByClipIdState.value))
         demoState = previous.state
         clipDuckingByClipIdState.value = previous.duckingByClipId
-        selectedClipIdState.value?.let { lastUndoRedoSelectedClipId = it }
-        selectedClipIdState.value = null
+        val currentSel = selectedClipIdState.value
+        currentSel?.let { lastUndoRedoSelectedClipId = it }
+        selectedClipIdState.value =
+            if (currentSel != null && currentSel in previous.state.activeComposition().clips) {
+                currentSel
+            } else {
+                null
+            }
         onPersist(previous.state, "undo saved")
         onUndoRedo(previous.state)
     }
@@ -246,8 +257,14 @@ class TimelineEditCoordinator(
         undoStack.add(TimelineUndoEntry(demoState, clipDuckingByClipIdState.value))
         demoState = next.state
         clipDuckingByClipIdState.value = next.duckingByClipId
-        selectedClipIdState.value?.let { lastUndoRedoSelectedClipId = it }
-        selectedClipIdState.value = null
+        val currentSel = selectedClipIdState.value
+        currentSel?.let { lastUndoRedoSelectedClipId = it }
+        selectedClipIdState.value =
+            if (currentSel != null && currentSel in next.state.activeComposition().clips) {
+                currentSel
+            } else {
+                null
+            }
         onPersist(next.state, "redo saved")
         onUndoRedo(next.state)
     }

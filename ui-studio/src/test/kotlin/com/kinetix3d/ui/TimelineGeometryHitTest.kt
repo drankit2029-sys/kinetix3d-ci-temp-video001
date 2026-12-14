@@ -1,9 +1,11 @@
 package com.kinetix3d.ui
 
 import androidx.compose.ui.graphics.Color
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class TimelineGeometryHitTest {
     private fun projectWithClip(durationUs: Long): TimelineProjectUi =
@@ -106,5 +108,103 @@ class TimelineGeometryHitTest {
         assertEquals(16_666L, frameDurationUs(60.0))
         assertEquals(1_000_000L, frameDurationUs(0.0))
         assertEquals(1_000_000L, frameDurationUs(Double.NaN))
+    }
+
+    @Test
+    fun hitTestClipEdgeFallsThroughToUnselectedClipOnSameTrack() {
+        val project =
+            TimelineProjectUi(
+                name = "Test",
+                durationUs = 10_000_000L,
+                tracks =
+                    listOf(
+                        TimelineTrackUi(
+                            "V1",
+                            "VIDEO",
+                            listOf(
+                                TimelineClipUi("a", "A", 0L, 4_000_000L, Color.Blue),
+                                TimelineClipUi("b", "B", 6_000_000L, 3_000_000L, Color.Red),
+                            ),
+                        ),
+                    ),
+            )
+        // Selected b spans 600..900px; x=395 sits in a's END window, outside b's.
+        val hit =
+            hitTestClipEdge(
+                x = 395f,
+                y = 10f,
+                project = project,
+                widthPx = 1000f,
+                rulerPx = 0f,
+                trackPx = 44f,
+                durationUs = 10_000_000L,
+                edgeHitPx = 24f,
+                selectedClipId = "b",
+                outerEdgeHitPx = 20f,
+            )
+        assertEquals("a", hit?.clip?.id)
+        assertEquals(ClipEdge.END, hit?.edge)
+    }
+
+    @Test
+    fun hitTestClipEdgeFallsThroughToUnselectedClipOnDifferentTrack() {
+        val project =
+            TimelineProjectUi(
+                name = "Test",
+                durationUs = 10_000_000L,
+                tracks =
+                    listOf(
+                        TimelineTrackUi("V1", "VIDEO", listOf(TimelineClipUi("a", "A", 0L, 4_000_000L, Color.Blue))),
+                        TimelineTrackUi("V2", "VIDEO", listOf(TimelineClipUi("b", "B", 0L, 4_000_000L, Color.Red))),
+                    ),
+            )
+        // Selected a lives on V1; the touch lands on V2's clip end edge (y=50).
+        val hit =
+            hitTestClipEdge(
+                x = 395f,
+                y = 50f,
+                project = project,
+                widthPx = 1000f,
+                rulerPx = 0f,
+                trackPx = 44f,
+                durationUs = 10_000_000L,
+                edgeHitPx = 24f,
+                selectedClipId = "a",
+                outerEdgeHitPx = 20f,
+            )
+        assertEquals("b", hit?.clip?.id)
+        assertEquals(ClipEdge.END, hit?.edge)
+    }
+
+    @Test
+    fun usToXNonIntegerDurationAlignsSecondTicksAccurately() {
+        val width = 1000f
+        val duration = 10_500_000L
+        assertEquals(500f, usToX(5_250_000L, width, duration), 1e-3f)
+        assertEquals(1_000_000.0.toFloat() / 10_500.0f, usToX(1_000_000L, width, duration), 1e-3f)
+        // The legacy integer-second formula (1/10 * width) drifts by ~5px here.
+        assertTrue(abs(usToX(1_000_000L, width, duration) - 100f) > 4f)
+    }
+
+    @Test
+    fun resolveTrackAtYReturnsCorrectTrackOrNull() {
+        val project =
+            TimelineProjectUi(
+                name = "Test",
+                durationUs = 10_000_000L,
+                tracks =
+                    listOf(
+                        TimelineTrackUi("V1", "VIDEO", emptyList()),
+                        TimelineTrackUi("V2", "VIDEO", emptyList()),
+                        TimelineTrackUi("A1", "AUDIO", emptyList()),
+                    ),
+            )
+        assertEquals("V1", resolveTrackAtY(10f, project, rulerPx = 0f, trackPx = 44f)?.trackId)
+        assertEquals("V2", resolveTrackAtY(54f, project, rulerPx = 0f, trackPx = 44f)?.trackId)
+        assertEquals("A1", resolveTrackAtY(100f, project, rulerPx = 0f, trackPx = 44f)?.trackId)
+        assertNull(resolveTrackAtY(200f, project, rulerPx = 0f, trackPx = 44f))
+        assertNull(resolveTrackAtY(-1f, project, rulerPx = 0f, trackPx = 44f))
+        assertNull(resolveTrackAtY(10f, project, rulerPx = 20f, trackPx = 44f))
+        assertNull(resolveTrackAtY(10f, project, rulerPx = 0f, trackPx = 0f))
     }
 }

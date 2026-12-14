@@ -21,16 +21,21 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -117,6 +122,12 @@ fun BoxScope.ViewerSplitOverlay(
     val fractionState = remember { mutableFloatStateOf(clampSplitFraction(initialFraction)) }
     val onSplitFractionChangedState = rememberUpdatedState(onSplitFractionChanged)
     val handlePx = with(density) { SPLIT_HANDLE_SIZE.toPx() }
+    var isDragging by remember { mutableStateOf(false) }
+    LaunchedEffect(initialFraction) {
+        if (!isDragging) {
+            fractionState.floatValue = clampSplitFraction(initialFraction)
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier.matchParentSize(),
@@ -147,7 +158,7 @@ fun BoxScope.ViewerSplitOverlay(
         ObsidianPillBadge(text = aLabel, modifier = Modifier.align(Alignment.TopStart).padding(8.dp))
         ObsidianPillBadge(text = bLabel, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp))
 
-        // >=44.dp draggable center handle; offset read in layout only
+        // >=44.dp full-height draggable hit strip centered on the wipe line; offset read in layout only
         Box(
             modifier =
                 Modifier
@@ -158,12 +169,14 @@ fun BoxScope.ViewerSplitOverlay(
                             // Alignment.CenterStart already centers vertically; no extra y offset (fix double vertical offset).
                             y = 0,
                         )
-                    }.size(SPLIT_HANDLE_SIZE)
-                    .background(
-                        LocalKinetixColors.current.surfaceChrome.copy(alpha = 0.9f),
-                        RoundedCornerShape(StudioShapeTokens.radiusPill),
-                    ).pointerInput(widthPx) {
-                        detectDragGestures { change, dragAmount ->
+                    }.width(SPLIT_HANDLE_SIZE)
+                    .fillMaxHeight()
+                    .pointerInput(widthPx) {
+                        detectDragGestures(
+                            onDragStart = { isDragging = true },
+                            onDragEnd = { isDragging = false },
+                            onDragCancel = { isDragging = false },
+                        ) { change, dragAmount ->
                             change.consume()
                             val current = fractionState.value
                             val next = computeSplitFraction(current * widthPx + dragAmount.x, widthPx)
@@ -174,22 +187,33 @@ fun BoxScope.ViewerSplitOverlay(
             contentAlignment = Alignment.Center,
         ) {
             val handleColors = LocalKinetixColors.current
-            Canvas(modifier = Modifier.size(SPLIT_HANDLE_SIZE)) {
-                drawLine(
-                    color = handleColors.accentPrimary,
-                    start = Offset(size.width / 2f - 6f, size.height / 2f),
-                    end = Offset(size.width / 2f + 6f, size.height / 2f),
-                    strokeWidth = 3f,
-                )
-                drawCircle(
-                    color = handleColors.accentPrimary,
-                    radius = 5f,
-                    center =
-                        Offset(
-                            size.width / 2f,
-                            size.height / 2f,
+            Box(
+                modifier =
+                    Modifier
+                        .size(SPLIT_HANDLE_SIZE)
+                        .background(
+                            handleColors.surfaceChrome.copy(alpha = 0.9f),
+                            RoundedCornerShape(StudioShapeTokens.radiusPill),
                         ),
-                )
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.size(SPLIT_HANDLE_SIZE)) {
+                    drawLine(
+                        color = handleColors.accentPrimary,
+                        start = Offset(size.width / 2f - 6f, size.height / 2f),
+                        end = Offset(size.width / 2f + 6f, size.height / 2f),
+                        strokeWidth = 3f,
+                    )
+                    drawCircle(
+                        color = handleColors.accentPrimary,
+                        radius = 5f,
+                        center =
+                            Offset(
+                                size.width / 2f,
+                                size.height / 2f,
+                            ),
+                    )
+                }
             }
         }
     }

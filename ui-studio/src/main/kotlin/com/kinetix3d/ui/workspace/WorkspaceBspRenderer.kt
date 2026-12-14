@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -46,6 +47,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -67,6 +69,22 @@ import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioMotionSpec
 import java.util.Locale
 import kotlin.math.roundToInt
+
+/**
+ * Converts a sash drag delta in px into a split-ratio delta using the parent
+ * split container's axis pixel size. Non-finite inputs return 0f; tiny/zero
+ * containers clamp the available track to 1px to avoid divide-by-zero or
+ * sign flips.
+ */
+internal fun computeBspSashRatioDelta(
+    deltaPx: Float,
+    containerAxisPx: Float,
+    sashTouchPx: Float,
+): Float {
+    if (!deltaPx.isFinite() || !containerAxisPx.isFinite() || !sashTouchPx.isFinite()) return 0f
+    val available = (containerAxisPx - sashTouchPx).coerceAtLeast(1f)
+    return deltaPx / available
+}
 
 /**
  * Renders the active BSP tree. Reads [WorkspaceBspController.rootState] and the
@@ -124,11 +142,22 @@ private fun BspNode(
         }
 
         is WorkspaceBspNode.Split -> {
+            var containerAxisPx by remember(node.splitId, node.axis) { mutableFloatStateOf(0f) }
             BspSplitLayout(
                 split = node,
                 controller = controller,
                 containerSizeDp = containerSizeDp,
-                modifier = Modifier.fillMaxSize(),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .onSizeChanged { sz ->
+                            containerAxisPx =
+                                if (node.axis == BspSplitAxis.HORIZONTAL) {
+                                    sz.width.toFloat()
+                                } else {
+                                    sz.height.toFloat()
+                                }
+                        },
                 first = {
                     BspNode(node.first, controller, formFactor, containerSizeDp, paneContent)
                 },
@@ -138,6 +167,7 @@ private fun BspNode(
                         controller = controller,
                         formFactor = formFactor,
                         containerSizeDp = containerSizeDp,
+                        containerAxisPx = containerAxisPx,
                     )
                 },
                 second = {
@@ -219,6 +249,7 @@ private fun BspSashHandle(
     controller: WorkspaceBspController,
     formFactor: WorkspaceFormFactor,
     containerSizeDp: BspSizeDp,
+    containerAxisPx: Float,
 ) {
     val colors = LocalKinetixColors.current
     val horizontal = split.axis == BspSplitAxis.HORIZONTAL
@@ -237,6 +268,7 @@ private fun BspSashHandle(
     var lastTelemetry by remember { mutableStateOf("") }
     val currentController by rememberUpdatedState(controller)
     val currentContainerSize by rememberUpdatedState(containerSizeDp)
+    val currentContainerAxisPx by rememberUpdatedState(containerAxisPx)
     val sashModifier =
         if (horizontal) {
             Modifier.width(BSP_SASH_TOUCH_DP.dp).fillMaxHeight()
@@ -328,15 +360,17 @@ private fun BspSashHandle(
                             }
                             if (dragStarted) {
                                 change.consume()
-                                val axisPx =
-                                    if (horizontal) size.width.toFloat() else size.height.toFloat()
-                                val available = (axisPx - BSP_SASH_TOUCH_DP.dp.toPx()).coerceAtLeast(1f)
+                                val deltaPx = if (horizontal) delta.x else delta.y
+                                val ratioDelta =
+                                    computeBspSashRatioDelta(
+                                        deltaPx = deltaPx,
+                                        containerAxisPx = currentContainerAxisPx,
+                                        sashTouchPx = BSP_SASH_TOUCH_DP.dp.toPx(),
+                                    )
                                 val current =
                                     currentController
                                         .sashRatioState(split.splitId, split.ratio)
                                         .floatValue
-                                val ratioDelta =
-                                    if (horizontal) delta.x / available else delta.y / available
                                 currentController.updateLiveSashRatio(
                                     split.splitId,
                                     current + ratioDelta,

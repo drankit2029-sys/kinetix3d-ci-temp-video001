@@ -19,6 +19,15 @@ import com.kinetix3d.media.TimelineAudioPlayback
 import com.kinetix3d.model.ProjectState
 import com.kinetix3d.render.playback.PlaybackClock
 
+/**
+ * Centralized EOF rewind: starting playback at or past the timeline end restarts
+ * from 0 so audio/clock never stall at durationUs; negatives clamp to 0.
+ */
+internal fun resolvePlaybackStartUs(
+    currentPlayheadUs: Long,
+    durationUs: Long,
+): Long = if (durationUs > 0L && currentPlayheadUs >= durationUs) 0L else currentPlayheadUs.coerceAtLeast(0L)
+
 @Stable
 class PlaybackCoordinator(
     /** Non-delegated hot playhead state (only read in leaf scopes). */
@@ -76,6 +85,20 @@ class PlaybackCoordinator(
         playheadUsState.longValue = ptsUs
         clock.seekTo(ptsUs, System.nanoTime())
     }
+
+    /**
+     * Centralized transport toggle (timeline transport, hardware Spacebar/L):
+     * rewinds the playhead to 0 before isPlaying becomes true when starting at
+     * or past the timeline end, so audio sync never starts at durationUs.
+     */
+    fun setPlaying(playing: Boolean) {
+        if (playing && clock.durationUs > 0L && playheadUsState.longValue >= clock.durationUs) {
+            onPlayheadChange(0L)
+        }
+        isPlayingState.value = playing
+    }
+
+    fun togglePlayback() = setPlaying(!isPlayingState.value)
 
     /** Audio-master position (absolute timeline us) or null when silent. */
     fun audioPositionUs(audioPlayback: AudioPlayback?): Long? =
@@ -154,7 +177,7 @@ class PlaybackCoordinator(
     ) {
         val playback = audioPlaybackState.value
         if (playing) {
-            playback?.start(playheadUs)
+            playback?.start(resolvePlaybackStartUs(playheadUs, clock.durationUs))
             playback?.setVolume(if (muted) 0f else 1f)
         } else {
             playback?.stop()
@@ -176,7 +199,8 @@ class PlaybackCoordinator(
             return
         }
         val startNanos = System.nanoTime()
-        clock.seekTo(playheadUs(), startNanos)
+        val startUs = resolvePlaybackStartUs(playheadUs(), clock.durationUs)
+        clock.seekTo(startUs, startNanos)
         clock.play(startNanos)
         while (isPlaying()) {
             androidx.compose.runtime.withFrameNanos { frameNanos ->
