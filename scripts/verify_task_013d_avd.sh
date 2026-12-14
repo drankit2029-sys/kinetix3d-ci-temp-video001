@@ -92,6 +92,61 @@ EOF
 }
 
 
+# Decide whether a track header is fully inside the scrollable tracks row viewport.
+# Prints "visible", "norow", or "swipe <x> <y_from> <y_to>" for a vertical scroll.
+# A header absent from the hierarchy is normally an off-screen LazyColumn item, so it
+# plans a scroll too instead of giving up.
+header_visibility_plan() {
+  local xml_file="$1" row_id="$2" header_id="$3"
+  python3 - "$xml_file" "$row_id" "$header_id" << 'EOF'
+import re, sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+row = hdr = None
+def bounds(n):
+    m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.attrib.get("bounds", ""))
+    return tuple(map(int, m.groups())) if m else None
+for n in root.iter("node"):
+    rid = n.attrib.get("resource-id")
+    if rid == sys.argv[2]:
+        row = bounds(n)
+    elif rid == sys.argv[3]:
+        hdr = bounds(n)
+if row is None:
+    print("norow")
+    sys.exit(0)
+if hdr is not None and hdr[1] >= row[1] and hdr[3] <= row[3]:
+    print("visible")
+    sys.exit(0)
+# Non-interactive x: the row's left gutter, clear of clip lanes and header menus.
+sx = row[0] + 40
+sy_from = row[1] + (row[3] - row[1]) * 80 // 100
+sy_to = row[1] + (row[3] - row[1]) * 45 // 100
+print(f"swipe {sx} {sy_from} {sy_to}")
+EOF
+}
+
+
+ensure_header_fully_visible() {
+  local xml_file="$1" row_id="$2" header_id="$3"
+  local attempt plan
+  for attempt in 0 1 2 3 4 5 6; do
+    plan="$(header_visibility_plan "$xml_file" "$row_id" "$header_id")"
+    case "$plan" in
+      visible) return 0 ;;
+      swipe\ *)
+        [ "$attempt" -eq 6 ] && return 1
+        read -r _ sx sy_from sy_to <<< "$plan"
+        adb -s "$SERIAL" shell input swipe "$sx" "$sy_from" "$sx" "$sy_to" 250
+        sleep 0.5
+        dump_ui "$xml_file"
+        ;;
+      *) return 1 ;;
+    esac
+  done
+  return 1
+}
+
+
 read_text_by_rid() {
   local xml_file="$1" target_rid="$2"
   python3 - "$xml_file" "$target_rid" << 'EOF'
@@ -484,56 +539,20 @@ assert_rid_present "$OUT_DIR/node_studio.xml" "node_studio_canvas"
 
 # Lock selected clip's track via TASK-013C Phone Portrait track_header_ DropdownMenu ("Lock Track") and verify guarded mutation feedback.
 # On clean pm clear launch, emptyProjectState() starts with [V1, A1] and kinetix_debug_select_first_clip appends the Text clip onto V2 ([V1, A1, V2]).
-# Scroll timeline_tracks_row vertically (up to 3 swipes) so track_header_V2 is fully visible above contextual_clip_bar, falling back to track_header_V1 only if V2 does not exist.
+# Scroll timeline_tracks_row until track_header_V2 is FULLY inside the row viewport before tapping: a header clipped
+# below the row still yields a center point outside the viewport, so the tap would never open the DropdownMenu.
 adb -s "$SERIAL" shell am start -W -n "$ACTIVITY" --ez kinetix_bsp_reset true --ez kinetix_debug_select_first_clip true
 sleep 2
 dump_ui "$OUT_DIR/lock_pre.xml"
 target_track_xy=""
-for _ in 1 2 3 4; do
-  target_track_xy="$(python3 - "$OUT_DIR/lock_pre.xml" << 'PYEOF'
-import re, sys, xml.etree.ElementTree as ET
-root = ET.parse(sys.argv[1]).getroot()
-ctx_top = None
-for n in root.iter("node"):
-    if n.attrib.get("resource-id") == "contextual_clip_bar":
-        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.attrib.get("bounds", ""))
-        if m:
-            ctx_top = int(m.group(2))
-            break
-v_headers = []
-for n in root.iter("node"):
-    rid = n.attrib.get("resource-id", "")
-    if rid.startswith("track_header_V") and n.attrib.get("visible-to-user", "true") == "true":
-        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.attrib.get("bounds", ""))
-        if m:
-            x1, y1, x2, y2 = map(int, m.groups())
-            if x2 - x1 >= 24 and y2 - y1 >= 24 and (ctx_top is None or y2 <= ctx_top):
-                v_headers.append((rid, (x1 + x2) // 2, (y1 + y2) // 2))
-v2 = [h for h in v_headers if h[0] == "track_header_V2"]
-if v2:
-    print(f"{v2[0][1]} {v2[0][2]}")
-PYEOF
-)"
-  [ -n "$target_track_xy" ] && break
-  tracks_bounds="$(find_bounds_by_rid_exact "$OUT_DIR/lock_pre.xml" "timeline_tracks_row" || true)"
-  if [ -n "$tracks_bounds" ]; then
-    read -r tx1 ty1 tx2 ty2 <<< "$tracks_bounds"
-    adb -s "$SERIAL" shell input swipe "$(( (tx1 + tx2) / 2 ))" "$(( ty1 + (ty2 - ty1) * 4 / 5 ))" "$(( (tx1 + tx2) / 2 ))" "$(( ty1 + (ty2 - ty1) / 4 ))" 250
-    sleep 1
-    dump_ui "$OUT_DIR/lock_pre.xml"
-  else
-    break
-  fi
-done
-if [ -z "$target_track_xy" ]; then
-  header_bounds="$(find_bounds_by_rid_exact "$OUT_DIR/lock_pre.xml" "track_header_V1" || find_bounds_by_rid_prefix "$OUT_DIR/lock_pre.xml" "track_header_")"
-  read -r hx1 hy1 hx2 hy2 <<< "$header_bounds"
-  target_track_xy="$(( (hx1 + hx2) / 2 )) $(( (hy1 + hy2) / 2 ))"
+if ensure_header_fully_visible "$OUT_DIR/lock_pre.xml" "timeline_tracks_row" "track_header_V2"; then
+  target_track_xy="$(find_center_by_attr "$OUT_DIR/lock_pre.xml" "resource-id" "track_header_V2" || true)"
 fi
+test -n "$target_track_xy" || { echo "FAIL: track_header_V2 not tappable after scroll" >&2; exit 1; }
 adb -s "$SERIAL" shell input tap "${target_track_xy%% *}" "${target_track_xy##* }"
 sleep 1
 dump_ui "$OUT_DIR/track_menu.xml"
-lock_item_xy="$(find_center_by_attr "$OUT_DIR/track_menu.xml" "text" "Lock Track")"
+lock_item_xy="$(find_center_by_attr "$OUT_DIR/track_menu.xml" "text" "Lock Track" || true)"
 test -n "$lock_item_xy" || { echo "FAIL: 'Lock Track' menu item missing in track_header_ DropdownMenu" >&2; exit 1; }
 adb -s "$SERIAL" shell input tap "${lock_item_xy%% *}" "${lock_item_xy##* }"
 sleep 1
