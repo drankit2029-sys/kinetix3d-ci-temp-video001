@@ -40,7 +40,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.evaluator.SpringConfig
@@ -150,6 +154,43 @@ fun DualModeGraphEditor(
         val rulerHeight = if (isCompactLandscape) 32.dp else 44.dp
         val canvasHeight = if (compactHeight) 80.dp else 140.dp
         val rootPadding = if (compactHeight) 6.dp else 12.dp
+        // D-18 filter + parameter strip. Hoisted above the canvas in short panes so
+        // the chip row never clips against the pane's bottom edge / gesture inset.
+        val paramStrip: @Composable () -> Unit = {
+            if (currentMode == GraphEditorMode.VALUE && (paramOptions.isNotEmpty() || keyframedOnly)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onToggleKeyframedOnly != null) {
+                        EasingChip(
+                            label = if (keyframedOnly) "Keyframed Only" else "All Keyframes",
+                            selected = keyframedOnly,
+                            onClick = onToggleKeyframedOnly,
+                            modifier =
+                                Modifier.semantics {
+                                    testTag = "curve_keyframed_filter_chip"
+                                    text = AnnotatedString(if (keyframedOnly) "Keyframed Only" else "All Keyframes")
+                                    contentDescription = if (keyframedOnly) "Keyframed Only" else "All Keyframes"
+                                    selected = keyframedOnly
+                                },
+                        )
+                    }
+                    paramOptions.forEach { target ->
+                        EasingChip(
+                            label = CurveGraphBinding.formatParamChipLabel(target),
+                            selected =
+                                selectedParam != null &&
+                                    selectedParam.kind == target.kind &&
+                                    selectedParam.nodeId == target.nodeId &&
+                                    selectedParam.paramKey == target.paramKey,
+                            onClick = { onSelectParam(target) },
+                        )
+                    }
+                }
+            }
+        }
         Column(
             modifier =
                 Modifier
@@ -235,6 +276,8 @@ fun DualModeGraphEditor(
                 }
             }
 
+            if (compactHeight) paramStrip()
+
             // Keyframe nav bar (leaf derivedStateOf isolation)
             GraphKeyframeNavLeaf(
                 curve = curve,
@@ -299,33 +342,7 @@ fun DualModeGraphEditor(
 
             // parameter selector strip (VALUE mode): choose which real
             // ParamChannel curve this editor binds to.
-            if (currentMode == GraphEditorMode.VALUE && (paramOptions.isNotEmpty() || keyframedOnly)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (onToggleKeyframedOnly != null) {
-                        EasingChip(
-                            label = if (keyframedOnly) "Keyframed Only" else "All Keyframes",
-                            selected = keyframedOnly,
-                            onClick = onToggleKeyframedOnly,
-                            modifier = Modifier.testTag("curve_keyframed_filter_chip"),
-                        )
-                    }
-                    paramOptions.forEach { target ->
-                        EasingChip(
-                            label = CurveGraphBinding.formatParamChipLabel(target),
-                            selected =
-                                selectedParam != null &&
-                                    selectedParam.kind == target.kind &&
-                                    selectedParam.nodeId == target.nodeId &&
-                                    selectedParam.paramKey == target.paramKey,
-                            onClick = { onSelectParam(target) },
-                        )
-                    }
-                }
-            }
+            if (!compactHeight) paramStrip()
 
             if (!emptyMessage.isNullOrBlank()) {
                 Text(
