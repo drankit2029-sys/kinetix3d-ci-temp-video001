@@ -18,13 +18,17 @@ import com.kinetix3d.model.NodeGraphTopologyHelper
 import com.kinetix3d.model.NodeInput
 import com.kinetix3d.model.NodeSchemaIds
 import com.kinetix3d.model.OperatorSearchIndex
+import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.ParamChannel
 import com.kinetix3d.model.ParamSpec
 import com.kinetix3d.model.Stage3DAndSimSchemas
 import com.kinetix3d.model.TransientMutationManager
 import com.kinetix3d.model.Vec2
+import com.kinetix3d.render.glsl.GlslSandboxValidator
+import com.kinetix3d.render.glsl.GlslValidationResult
 import com.kinetix3d.ui.GlslCompileErrorUi
 import com.kinetix3d.ui.Stage3DCamera
+import com.kinetix3d.ui.Stage3DViewportMath
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentMap
 import kotlin.math.abs
@@ -276,11 +280,11 @@ class NodeGraphCoordinator(
         for (spec in schema.params) {
             when (spec) {
                 is ParamSpec.FloatParam -> {
-                    defaults[spec.key] = ParamChannel.constant(spec.default)
+                    defaults[spec.key] = ParamChannel.constant(spec.default.safeParamDefault())
                 }
 
                 is ParamSpec.IntParam -> {
-                    defaults[spec.key] = ParamChannel.constant(spec.default.toFloat())
+                    defaults[spec.key] = ParamChannel.constant(spec.default.toFloat().safeParamDefault())
                 }
 
                 is ParamSpec.BoolParam -> {
@@ -288,20 +292,22 @@ class NodeGraphCoordinator(
                 }
 
                 is ParamSpec.Vec2Param -> {
-                    defaults[spec.key] = ParamChannel.constant(spec.defaultX, spec.defaultY)
+                    defaults[spec.key] =
+                        ParamChannel.constant(spec.defaultX.safeParamDefault(), spec.defaultY.safeParamDefault())
                 }
 
                 is ParamSpec.Vec3Param -> {
-                    defaults[spec.key] = ParamChannel.constant(spec.defaultX, spec.defaultY)
-                    defaults["${spec.key}.z"] = ParamChannel.constant(spec.defaultZ)
+                    defaults[spec.key] =
+                        ParamChannel.constant(spec.defaultX.safeParamDefault(), spec.defaultY.safeParamDefault())
+                    defaults["${spec.key}.z"] = ParamChannel.constant(spec.defaultZ.safeParamDefault())
                 }
 
                 is ParamSpec.Color4fParam -> {
-                    defaults["${spec.key}.r"] = ParamChannel.constant(spec.defaultR)
-                    defaults["${spec.key}.g"] = ParamChannel.constant(spec.defaultG)
-                    defaults["${spec.key}.b"] = ParamChannel.constant(spec.defaultB)
-                    defaults["${spec.key}.a"] = ParamChannel.constant(spec.defaultA)
-                    defaults[spec.key] = ParamChannel.constant(spec.defaultR)
+                    defaults["${spec.key}.r"] = ParamChannel.constant(spec.defaultR.safeParamDefault())
+                    defaults["${spec.key}.g"] = ParamChannel.constant(spec.defaultG.safeParamDefault())
+                    defaults["${spec.key}.b"] = ParamChannel.constant(spec.defaultB.safeParamDefault())
+                    defaults["${spec.key}.a"] = ParamChannel.constant(spec.defaultA.safeParamDefault())
+                    defaults[spec.key] = ParamChannel.constant(spec.defaultR.safeParamDefault())
                 }
 
                 is ParamSpec.QuaternionParam,
@@ -311,8 +317,12 @@ class NodeGraphCoordinator(
                 }
             }
         }
+        if (defaults.isEmpty()) return
         updateNodeParams(effective, nodeId, defaults)
     }
+
+    /** Non-finite schema defaults must never leak NaN/Infinity into committed params. */
+    private fun Float.safeParamDefault(): Float = if (isFinite()) this else 0f
 
     /**
      * Toggle a keyframe on [paramKey] at [timeUs]: removes the nearest keyframe
@@ -360,6 +370,35 @@ class NodeGraphCoordinator(
                 }
             g.copy(nodes = g.nodes.put(nodeId, node.copy(params = node.params.put(paramKey, updatedChannel))))
         }
+    }
+
+    /**
+     * Slider commit that never destroys an existing keyframe curve: with a curve
+     * present the nearest keyframe (±1 frame) is updated or a new one inserted in
+     * time order; otherwise a constant channel is written. Scalar commits pass
+     * [newValueY] = null and keep the channel's existing Y component; Vec2/Vec3
+     * Y commits pass the new Y while X and the curve stay intact.
+     */
+    fun updateChannelPreservingCurve(
+        existing: ParamChannel?,
+        newValue: Float,
+        clipLocalTimeUs: Long,
+        newValueY: Float? = null,
+    ): ParamChannel {
+        val valueY = newValueY ?: existing?.valueY ?: 0f
+        val base = existing ?: return ParamChannel(value = newValue, valueY = valueY)
+        val curve =
+            base.curve
+                ?: return ParamChannel(value = newValue, valueY = valueY, expression = base.expression)
+        val safeTime = clipLocalTimeUs.coerceAtLeast(0L)
+        val nearIndex = curve.keyframes.indexOfFirst { abs(it.timeUs - safeTime) <= KEYFRAME_SNAP_TOLERANCE_US }
+        val keyframes =
+            if (nearIndex >= 0) {
+                curve.keyframes.toMutableList().also { it[nearIndex] = it[nearIndex].copy(value = newValue) }
+            } else {
+                (curve.keyframes + Keyframe(safeTime, newValue)).sortedBy { it.timeUs }
+            }
+        return base.copy(value = newValue, valueY = valueY, curve = curve.copy(keyframes = keyframes))
     }
 
     /** Move [nodeId] one step in the linear effect chain (-1 up, +1 down). */
@@ -466,9 +505,35 @@ class NodeGraphCoordinator(
         glslCompileErrorState.value = null
     }
 
+    /**
+     * Resets ONLY the Stage3D camera channels (orbitYaw / orbitPitch / dolly / fov)
+     * to their canonical rest pose and clears their pending transient drag
+     * overrides. PBR lights, IBL, WBOIT and every other node/param survive
+     * untouched so callers can commit the returned graph as one Undo entry.
+     */
+    fun resetStage3dCameraOnly(effective: NodeGraph): NodeGraph {
+        val stage =
+            effective.nodes.values.firstOrNull { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
+                ?: return effective
+        CAMERA_CHANNEL_KEYS.forEach { transientMutationManager.clear(OverrideKey(stage.nodeId, it)) }
+        val params =
+            stage.params
+                .put("orbitYaw", ParamChannel.constant(0f))
+                .put("orbitPitch", ParamChannel.constant(0f))
+                .put("dolly", ParamChannel.constant(1f))
+                .put("fov", ParamChannel.constant(Stage3DViewportMath.DEFAULT_FOV_DEG))
+        return effective.copy(nodes = effective.nodes.put(stage.nodeId, stage.copy(params = params)))
+    }
+
+    /** True when [src] passes the canonical GLSL sandbox validator. */
+    fun isGlslValid(src: String): Boolean = GlslSandboxValidator.validate(src) is GlslValidationResult.Valid
+
     companion object {
         /** Keyframe toggle snap tolerance (±1 frame @ 60fps). */
         const val KEYFRAME_SNAP_TOLERANCE_US: Long = 16_667L
+
+        /** Stage3D camera channels owned by [resetStage3dCameraOnly]. */
+        private val CAMERA_CHANNEL_KEYS: Set<String> = setOf("orbitYaw", "orbitPitch", "dolly", "fov")
 
         /** Default live-GLSL snippet (the validator wraps it in the ES 3.0 quad contract). */
         const val DEFAULT_GLSL_SNIPPET: String = """uniform sampler2D uTexture;

@@ -42,8 +42,8 @@ object Stage3DViewportMath {
     /** Primary touch target (dp) on COMPACT_PORTRAIT / foldable / desktop. */
     const val PRIMARY_TOUCH_FLOOR_DP = 44f
 
-    /** Primary touch target (dp) on COMPACT_LANDSCAPE. */
-    const val COMPACT_LANDSCAPE_TOUCH_FLOOR_DP = 32f
+    /** Primary touch target (dp) on COMPACT_LANDSCAPE (TASK-013D: raised to the 44.dp floor). */
+    const val COMPACT_LANDSCAPE_TOUCH_FLOOR_DP = 44f
 
     /** Degrees of yaw per dp of horizontal drag. */
     const val ORBIT_DEG_PER_DP = 0.45f

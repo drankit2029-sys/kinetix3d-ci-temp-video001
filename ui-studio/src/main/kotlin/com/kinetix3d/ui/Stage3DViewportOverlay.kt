@@ -23,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -31,11 +30,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import kotlin.math.max
-
-/** Gizmo axis colors (crisp RGB orientation triad). */
-private val GizmoAxisX = Color(0xFFEF4444)
-private val GizmoAxisY = Color(0xFF22C55E)
-private val GizmoAxisZ = Color(0xFF3B82F6)
 
 /**
  * Layer-1 camera gesture overlay. Place inside a Box; applies
@@ -153,9 +147,9 @@ fun BoxScope.Stage3DViewportOverlay(
             val strokePx = 2.5.dp.toPx()
             val axes =
                 listOf(
-                    Offset3D.X to GizmoAxisX,
-                    Offset3D.Y to GizmoAxisY,
-                    Offset3D.Z to GizmoAxisZ,
+                    Offset3D.X to gizmoColors.semanticDanger,
+                    Offset3D.Y to gizmoColors.semanticSuccess,
+                    Offset3D.Z to gizmoColors.accentPrimary,
                 )
             axes.forEach { (axis, color) ->
                 val projected =
