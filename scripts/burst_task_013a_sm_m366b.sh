@@ -39,7 +39,7 @@ cleanup_phone() {
     adb -s "$PHONE" shell "content delete --uri '$FIXTURE_URI'" >/dev/null 2>&1
   fi
   adb -s "$PHONE" shell rm -rf "$FIXTURE_MEDIA_DIR" "/sdcard/Android/data/$PKG/files/kinetix-test."* >/dev/null 2>&1
-  adb -s "$PHONE" shell run-as "$PKG" sh -c 'find cache files/projects files/layouts -mindepth 1 -delete 2>/dev/null || true' >/dev/null 2>&1
+  adb -s "$PHONE" shell "run-as $PKG sh -c 'find cache files/projects files/layouts -mindepth 1 -delete 2>/dev/null || true'" >/dev/null 2>&1
   if [ -n "${LEASE_ID:-}" ] && [ -x "$HOME/bin/resmgr" ]; then
     "$HOME/bin/resmgr" release --lease "$LEASE_ID" >/dev/null 2>&1 || true
   fi
@@ -113,7 +113,7 @@ echo "FIXTURE_READY uri=$FIXTURE_URI"
 
 # 1. Cold-Start Paused Frame Latch (autoplay=false) via proven MediaStore import path (zero autoload-park)
 adb -s "$PHONE" shell am force-stop "$PKG"
-adb -s "$PHONE" shell run-as "$PKG" sh -c 'find files/layouts -mindepth 1 -delete 2>/dev/null || true'
+adb -s "$PHONE" shell "run-as $PKG sh -c 'find files/layouts -mindepth 1 -delete 2>/dev/null || true'"
 adb -s "$PHONE" logcat -c
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
   --grant-read-uri-permission -d "$FIXTURE_URI" -t "video/mp4" \
@@ -353,8 +353,8 @@ if [ -n "${FIXTURE_URI:-}" ]; then
   FIXTURE_URI=""
 fi
 adb -s "$PHONE" shell rm -rf "$FIXTURE_MEDIA_DIR" "/sdcard/Android/data/$PKG/files/kinetix-test."*
-adb -s "$PHONE" shell run-as "$PKG" sh -c 'find cache files/projects files/layouts -mindepth 1 -delete 2>/dev/null || true'
-residual="$(adb -s "$PHONE" shell run-as "$PKG" sh -c 'find cache files/projects files/layouts -mindepth 1 2>/dev/null | wc -l' | tr -dc '0-9')"
+adb -s "$PHONE" shell "run-as $PKG sh -c 'find cache files/projects files/layouts -mindepth 1 -delete 2>/dev/null || true'"
+residual="$(adb -s "$PHONE" shell "run-as $PKG sh -c 'find cache files/projects files/layouts -mindepth 1 2>/dev/null | wc -l'" | tr -dc '0-9')"
 test "${residual:-1}" = "0" || { echo "FAIL: Gate E residual files=$residual" >&2; exit 1; }
 
 
