@@ -938,6 +938,103 @@ object StudioIcons {
             }
         }
     }
+
+    // TASK-013C D-03/D-06/D-07: timeline lock / shy / snap / loop / speed / reorder glyphs.
+    val Lock: ImageVector by lazy {
+        icon("Lock") {
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round) {
+                moveTo(8f, 10f)
+                lineTo(8f, 7.5f)
+                curveTo(8f, 5.3f, 9.8f, 3.5f, 12f, 3.5f)
+                curveTo(14.2f, 3.5f, 16f, 5.3f, 16f, 7.5f)
+                lineTo(16f, 10f)
+                moveTo(5.5f, 10f)
+                lineTo(18.5f, 10f)
+                lineTo(18.5f, 20f)
+                lineTo(5.5f, 20f)
+                close()
+            }
+            path(fill = SolidColor(Color.Black)) { circle(12f, 14.5f, 1.4f) }
+        }
+    }
+
+    val LockOpen: ImageVector by lazy {
+        icon("LockOpen") {
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round) {
+                moveTo(8f, 10f)
+                lineTo(8f, 7.5f)
+                curveTo(8f, 5.3f, 9.8f, 3.5f, 12f, 3.5f)
+                curveTo(14.2f, 3.5f, 16f, 5.3f, 16f, 7.5f)
+                moveTo(5.5f, 10f)
+                lineTo(18.5f, 10f)
+                lineTo(18.5f, 20f)
+                lineTo(5.5f, 20f)
+                close()
+            }
+            path(fill = SolidColor(Color.Black)) { circle(12f, 14.5f, 1.4f) }
+        }
+    }
+
+    val Magnet: ImageVector by lazy {
+        icon("Magnet") {
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round) {
+                moveTo(6f, 4f)
+                lineTo(6f, 12f)
+                curveTo(6f, 15.3f, 8.7f, 18f, 12f, 18f)
+                curveTo(15.3f, 18f, 18f, 15.3f, 18f, 12f)
+                lineTo(18f, 4f)
+                moveTo(6f, 8f)
+                lineTo(9f, 8f)
+                moveTo(15f, 8f)
+                lineTo(18f, 8f)
+            }
+        }
+    }
+
+    val Loop: ImageVector by lazy {
+        icon("Loop") {
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round) {
+                moveTo(7f, 9f)
+                curveTo(7f, 5.7f, 9.7f, 4f, 12f, 4f)
+                lineTo(17f, 4f)
+                moveTo(14.5f, 1.5f)
+                lineTo(17f, 4f)
+                lineTo(14.5f, 6.5f)
+                moveTo(17f, 14f)
+                curveTo(17f, 17.3f, 14.3f, 19f, 12f, 19f)
+                lineTo(7f, 19f)
+                moveTo(9.5f, 16.5f)
+                lineTo(7f, 19f)
+                lineTo(9.5f, 21.5f)
+            }
+        }
+    }
+
+    val Speed: ImageVector by lazy {
+        icon("Speed") {
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round) {
+                moveTo(4f, 17f)
+                curveTo(4f, 12.6f, 7.6f, 9f, 12f, 9f)
+                curveTo(16.4f, 9f, 20f, 12.6f, 20f, 17f)
+                moveTo(12f, 17f)
+                lineTo(16f, 12.5f)
+            }
+            path(fill = SolidColor(Color.Black)) { circle(12f, 17f, 1.5f) }
+        }
+    }
+
+    val DragHandle: ImageVector by lazy {
+        icon("DragHandle") {
+            path(fill = SolidColor(Color.Black)) {
+                circle(10f, 6f, 1.6f)
+                circle(14f, 6f, 1.6f)
+                circle(10f, 12f, 1.6f)
+                circle(14f, 12f, 1.6f)
+                circle(10f, 18f, 1.6f)
+                circle(14f, 18f, 1.6f)
+            }
+        }
+    }
 }
 
 private fun icon(

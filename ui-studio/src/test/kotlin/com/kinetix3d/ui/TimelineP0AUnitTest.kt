@@ -81,11 +81,20 @@ class TimelineP0AUnitTest {
 
     @Test
     fun shortClipZonesStayNonOverlappingVia40PercentCap() {
-        val proj = project(listOf(clip("a", 0L, 300_000L)))
-        // width=30px: inner capped at 12px each side.
+        // 60px at density = 1f is a valid >= 56.dp clip: inner caps at 24px each side.
+        val proj = project(listOf(clip("a", 0L, 600_000L)))
         assertEquals(ClipEdge.START, hit(5f, proj, "a", 20f)?.edge)
-        assertEquals(ClipEdge.END, hit(25f, proj, "a", 20f)?.edge)
-        assertNull(hit(15f, proj, "a", 20f))
+        assertEquals(ClipEdge.END, hit(55f, proj, "a", 20f)?.edge)
+        assertNull(hit(30f, proj, "a", 20f))
+    }
+
+    @Test
+    fun clipsNarrowerThan56DpReturnNullEdgeHit() {
+        // 30px < 56.dp: no visible trim grip, so no invisible accidental trim.
+        val proj = project(listOf(clip("a", 0L, 300_000L)))
+        listOf(0f, 5f, 15f, 25f, 30f).forEach { x ->
+            assertNull(hit(x, proj, "a", 20f), "x=$x must not resolve an edge on a sub-56.dp clip")
+        }
     }
 
     @Test
