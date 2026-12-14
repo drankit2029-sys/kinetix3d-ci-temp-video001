@@ -214,6 +214,19 @@ adb -s "$PHONE" logcat -d --pid="$pid" > "$OUT_DIR/cold_play_logcat.txt"
 
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" --el kinetix_seek_us 0 --ez kinetix_autoplay true --ez kinetix_debug_autoplay true >/dev/null
 sleep 1
+# Warm-up gate: wait for steady playback (a fresh latched sample at >=50 fps) before
+# opening the measurement window, so the 4 s window contains steady state only
+# (decoder warm-up otherwise lands in the FPS median, HWUI tail and KinetixRecomp check).
+adb -s "$PHONE" logcat -c
+warm_ready=0
+for _ in $(seq 1 20); do
+  if adb -s "$PHONE" logcat -d --pid="$pid" | grep -qE 'KinetixRenderStats.*latched=true.*fps=([5-9][0-9]|[1-9][0-9]{2,})'; then
+    warm_ready=1
+    break
+  fi
+  sleep 0.5
+done
+test "$warm_ready" -eq 1 || echo "WARN: warm-up wait timed out (10s); measuring anyway" >&2
 adb -s "$PHONE" shell dumpsys gfxinfo "$PKG" reset >/dev/null
 adb -s "$PHONE" logcat -c
 sleep 4
