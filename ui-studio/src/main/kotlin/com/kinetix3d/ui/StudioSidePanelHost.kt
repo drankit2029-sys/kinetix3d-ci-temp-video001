@@ -547,20 +547,9 @@ internal fun OmniTrackpadDeckHost(
             }
         },
         onOpenMask = {
-            when (layoutMode) {
-                StudioLayoutMode.COMPACT_PORTRAIT -> {
-                    holder.lowerDeckTabState.intValue = LOWER_DECK_MASK
-                }
-
-                StudioLayoutMode.COMPACT_LANDSCAPE -> {
-                    holder.sidePanelTabState.intValue = MASK_TAB
-                    holder.showLandscapeFxDrawerState.value = true
-                }
-
-                else -> {
-                    holder.sidePanelTabState.intValue = MASK_TAB
-                }
-            }
+            holder.showTrackpadSheetState.value = false
+            holder.sidePanelTabState.intValue = MASK_TAB
+            holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.INSPECTOR_FX)
         },
         onToggleTransformKeyframe = { channel, value, timeUs ->
             if (clipId.isNotEmpty()) {
@@ -1214,6 +1203,79 @@ private fun TimingChip(
     }
 }
 
+/**
+ * TASK-013B §4.1: preserves STAGE_3D_GLSL_TAB = 8 and resolves compact deck
+ * tabs (MASK_TAB / CURVE_TAB) before falling back to the canonical resolver,
+ * while coercing a stale TRACKPAD_TAB = 4 to FX & Color (0).
+ */
+internal fun resolveEffectiveSidePanelTabWithStage3d(
+    requestedTabId: Int,
+    showDeckTabs: Boolean,
+    allowCompactDeckTabs: Boolean = false,
+): Pair<Int, Int> =
+    when (requestedTabId) {
+        STAGE_3D_GLSL_TAB -> 0 to STAGE_3D_GLSL_TAB
+        TRACKPAD_TAB -> 0 to 0
+        MASK_TAB ->
+            if (allowCompactDeckTabs || showDeckTabs) {
+                0 to MASK_TAB
+            } else {
+                resolveEffectiveSidePanelTab(requestedTabId, showDeckTabs)
+            }
+        CURVE_TAB ->
+            if (allowCompactDeckTabs || showDeckTabs) {
+                0 to CURVE_TAB
+            } else {
+                resolveEffectiveSidePanelTab(requestedTabId, showDeckTabs)
+            }
+        else -> resolveEffectiveSidePanelTab(requestedTabId, showDeckTabs)
+    }
+
+/**
+ * TASK-013B §4.2: pinned Inspector & FX Tab 0 action pill. Both pills share the
+ * row equally and ellipsize their label so 180.dp split panes at 1.3x font scale
+ * never wrap or clip.
+ */
+@Composable
+private fun InspectorActionPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    minHeight: Dp,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = LocalKinetixColors.current
+    Row(
+        modifier =
+            modifier
+                .defaultMinSize(minHeight = minHeight)
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
+                .background(colors.surfaceControl)
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics { this.contentDescription = contentDescription }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colors.accentPrimary,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = label,
+            color = colors.inkPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 @Composable
 internal fun StudioSidePanel(
     modifier: Modifier,
@@ -1245,6 +1307,7 @@ internal fun StudioSidePanel(
     platformApi: PlatformApi? = null,
     onExportWithFlush: ((ExportRequest) -> Unit)? = null,
     timingCardExpandedState: MutableState<Boolean>? = null,
+    onGraphChanged: () -> Unit = {},
 ) {
     val colors = LocalKinetixColors.current
     val timeline = holder.timeline
@@ -1254,14 +1317,14 @@ internal fun StudioSidePanel(
     val renderView = holder.renderViewState.value
     val selectedEffects = nodeGraph.selectedEffectsState.value
     val isTier3 = deviceProfile?.tier == HardwareTier.TIER_3
-    val stage3dInitial =
-        remember(effectiveNodeGraph) { Stage3DAndParticlesGraphBinding.readStage3DState(effectiveNodeGraph) }
-    val particles3dInitial =
-        remember(effectiveNodeGraph) { Stage3DAndParticlesGraphBinding.readParticles3DState(effectiveNodeGraph) }
     // Bidirectional tabIds mapping: MASK_TAB=6 and AUDIO_TAB=7 never alias TRACKPAD_TAB=4.
     val tabSpec = resolveSidePanelTabs(showDeckTabs)
     val (selectedTabIndex, effectiveTab) =
-        resolveEffectiveSidePanelTab(holder.sidePanelTabState.intValue, showDeckTabs)
+        resolveEffectiveSidePanelTabWithStage3d(
+            requestedTabId = holder.sidePanelTabState.intValue,
+            showDeckTabs = showDeckTabs,
+            allowCompactDeckTabs = compactFxTabs || layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE,
+        )
     // Snapshot providers for export dispatch (installed here, flushed in ExportCoordinator).
     val snapshotContext = LocalContext.current
     SideEffect {
@@ -1275,12 +1338,12 @@ internal fun StudioSidePanel(
         if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE) {
             // PHONE_LANDSCAPE: 2 rows of 4 tabs need 194.dp > the 168.dp usable width at the
             // 180.dp sash clamp and ~116.dp of vertical height. A single intrinsic-width row of
-            // FX | Pad/Trackpad | Mask fits in ~152.dp at 1.3x font scale.
+            // FX | 3D/GLSL | Mask fits in ~152.dp at 1.3x font scale.
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val compactTrackpadLabel =
-                    if (LocalDensity.current.fontScale >= 1.3f || maxWidth < 210.dp) "Pad" else "Trackpad"
-                val subsetTabIds = listOf(0, TRACKPAD_TAB, MASK_TAB)
-                val subsetTitles = listOf("FX", compactTrackpadLabel, "Mask")
+                val compactStageLabel =
+                    if (LocalDensity.current.fontScale >= 1.3f || maxWidth < 210.dp) "3D" else "3D/GLSL"
+                val subsetTabIds = listOf(0, STAGE_3D_GLSL_TAB, MASK_TAB)
+                val subsetTitles = listOf("FX", compactStageLabel, "Mask")
                 val currentTab = holder.sidePanelTabState.intValue
                 // Auto-coerce non-subset tabs (Media/Export/Device/Audio) cleanly to FX; a
                 // CURVE_TAB deep-link from "Pane menu" -> Curve Editor is preserved.
@@ -1294,22 +1357,25 @@ internal fun StudioSidePanel(
                     minTouchTarget = minTouchTarget.coerceAtLeast(36.dp),
                     modifier = Modifier.fillMaxWidth(),
                     equalWeight = false,
-                    itemContentDescriptions = listOf(null, "Trackpad", null),
+                    itemContentDescriptions = listOf(null, "3D / GLSL", null),
                 )
             }
         } else if (compactFxTabs) {
             // TASK-012D: INSPECTOR_FX BSP pane renders one compact 3-tab bar
-            // (FX & Color | Trackpad | Mask), reclaiming ~68.dp above the fold.
+            // (FX & Color | 3D / GLSL | Mask), reclaiming ~68.dp above the fold.
             val compactSpec = resolveCompactFxSidePanelTabs()
             val currentTab = holder.sidePanelTabState.intValue
+            if (currentTab !in compactSpec.tabIds && currentTab != CURVE_TAB) {
+                SideEffect { holder.sidePanelTabState.intValue = 0 }
+            }
             ObsidianSegmentedBar(
                 items = compactSpec.tabTitles,
-                selectedIndex = compactSpec.tabIds.indexOf(currentTab),
+                selectedIndex = compactSpec.tabIds.indexOf(if (currentTab in compactSpec.tabIds) currentTab else 0),
                 onSelect = { idx -> holder.sidePanelTabState.intValue = compactSpec.tabIds[idx] },
                 minTouchTarget = minTouchTarget.coerceAtLeast(36.dp),
                 modifier = Modifier.fillMaxWidth(),
                 equalWeight = true,
-                itemContentDescriptions = listOf("FX & Color", "Trackpad", "Mask"),
+                itemContentDescriptions = listOf("FX & Color", "3D / GLSL", "Mask"),
             )
         } else {
             // 8 deck tabs in a ~280.dp rail overflow a single scrollable row (last tab
@@ -1345,6 +1411,30 @@ internal fun StudioSidePanel(
             ) {
                 when (effectiveTab) {
                     0 -> {
+                        val actionPillHeight =
+                            if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE) {
+                                36.dp
+                            } else {
+                                minTouchTarget.coerceAtLeast(44.dp)
+                            }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            InspectorActionPill(
+                                label = "Trackpad",
+                                icon = StudioIcons.Sliders,
+                                contentDescription = "Open OmniTrackpad",
+                                minHeight = actionPillHeight,
+                                modifier = Modifier.weight(1f),
+                                onClick = { holder.showTrackpadSheetState.value = true },
+                            )
+                            InspectorActionPill(
+                                label = "Presets",
+                                icon = StudioIcons.Layers,
+                                contentDescription = "Open Presets",
+                                minHeight = actionPillHeight,
+                                modifier = Modifier.weight(1f),
+                                onClick = { holder.nodeGraph.showPresetManagerState.value = true },
+                            )
+                        }
                         val fxClipId =
                             resolveFxTargetClipId(
                                 holder.timeline.demoState,
@@ -1367,144 +1457,6 @@ internal fun StudioSidePanel(
                             activeClipProvider = activeClipProvider,
                             textInspectorMounted = fxTextSource != null,
                             onAddEffectClick = { holder.showOperatorSearchState.value = true },
-                        )
-                        // Phase 6D: 3D stage + physics inspectors (host already scrolls).
-                        // FIX-004: live preview upserts the node once (no undo entry)
-                        // and pushes transient overrides; release commits exactly one
-                        // undo + persist entry via updateClipNodeGraph.
-                        Stage3DInspectorPanel(
-                            initial = stage3dInitial,
-                            layoutMode = layoutMode,
-                            isTier3 = isTier3,
-                            onStateChange = { next ->
-                                val working =
-                                    if (effectiveNodeGraph.nodes.values.none {
-                                            it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID
-                                        }
-                                    ) {
-                                        val upserted =
-                                            Stage3DAndParticlesGraphBinding.upsertStage3DNode(
-                                                effectiveNodeGraph,
-                                                next,
-                                                isTier3,
-                                            )
-                                        nodeGraph.mutateGraph(effectiveNodeGraph) { upserted }
-                                        upserted
-                                    } else {
-                                        effectiveNodeGraph
-                                    }
-                                val nodeId = Stage3DAndParticlesGraphBinding.findStage3DNodeId(working)
-                                nodeGraph.transientMutationManager.setBatch(
-                                    Stage3DAndParticlesGraphBinding.buildStage3DOverrides(nodeId, next, isTier3),
-                                )
-                                holder.renderViewState.value?.setTransientOverrides(
-                                    nodeGraph.transientMutationManager.snapshot(),
-                                )
-                            },
-                            onStateCommit = { next ->
-                                val updated =
-                                    Stage3DAndParticlesGraphBinding.upsertStage3DNode(
-                                        effectiveNodeGraph,
-                                        next,
-                                        isTier3,
-                                    )
-                                nodeGraph.mutateGraph(effectiveNodeGraph) { updated }
-                                resolveFxTargetClipId(
-                                    holder.timeline.demoState,
-                                    holder.selectedClipIdState.value,
-                                    activeClipProvider(),
-                                )?.let { clipId ->
-                                    holder.timeline.updateClipNodeGraph(clipId, updated, "stage3d saved")
-                                }
-                                nodeGraph.transientMutationManager.clearAll()
-                                holder.renderViewState.value?.setTransientOverrides(TransientOverrideMap.EMPTY)
-                            },
-                            onImportGlb = { media.launchGlbImport() },
-                            onRemoveGlb =
-                                if (Stage3DAndParticlesGraphBinding.readStage3DModelUri(effectiveNodeGraph) != null) {
-                                    {
-                                        val targetClipId =
-                                            resolveFxTargetClipId(
-                                                holder.timeline.demoState,
-                                                holder.selectedClipIdState.value,
-                                                activeClipProvider(),
-                                            )
-                                        holder.commitClipNodeGraph(
-                                            clipId = targetClipId,
-                                            baseGraph = effectiveNodeGraph,
-                                            label = "stage3d glb removed",
-                                        ) { base ->
-                                            Stage3DAndParticlesGraphBinding.setStage3DModelUri(
-                                                base,
-                                                null,
-                                                isTier3,
-                                            )
-                                        }
-                                        media.importedGlbUriState.value = null
-                                        media.glbErrorState.value = null
-                                    }
-                                } else {
-                                    null
-                                },
-                            glbError = media.glbErrorState.value,
-                            loadedModelName =
-                                Stage3DAndParticlesGraphBinding.readStage3DModelUri(effectiveNodeGraph)?.let { uri ->
-                                    holder.timeline.demoState.mediaPool.values
-                                        .firstOrNull { it.uri == uri }
-                                        ?.name
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?: File(uri).name
-                                },
-                            onDismissGlbError = { media.glbErrorState.value = null },
-                            onKeyCamera = {
-                                val stage3dNodeId =
-                                    effectiveNodeGraph.nodes.values
-                                        .firstOrNull { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
-                                        ?.nodeId
-                                val overrides = nodeGraph.transientMutationManager.snapshot()
-
-                                fun liveOverride(
-                                    key: String,
-                                    fallback: Float,
-                                ): Float =
-                                    stage3dNodeId?.let { overrides[OverrideKey(it, key)] }
-                                        ?: overrides[OverrideKey("stage3d-preview", key)]
-                                        ?: fallback
-                                val stageState = Stage3DAndParticlesGraphBinding.readStage3DState(effectiveNodeGraph)
-                                val updated =
-                                    Stage3DAndParticlesGraphBinding.addStage3DCameraKeyframe(
-                                        graph = effectiveNodeGraph,
-                                        ptsUs = holder.playheadUsState.longValue,
-                                        orbitYawDeg = liveOverride("orbitYaw", 0f),
-                                        orbitPitchDeg = liveOverride("orbitPitch", 0f),
-                                        dolly = liveOverride("dolly", 1f),
-                                        fovDeg = liveOverride("fov", stageState.fovDeg),
-                                    )
-                                nodeGraph.mutateGraph(effectiveNodeGraph) { updated }
-                                resolveFxTargetClipId(
-                                    holder.timeline.demoState,
-                                    holder.selectedClipIdState.value,
-                                    activeClipProvider(),
-                                )?.let { clipId ->
-                                    holder.timeline.updateClipNodeGraph(clipId, updated, "camera keyframed")
-                                }
-                                listOfNotNull(stage3dNodeId, "stage3d-preview").forEach { id ->
-                                    listOf("orbitYaw", "orbitPitch", "dolly", "fov").forEach { key ->
-                                        nodeGraph.transientMutationManager.clear(OverrideKey(id, key))
-                                    }
-                                }
-                                holder.renderViewState.value?.setTransientOverrides(
-                                    nodeGraph.transientMutationManager.snapshot(),
-                                )
-                            },
-                            hasCameraKeyframes =
-                                effectiveNodeGraph.nodes.values
-                                    .firstOrNull { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
-                                    ?.params
-                                    ?.let { p ->
-                                        listOf("orbitYaw", "orbitPitch", "dolly", "fov")
-                                            .any { k -> p[k]?.curve?.keyframes?.isNotEmpty() == true }
-                                    } == true,
                         )
                         ColorLookRow(
                             activeLook = detectActiveColorLookPreset(effectiveNodeGraph),
@@ -1692,54 +1644,6 @@ internal fun StudioSidePanel(
                                 }
                             }
                         }
-                        Particles3DPhysicsPanel(
-                            initial = particles3dInitial,
-                            layoutMode = layoutMode,
-                            isTier3 = isTier3,
-                            onStateChange = { next ->
-                                val working =
-                                    if (effectiveNodeGraph.nodes.values.none {
-                                            it.schemaId == Stage3DAndSimSchemas.PARTICLES3D_ID
-                                        }
-                                    ) {
-                                        val upserted =
-                                            Stage3DAndParticlesGraphBinding.upsertParticles3DNode(
-                                                effectiveNodeGraph,
-                                                next,
-                                                isTier3,
-                                            )
-                                        nodeGraph.mutateGraph(effectiveNodeGraph) { upserted }
-                                        upserted
-                                    } else {
-                                        effectiveNodeGraph
-                                    }
-                                val nodeId = Stage3DAndParticlesGraphBinding.findParticles3DNodeId(working)
-                                nodeGraph.transientMutationManager.setBatch(
-                                    Stage3DAndParticlesGraphBinding.buildParticles3DOverrides(nodeId, next, isTier3),
-                                )
-                                holder.renderViewState.value?.setTransientOverrides(
-                                    nodeGraph.transientMutationManager.snapshot(),
-                                )
-                            },
-                            onStateCommit = { next ->
-                                val updated =
-                                    Stage3DAndParticlesGraphBinding.upsertParticles3DNode(
-                                        effectiveNodeGraph,
-                                        next,
-                                        isTier3,
-                                    )
-                                nodeGraph.mutateGraph(effectiveNodeGraph) { updated }
-                                resolveFxTargetClipId(
-                                    holder.timeline.demoState,
-                                    holder.selectedClipIdState.value,
-                                    activeClipProvider(),
-                                )?.let { clipId ->
-                                    holder.timeline.updateClipNodeGraph(clipId, updated, "particles3d saved")
-                                }
-                                nodeGraph.transientMutationManager.clearAll()
-                                holder.renderViewState.value?.setTransientOverrides(TransientOverrideMap.EMPTY)
-                            },
-                        )
                     }
 
                     AUDIO_TAB -> {
@@ -1997,21 +1901,17 @@ internal fun StudioSidePanel(
                 }
             }
         } else {
-            // Trackpad / Curve: non-scrollable, weight(1f); never inside a modal bottom sheet
+            // 3D / GLSL, Curve, Mask: non-scrollable, weight(1f); never inside a modal bottom sheet
             when (effectiveTab) {
-                TRACKPAD_TAB -> {
-                    val clipId = holder.selectedClipIdState.value ?: activeClipProvider()?.clipId ?: ""
-                    val activeTransform =
-                        holder.timeline.demoState
-                            .activeComposition()
-                            .clips[clipId]
-                            ?.transform ?: TransformBlock()
-                    OmniTrackpadDeckHost(
+                STAGE_3D_GLSL_TAB -> {
+                    Stage3dGlslInspectorTab(
                         modifier = Modifier.weight(1f),
                         holder = holder,
                         effectiveNodeGraph = effectiveNodeGraph,
-                        activeClipProvider = activeClipProvider,
                         layoutMode = layoutMode,
+                        isTier3 = isTier3,
+                        activeClipProvider = activeClipProvider,
+                        onGraphChanged = onGraphChanged,
                     )
                 }
 
@@ -2040,6 +1940,7 @@ internal fun StudioSidePanel(
     }
 }
 
+@Deprecated("Removed in TASK-013B W3A")
 @Composable
 internal fun StudioBottomDock(
     modifier: Modifier,
@@ -2150,7 +2051,10 @@ internal fun StudioMediaPoolSlot(
 ) {
     val colors = LocalKinetixColors.current
     val media = holder.mediaImport
-    Column(modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         StudioCard {
             Row(
                 Modifier.fillMaxWidth(),
