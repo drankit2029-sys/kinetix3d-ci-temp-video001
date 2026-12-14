@@ -247,11 +247,15 @@ internal fun StudioDebugAutomationEffect(
     val nodeGraph = holder.nodeGraph
     val export = holder.export
     val dbgAutomationContext = LocalContext.current
+    val dbgConfiguration = LocalConfiguration.current
+    // The intent handlers below outlive composition; keep them on the latest
+    // configuration without restarting the effect (which would re-apply intents).
+    val currentDbgConfiguration by rememberUpdatedState(dbgConfiguration)
     val dbgScope = rememberCoroutineScope()
     val dbgLayoutMode =
         classifyStudioLayout(
-            LocalConfiguration.current.screenWidthDp,
-            LocalConfiguration.current.screenHeightDp,
+            dbgConfiguration.screenWidthDp,
+            dbgConfiguration.screenHeightDp,
         )
     val currentOnDebugThemeSelect by rememberUpdatedState(onDebugThemeSelect)
     DisposableEffect(dbgAutomationContext) {
@@ -271,7 +275,7 @@ internal fun StudioDebugAutomationEffect(
             // The controller boots at STANDARD_PORTRAIT and only adopts the real
             // form factor on the first layout pass; debug intents must mutate the
             // same tree the renderer will classify, not the startup placeholder.
-            val configuration = dbgAutomationContext.resources.configuration
+            val configuration = currentDbgConfiguration
             val classifiedFormFactor =
                 classifyWorkspaceFormFactor(configuration.screenWidthDp, configuration.screenHeightDp)
             if (controller.formFactorState.value != classifiedFormFactor) {

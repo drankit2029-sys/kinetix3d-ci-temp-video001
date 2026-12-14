@@ -279,7 +279,7 @@ private fun BspPaneHeader(
             WorkspaceFormFactor.COMPACT_PORTRAIT -> 44.dp
             else -> 48.dp
         }
-    BoxWithConstraints(
+    Box(
         modifier =
             Modifier
                 .fillMaxWidth()
