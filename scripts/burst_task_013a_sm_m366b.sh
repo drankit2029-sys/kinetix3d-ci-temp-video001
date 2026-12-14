@@ -143,9 +143,42 @@ adb -s "$PHONE" logcat -d --pid="$pid" > "$OUT_DIR/paused_latch_logcat.txt"
 
 
 # 2. Live GPU gizmo drag smoke with KinetixRecomp == 0
-read -r W H < <(adb -s "$PHONE" shell wm size | awk '/Physical size:/ {split($3,a,"x"); print a[1], a[2]; exit}')
+# Derive the gizmo BODY drag coordinates from the dumped composition rect instead of
+# raw screen fractions: the gizmo anchor reticle sits at the clip center and the
+# rotate-stem knob at top-center, both of which capture a naive center/quarter-screen
+# swipe (ANCHOR drag compensates posX back to ~0; ROTATE_STEM leaves posX at 0).
+adb -s "$PHONE" shell uiautomator dump /sdcard/window_dump.xml >/dev/null
+gizmo_xml="$(adb -s "$PHONE" shell cat /sdcard/window_dump.xml)"
+read -r GX1 GY1 GX2 GY2 < <(python3 - "$gizmo_xml" << 'PYEOF'
+import re, sys, xml.etree.ElementTree as ET
+
+
+root = ET.fromstring(sys.argv[1])
+bounds_re = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+rect = None
+for n in root.iter("node"):
+    if n.attrib.get("content-desc", "") == "preview_viewport_rect":
+        m = bounds_re.match(n.attrib.get("bounds", ""))
+        assert m is not None, f"Invalid bounds on preview_viewport_rect: {n.attrib.get('bounds')}"
+        rect = tuple(map(int, m.groups()))
+        break
+assert rect is not None, "preview_viewport_rect not found in window_dump.xml"
+left, top, right, bottom = rect
+w, h = right - left, bottom - top
+assert w > 0 and h > 0, f"Invalid preview_viewport_rect: {rect}"
+# Upper-left quadrant start: clear of the center ANCHOR reticle, the four corner
+# handles and the top-center ROTATE_STEM knob (all hit-tested before BODY), and
+# above the bottom FloatingViewportHud whose Play button consumes touches.
+sx = left + (w * 30) // 100
+sy = top + (h * 55) // 100
+# Rightward drag over 18% of composition width -> committed posX ~= 0.18 > 0.
+ex = sx + (w * 18) // 100
+print(f"{sx} {sy} {ex} {sy}")
+PYEOF
+)
+echo "GIZMO_SWIPE from=($GX1,$GY1) to=($GX2,$GY2)"
 adb -s "$PHONE" logcat -c
-adb -s "$PHONE" shell input swipe $((W / 2)) $((H / 4)) $((W / 2 + 120)) $((H / 4 + 60)) 350
+adb -s "$PHONE" shell input swipe "$GX1" "$GY1" "$GX2" "$GY2" 350
 sleep 1
 adb -s "$PHONE" logcat -d --pid="$pid" > "$OUT_DIR/gizmo_drag_logcat.txt"
 adb -s "$PHONE" exec-out screencap -p > "$OUT_DIR/after_gizmo_drag.png"
