@@ -44,6 +44,8 @@ data class ImageSequenceResult(
     val framesWritten: Int,
     val files: List<File>,
     val cancelled: Boolean,
+    /** True when a frame write/rename failed (distinct from cancellation). */
+    val failed: Boolean = false,
 )
 
 object ImageSequenceExporter {
@@ -60,31 +62,50 @@ object ImageSequenceExporter {
         quality: Int = 90,
         isCancelled: () -> Boolean = { false },
         frameProvider: (index: Int) -> Bitmap?,
+    ): ImageSequenceResult =
+        exportWithWriter(outputDir, frameCount, format, baseName, isCancelled) { index, tmpFile ->
+            val bitmap = frameProvider(index) ?: return@exportWithWriter null
+            writeFrame(bitmap, tmpFile, format, quality)
+        }
+
+    /**
+     * Pure-JVM seam owning the frame loop, `.tmp` atomic rename, cancelled vs
+     * failed tracking, and `finally` cleanup. [writeFrameToFile] returns true
+     * on success, false on I/O failure, or null when the frame provider
+     * returned null (stop without cancelling).
+     */
+    internal fun exportWithWriter(
+        outputDir: File,
+        frameCount: Int,
+        format: ImageSequenceFormat,
+        baseName: String = "frame",
+        isCancelled: () -> Boolean = { false },
+        writeFrameToFile: (index: Int, tmpFile: File) -> Boolean?,
     ): ImageSequenceResult {
         outputDir.mkdirs()
         val written = ArrayList<File>()
         val pendingTmp = ArrayList<File>()
         var cancelled = false
+        var failed = false
         try {
             for (index in 0 until frameCount) {
                 if (isCancelled()) {
                     cancelled = true
                     break
                 }
-                val bitmap = frameProvider(index) ?: break
                 val finalFile = File(outputDir, "%s_%05d.%s".format(baseName, index, format.extension))
                 val tmpFile = File(outputDir, finalFile.name + ".tmp")
                 pendingTmp.add(tmpFile)
-                val ok = writeFrame(bitmap, tmpFile, format, quality)
+                val ok = writeFrameToFile(index, tmpFile) ?: break
                 if (!ok) {
-                    cancelled = true
+                    failed = true
                     break
                 }
                 if (!tmpFile.renameTo(finalFile)) {
                     // Some filesystems reject rename over an existing target.
                     finalFile.delete()
                     if (!tmpFile.renameTo(finalFile)) {
-                        cancelled = true
+                        failed = true
                         break
                     }
                 }
@@ -94,13 +115,15 @@ object ImageSequenceExporter {
         } finally {
             // Cleanup: delete any partial .tmp files (cancel or failure).
             pendingTmp.forEach { runCatching { it.delete() } }
-            if (cancelled || isCancelled()) {
-                // Do not leave a half-written sequence behind on cancel.
+            // Latch a late cancellation observed only in finally.
+            if (!cancelled && isCancelled()) cancelled = true
+            if (cancelled || failed) {
+                // Do not leave a half-written sequence behind.
                 written.forEach { runCatching { it.delete() } }
                 written.clear()
             }
         }
-        return ImageSequenceResult(outputDir, written.size, written, cancelled)
+        return ImageSequenceResult(outputDir, written.size, written, cancelled, failed)
     }
 
     /** Write one bitmap to [file] (a `.tmp` path). */
@@ -111,10 +134,11 @@ object ImageSequenceExporter {
         quality: Int,
     ): Boolean =
         runCatching {
-            FileOutputStream(file).use { out ->
-                compress(bitmap, format, quality.coerceIn(0, 100), out)
-            }
-            file.length() > 0L
+            val compressed =
+                FileOutputStream(file).use { out ->
+                    compress(bitmap, format, quality.coerceIn(0, 100), out)
+                }
+            compressed && file.length() > 0L
         }.getOrDefault(false)
 
     private fun compress(
@@ -122,7 +146,7 @@ object ImageSequenceExporter {
         format: ImageSequenceFormat,
         quality: Int,
         out: FileOutputStream,
-    ) {
+    ): Boolean =
         when (format) {
             ImageSequenceFormat.PNG -> {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
@@ -139,7 +163,6 @@ object ImageSequenceExporter {
                 }
             }
         }
-    }
 
     /**
      * API 30+ WebP helper. `WEBP_LOSSY` / `WEBP_LOSSLESS` constants live only
@@ -151,13 +174,13 @@ object ImageSequenceExporter {
         format: ImageSequenceFormat,
         quality: Int,
         out: FileOutputStream,
-    ) {
+    ): Boolean {
         val compressFormat =
             if (format == ImageSequenceFormat.WEBP_LOSSLESS) {
                 Bitmap.CompressFormat.WEBP_LOSSLESS
             } else {
                 Bitmap.CompressFormat.WEBP_LOSSY
             }
-        bitmap.compress(compressFormat, quality, out)
+        return bitmap.compress(compressFormat, quality, out)
     }
 }

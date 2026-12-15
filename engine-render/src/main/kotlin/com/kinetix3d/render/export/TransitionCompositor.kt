@@ -39,6 +39,24 @@ data class TransitionFrameParams(
     val effectIntensity: Float,
 )
 
+/** Resolved [CompositeKernel.render] arguments for one transition frame. */
+internal data class TransitionCompositeCall(
+    val swapBaseAndOverlay: Boolean,
+    val opacity: Float,
+    val blendMode: Int,
+)
+
+/**
+ * EXP-03: FLASH_BLOOM composites as a symmetric additive bloom (midpoint swap,
+ * opacity = sin(pi * p)); other families keep their blend mode and `mixAlpha`.
+ */
+internal fun resolveCompositeCall(params: TransitionFrameParams): TransitionCompositeCall =
+    if (params.kind == TransitionKind.FLASH_BLOOM) {
+        TransitionCompositeCall(params.progress >= 0.5f, params.flashBoost.coerceIn(0f, 1f), BlendModeMapper.MODE_ADD)
+    } else {
+        TransitionCompositeCall(false, params.mixAlpha, params.blendShaderMode)
+    }
+
 /** Pure-JVM transition classifier + per-frame evaluator. */
 object TransitionPlanEvaluator {
     /**
@@ -63,12 +81,9 @@ object TransitionPlanEvaluator {
     }
 
     /**
-     * Evaluates one overlap at output time [outputUs]:
-     * * unclipped-overlap `rawT` (the transition starts at
-     *   `cutUs - durationUs * alignment`, not at the window-clipped start),
-     * * progress curve guard for the default empty `KeyframeCurve.linear()`,
-     * * midpoint bell peak for midpoint-peaked transitions,
-     * * `mixAlpha`/`wipeThreshold` per family.
+     * Evaluates one overlap at output time [outputUs]: unclipped-overlap
+     * `rawT`, optional progress curve, midpoint bell peak for effect params,
+     * and a monotonic `mixAlpha` / `wipeThreshold` per family.
      */
     fun evaluate(
         overlap: TransitionOverlap,
@@ -91,16 +106,18 @@ object TransitionPlanEvaluator {
             }
         val kind = classify(overlap.nodeGraph)
         val midPeak = sin(PI * progress).toFloat().coerceIn(0f, 1f)
+        // EXP-03: mixAlpha must be monotonic 0 -> 1; midPeak alone reverts to
+        // the outgoing clip at the end of peak-style transitions. midPeak stays
+        // strictly for effectIntensity / flashBoost / splitOffset.
+        val p = progress.coerceIn(0f, 1f)
+        val smoothMix = p * p * (3f - 2f * p)
         val mixAlpha =
             when (kind) {
-                TransitionKind.WHIP_PAN_BLUR,
-                TransitionKind.ZOOM_SPIN,
-                TransitionKind.GLITCH_SLICE,
-                TransitionKind.FLASH_BLOOM,
-                TransitionKind.RGB_SPLIT_CUT,
-                -> midPeak
+                TransitionKind.WHIP_PAN_BLUR, TransitionKind.ZOOM_SPIN, TransitionKind.GLITCH_SLICE,
+                TransitionKind.FLASH_BLOOM, TransitionKind.RGB_SPLIT_CUT,
+                -> smoothMix
 
-                else -> progress
+                else -> p
             }
         return TransitionFrameParams(
             progress = progress,
@@ -151,16 +168,17 @@ class TransitionCompositor(
         incomingMatrix: FloatArray? = null,
     ) {
         val matrix = incomingMatrix ?: matrixFor(params)
+        val call = resolveCompositeCall(params)
         compositeKernel.render(
-            baseTexture = outgoingTextureId,
-            overlayTexture = incomingTextureId,
+            baseTexture = if (call.swapBaseAndOverlay) incomingTextureId else outgoingTextureId,
+            overlayTexture = if (call.swapBaseAndOverlay) outgoingTextureId else incomingTextureId,
             outputFramebuffer = targetFramebuffer,
             width = width,
             height = height,
-            opacity = params.mixAlpha.coerceIn(0f, 1f),
+            opacity = call.opacity.coerceIn(0f, 1f),
             overlayExternal = false,
             overlayMatrix = matrix,
-            blendMode = params.blendShaderMode,
+            blendMode = call.blendMode,
             overlayPremultiplied = false,
         )
     }

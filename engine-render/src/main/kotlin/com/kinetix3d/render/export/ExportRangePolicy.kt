@@ -8,7 +8,10 @@ object ExportRangePolicy {
     fun frameCount(
         durationUs: Long,
         fps: Double,
-    ): Int = ((effectiveRangeUs(durationUs) / 1_000_000.0) * fps.coerceAtLeast(1.0)).toInt().coerceAtLeast(1)
+    ): Int =
+        ((effectiveRangeUs(durationUs) / 1_000_000.0) * fps.coerceAtLeast(1.0))
+            .roundToInt()
+            .coerceAtLeast(1)
 
     fun relativePtsUs(
         frameIndex: Int,

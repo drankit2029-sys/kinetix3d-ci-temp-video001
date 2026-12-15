@@ -73,7 +73,7 @@ data class CornerPinCurves(
 class PlanarHomographyTracker(
     private val lkTracker: PyramidalLkOpticalFlowTracker = PyramidalLkOpticalFlowTracker(),
 ) {
-    private data class Correspondence(
+    internal data class Correspondence(
         val srcX: Float,
         val srcY: Float,
         val dstX: Float,
@@ -103,7 +103,9 @@ class PlanarHomographyTracker(
             return PlanarTrackSample(timeUs, quad, identityHomography(), confidence = 0f)
         }
         var active = inliers
-        var homography = solveHomography(active)
+        val ransac = if (active.size > MIN_INLIERS) solveHomographyRansac(active) else null
+        if (ransac != null) active = ransac.second
+        var homography = ransac?.first ?: solveHomography(active)
         if (homography != null && active.size >= OUTLIER_REJECTION_MIN_INLIERS) {
             val residuals = residuals(active, homography)
             val medianResidual = median(residuals)
@@ -119,9 +121,11 @@ class PlanarHomographyTracker(
         }
         val averageConfidence = active.map { it.confidence }.average().toFloat()
         if (homography != null && homography.all(Float::isFinite)) {
-            val det2x2 = homography[0] * homography[4] - homography[1] * homography[3]
+            val cx = (quad.tlX + quad.trX + quad.brX + quad.blX) * 0.25f
+            val cy = (quad.tlY + quad.trY + quad.brY + quad.blY) * 0.25f
+            val jacDet = projectiveJacobianDet(homography, cx, cy)
             val projected = projectQuad(homography, quad)
-            if (det2x2 > MIN_DET_2X2 && projected != null) {
+            if (jacDet.isFinite() && jacDet > MIN_JACOBIAN_DET && projected != null) {
                 val clamped = clampQuad(projected)
                 if (isConvexPositive(clamped)) {
                     val medianResidual = median(residuals(active, homography))
@@ -132,6 +136,16 @@ class PlanarHomographyTracker(
             }
         }
         // Degenerate / flipped solve: translation-only median displacement.
+        return translationFallback(timeUs, quad, active, averageConfidence)
+    }
+
+    // Translation fallback: hold the previous convex quad when clamping collapses it.
+    internal fun translationFallback(
+        timeUs: Long,
+        quad: PlanarQuad,
+        active: List<Correspondence>,
+        averageConfidence: Float,
+    ): PlanarTrackSample {
         val medianDx = median(active.map { it.dstX - it.srcX })
         val medianDy = median(active.map { it.dstY - it.srcY })
         val translated =
@@ -147,18 +161,10 @@ class PlanarHomographyTracker(
                     blY = quad.blY + medianDy,
                 ),
             )
-        val translation =
-            floatArrayOf(
-                1f,
-                0f,
-                medianDx,
-                0f,
-                1f,
-                medianDy,
-                0f,
-                0f,
-                1f,
-            )
+        if (isConvexPositive(quad) && !isConvexPositive(translated)) {
+            return PlanarTrackSample(timeUs, quad, identityHomography(), confidence = 0f)
+        }
+        val translation = floatArrayOf(1f, 0f, medianDx, 0f, 1f, medianDy, 0f, 0f, 1f)
         val confidence = (averageConfidence * FALLBACK_CONFIDENCE_FACTOR).coerceIn(0f, 1f)
         return PlanarTrackSample(timeUs, translated, translation, confidence)
     }
@@ -316,6 +322,72 @@ class PlanarHomographyTracker(
             }
         }
         return out
+    }
+
+    /**
+     * Deterministic bounded 4-point RANSAC: enumerates up to
+     * [MAX_RANSAC_ITERATIONS] fixed-stride 4-subsets, keeps the consensus with
+     * the most reprojection inliers (ties by minimum clamped residual sum) and
+     * refits on that consensus. Null when every candidate is degenerate.
+     */
+    internal fun solveHomographyRansac(pairs: List<Correspondence>): Pair<FloatArray, List<Correspondence>>? {
+        val n = pairs.size
+        if (n < MIN_INLIERS) return null
+        val totalCombos = n * (n - 1) * (n - 2) * (n - 3) / 24
+        val step = maxOf(1, totalCombos / MAX_RANSAC_ITERATIONS)
+        var bestConsensus: List<Correspondence>? = null
+        var bestError = Float.MAX_VALUE
+        var comboIndex = 0
+        var attempts = 0
+        outer@ for (a in 0 until n - 3) {
+            for (b in a + 1 until n - 2) {
+                for (c in b + 1 until n - 1) {
+                    for (d in c + 1 until n) {
+                        val rank = comboIndex++
+                        if (rank % step != 0) continue
+                        if (attempts >= MAX_RANSAC_ITERATIONS) break@outer
+                        attempts++
+                        val subset = listOf(pairs[a], pairs[b], pairs[c], pairs[d])
+                        if (hasNearCollinearTriple(subset)) continue
+                        val candidate = solveHomography(subset) ?: continue
+                        val consensus = ArrayList<Correspondence>(n)
+                        var errorSum = 0f
+                        for (pair in pairs) {
+                            val mapped = applyHomography(candidate, pair.srcX, pair.srcY)
+                            val residual =
+                                mapped?.let { hypot(it.first - pair.dstX, it.second - pair.dstY) } ?: Float.MAX_VALUE
+                            if (residual <= RANSAC_INLIER_THRESHOLD) {
+                                consensus += pair
+                                errorSum += residual
+                            }
+                        }
+                        if (consensus.size < MIN_INLIERS) continue
+                        val bestSize = bestConsensus?.size ?: 0
+                        if (consensus.size > bestSize || (consensus.size == bestSize && errorSum < bestError)) {
+                            bestConsensus = consensus
+                            bestError = errorSum
+                        }
+                    }
+                }
+            }
+        }
+        val best = bestConsensus ?: return null
+        val refit = solveHomography(best) ?: return null
+        return refit to best
+    }
+
+    private fun hasNearCollinearTriple(points: List<Correspondence>): Boolean {
+        for (i in 0 until points.size - 2) {
+            for (j in i + 1 until points.size - 1) {
+                for (k in j + 1 until points.size) {
+                    val cross =
+                        (points[j].srcX - points[i].srcX) * (points[k].srcY - points[i].srcY) -
+                            (points[j].srcY - points[i].srcY) * (points[k].srcX - points[i].srcX)
+                    if (abs(cross) < RANSAC_COLLINEAR_EPSILON) return true
+                }
+            }
+        }
+        return false
     }
 
     private fun accumulateNormalEquations(
@@ -481,7 +553,10 @@ class PlanarHomographyTracker(
     companion object {
         const val MIN_INLIER_CONFIDENCE: Float = 0.25f
         const val MIN_INLIERS: Int = 4
-        const val MIN_DET_2X2: Float = 0.05f
+        const val MIN_JACOBIAN_DET: Float = 1e-4f
+        const val MAX_RANSAC_ITERATIONS: Int = 64
+        const val RANSAC_INLIER_THRESHOLD: Float = 0.008f
+        const val RANSAC_COLLINEAR_EPSILON: Float = 1e-4f
         const val OUTLIER_REJECTION_MIN_INLIERS: Int = 6
         const val MIN_OUTLIER_THRESHOLD: Float = 0.005f
         const val FALLBACK_CONFIDENCE_FACTOR: Float = 0.5f
@@ -514,6 +589,29 @@ class PlanarHomographyTracker(
             val py = (homography[3] * x + homography[4] * y + homography[5]) / denom
             if (!px.isFinite() || !py.isFinite()) return null
             return px to py
+        }
+
+        /**
+         * Determinant of the projective Jacobian of [h] at (x, y): positive for
+         * orientation-preserving zoom/perspective, negative for reflections and
+         * zero at singularities. NaN when the point maps to infinity.
+         */
+        internal fun projectiveJacobianDet(
+            h: FloatArray,
+            x: Float,
+            y: Float,
+        ): Float {
+            require(h.size == 9) { "homography3x3 must have 9 elements" }
+            val w = h[6] * x + h[7] * y + h[8]
+            if (!w.isFinite() || abs(w) < 1e-6f) return Float.NaN
+            val u = h[0] * x + h[1] * y + h[2]
+            val v = h[3] * x + h[4] * y + h[5]
+            val invW2 = 1f / (w * w)
+            val duDx = (h[0] * w - u * h[6]) * invW2
+            val duDy = (h[1] * w - u * h[7]) * invW2
+            val dvDx = (h[3] * w - v * h[6]) * invW2
+            val dvDy = (h[4] * w - v * h[7]) * invW2
+            return duDx * dvDy - duDy * dvDx
         }
 
         /** True when every successive edge cross product is strictly positive (top-down winding). */

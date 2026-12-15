@@ -11,9 +11,9 @@ package com.kinetix3d.render.export
 import android.graphics.Bitmap
 import android.opengl.GLES20
 import com.kinetix3d.model.DeviceCapabilityProfile
+import com.kinetix3d.model.GpuCodecQuirks
 import com.kinetix3d.model.ProjectState
 import com.kinetix3d.model.Stage3DAndSimSchemas
-import com.kinetix3d.model.TrackType
 import com.kinetix3d.render.DagRenderExecutor
 import com.kinetix3d.render.EglCore
 import com.kinetix3d.render.ReferenceCountedFboPool
@@ -29,11 +29,13 @@ class OffscreenDagFrameReader(
     private val width: Int,
     private val height: Int,
     private val decoderPool: com.kinetix3d.media.DecoderPool? = null,
+    private val quirks: GpuCodecQuirks = GpuCodecQuirks(),
 ) : AutoCloseable {
     private var egl: EglCore? = null
     private var pool: ReferenceCountedFboPool? = null
     private var handoff: SequentialClipHandoff? = null
     private var executor: DagRenderExecutor? = null
+    private var transitionCompositor: TransitionCompositor? = null
     private var exportStage3d: Stage3DEngine? = null
     private var readbackBytes: ByteBuffer? = null
     private var cachedPlanGraph: com.kinetix3d.model.NodeGraph? = null
@@ -41,30 +43,29 @@ class OffscreenDagFrameReader(
     private var pixelScratch: IntArray? = null
     private var initialized = false
 
-    private val exportClips: List<ExportClipSource> by lazy {
-        val comp = state.activeComposition()
-        comp.clips.values.sortedBy { it.timelineInUs }.mapNotNull { clip ->
-            val track = comp.trackById(clip.trackId) ?: return@mapNotNull null
-            if (track.type != TrackType.VIDEO) return@mapNotNull null
-            val asset = clip.assetId?.let { state.mediaPool[it] } ?: return@mapNotNull null
-            ExportClipSource(
-                clipId = clip.clipId,
-                sourcePath = asset.uri,
-                timelineInUs = clip.timelineInUs,
-                timelineOutUs = clip.timelineOutUs,
-                sourceInUs = clip.sourceInUs,
-                sourceOutUs = clip.sourceOutUs,
-                trackId = clip.trackId,
-                reversed = clip.reversed,
-                sourceWidth = asset.width,
-                sourceHeight = asset.height,
-                originalSourcePath = asset.uri,
-            )
-        }
+    /** Planned once per reader (EXP-07), never per frame. */
+    private val cachedExportPlan: MultiClipExportPlan by lazy {
+        MultiClipExportTimeline.fromProjectState(
+            state = state,
+            startUs = 0L,
+            rangeUs = ExportRangePolicy.effectiveRangeUs(state.activeComposition().durationUs()),
+        )
     }
 
     private fun ensureInitialized(): Boolean {
         if (initialized) return true
+        val ok =
+            try {
+                initializeOnce()
+            } catch (_: Throwable) {
+                false
+            }
+        // EXP-07: never leak EGL/FBO/Stage3D on a partial init failure.
+        if (!ok) close()
+        return ok
+    }
+
+    private fun initializeOnce(): Boolean {
         val core = EglCore()
         if (!core.initialize()) return false
         egl = core
@@ -73,12 +74,8 @@ class OffscreenDagFrameReader(
         core.refreshGlVersion()
         // Bounded pool for readback: full export budget (up to 128MB+) inflates
         // Graphics PSS during GIF/image-sequence export (TASK-P0D PSS gate).
-        // The cap must still cover the peak concurrent FBOs of a full overlay
-        // graph at 1080p (target + group-input + composite (+transform temps)
-        // + polygon + color ~= 5 x 8.3MB); 32MB starved execComposite/polygon
-        // acquires and silently produced 0-frame GIFs. 64MB is allocated once
-        // during warm-up and reused by the process-scoped reader cache, so the
-        // measured warm PSS delta stays bounded.
+        // 64MB covers the peak concurrent FBOs of a full overlay graph at 1080p
+        // and is allocated once during warm-up, reused by the reader cache.
         val baseBudget = FboBudget.forProfile(profile)
         val readbackBudget =
             baseBudget.copy(
@@ -87,7 +84,7 @@ class OffscreenDagFrameReader(
             )
         val fboPool = ReferenceCountedFboPool(readbackBudget.exportBudgetBytes)
         pool = fboPool
-        val seq = SequentialClipHandoff(decoderPool)
+        val seq = SequentialClipHandoff(decoderPool, quirks)
         seq.setMaxForTier(profile.tier, transition = true)
         handoff = seq
         val comp = state.activeComposition()
@@ -97,8 +94,8 @@ class OffscreenDagFrameReader(
                     .any { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
             }
         exportStage3d =
-            if (needsStage3d) {
-                Stage3DEngine(core, profile).also { it.ensureCreated(width, height) }
+            if (needsStage3d && !quirks.disableFilament3d) {
+                Stage3DEngine(core, profile, quirks).also { it.ensureCreated(width, height) }
             } else {
                 null
             }
@@ -109,10 +106,14 @@ class OffscreenDagFrameReader(
                 overlaySource = seq.slot(1),
                 eglCore = core,
                 profile = profile,
+                quirks = quirks,
                 injectedStage3dEngine = exportStage3d,
             )
         executor = dag
         if (!dag.initialize()) return false
+        val compositor = TransitionCompositor()
+        transitionCompositor = compositor
+        if (!compositor.initialize()) return false
         readbackBytes =
             ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
         pixelScratch = IntArray(width * height)
@@ -135,85 +136,63 @@ class OffscreenDagFrameReader(
         val core = egl ?: return null
         val fboPool = pool ?: return null
         val seq = handoff ?: return null
-        val dag = executor ?: return null
+        if (executor == null) return null
         val bytes = readbackBytes ?: return null
         val pixels = pixelScratch ?: return null
-        val comp = state.activeComposition()
-        val rangeUs = ((comp.durationUs() - ptsUs).coerceAtLeast(1L))
-        val plan =
-            MultiClipExportTimeline.plan(
-                clips = exportClips,
-                transitions = comp.transitions.toList(),
-                startUs = 0L,
-                rangeUs = rangeUs + ptsUs,
-            )
-        val active = MultiClipExportTimeline.activeSegmentsAt(plan, ptsUs)
+        val active = MultiClipExportTimeline.activeSegmentsAt(cachedExportPlan, ptsUs)
         if (active.isEmpty()) return null
-        val primary = active.firstOrNull { it.trackId.equals("V1", ignoreCase = true) } ?: active[0]
-        if (!seq.request(0, primary.sourcePath)) return null
-        val secondary = active.firstOrNull { it.clipId != primary.clipId }
-        if (secondary != null) {
-            seq.request(1, secondary.sourcePath)
-        } else {
-            seq.request(1, null)
-        }
+        val ordered =
+            active.sortedWith(compareBy({ it.trackOrder }, { it.timelineStartUs }, { it.clipId }))
+        val activeTransition =
+            cachedExportPlan.transitions.firstOrNull { ptsUs in it.outputStartUs until it.outputEndUs }
+        val transitionPair =
+            activeTransition?.let { cut ->
+                val outgoing = cachedExportPlan.videoSegments.firstOrNull { it.clipId == cut.outgoingClipId }
+                val incoming = cachedExportPlan.videoSegments.firstOrNull { it.clipId == cut.incomingClipId }
+                if (outgoing != null && incoming != null) outgoing to incoming else null
+            }
+        val base =
+            transitionPair?.first
+                ?: active.firstOrNull { it.trackId.equals("V1", ignoreCase = true) }
+                ?: ordered[0]
+        val overlay = transitionPair?.second ?: active.firstOrNull { it.clipId != base.clipId }
         val target = fboPool.acquire(width, height) ?: return null
+        var outgoingHandle: ReferenceCountedFboPool.Handle? = null
+        var incomingHandle: ReferenceCountedFboPool.Handle? = null
         try {
-            // C3/A5: absolute timeline position (plan starts at 0 here) drives the
-            // pure-JVM render params and the transparent-background clear policy.
-            // A4: resolve params first so the render plan is built from the same
-            // effective frame graph that is rendered below (overlay/preview graph),
-            // not unconditionally from the primary clip graph.
-            val timelineUs = ptsUs
-            val renderParams =
-                resolveExportRenderParams(
-                    composition = comp,
-                    primaryClip = comp.clips[primary.clipId],
-                    timelineUs = timelineUs,
-                    overlayFallbackPtsUs =
-                        secondary?.let { MultiClipExportTimeline.sourcePtsUsAt(it, ptsUs) }
-                            ?: MultiClipExportTimeline.sourcePtsUsAt(primary, ptsUs),
-                    fallbackGraph = com.kinetix3d.render.demoClipGraph(),
+            if (transitionPair != null) {
+                outgoingHandle = fboPool.acquire(width, height)
+                incomingHandle = fboPool.acquire(width, height)
+            }
+            val outgoing = outgoingHandle
+            val incoming = incomingHandle
+            if (transitionPair != null && outgoing != null && incoming != null) {
+                val transition = checkNotNull(activeTransition)
+                val overlaySegment = checkNotNull(overlay)
+                // Sequential slot(0) handoff (mirrors HardwareExportSession Tier-3):
+                // outgoing is rendered once, released, then incoming is opened.
+                if (!seq.request(0, base.sourcePath)) return null
+                if (!renderSegment(base, null, outgoing.framebufferId, ptsUs, alphaFormat)) return null
+                seq.request(0, null)
+                if (!seq.request(0, overlaySegment.sourcePath)) return null
+                if (!renderSegment(overlaySegment, null, incoming.framebufferId, ptsUs, alphaFormat)) return null
+                transitionCompositor?.composite(
+                    params = TransitionPlanEvaluator.evaluate(transition, ptsUs),
+                    outgoingTextureId = outgoing.textureId,
+                    incomingTextureId = incoming.textureId,
+                    targetFramebuffer = target.framebufferId,
+                    width = width,
+                    height = height,
                 )
-            val graph =
-                renderParams.frameGraph.takeIf { it.nodes.containsKey(it.outputNodeId) }
-                    ?: com.kinetix3d.render.demoClipGraph()
-            val renderPlan =
-                cachedRenderPlan?.takeIf { cachedPlanGraph == graph } ?: DagRenderPlanner()
-                    .plan(
-                        graph = graph,
-                        comp = comp.settings.copy(width = width, height = height),
-                        previewScale = 1f,
-                        profile = profile,
-                        export = true,
-                    ).also {
-                        cachedPlanGraph = graph
-                        cachedRenderPlan = it
-                    }
-            val transparentBackground = resolveTransparentBackground(alphaFormat, comp, timelineUs)
-            val ok =
-                dag.render(
-                    plan = renderPlan,
-                    graph = graph,
-                    windowWidth = width,
-                    windowHeight = height,
-                    ptsUs = MultiClipExportTimeline.sourcePtsUsAt(primary, ptsUs),
-                    playing = false,
-                    overlayPtsUs =
-                        secondary?.let { MultiClipExportTimeline.sourcePtsUsAt(it, ptsUs) }
-                            ?: MultiClipExportTimeline.sourcePtsUsAt(primary, ptsUs),
-                    targetFboId = target.framebufferId,
-                    polygons = renderParams.polygons,
-                    export = true,
-                    clipTransform = renderParams.clipTransform,
-                    activeClipId = renderParams.activeClipId,
-                    clipLocalPtsUs = renderParams.clipLocalPtsUs,
-                    overlayClipTransform = renderParams.overlayClipTransform,
-                    overlayClipId = renderParams.overlayClipId,
-                    overlayClipLocalPtsUs = renderParams.overlayClipLocalPtsUs,
-                    transparentBackground = transparentBackground,
-                )
-            if (!ok) return null
+            } else {
+                if (!seq.request(0, base.sourcePath)) return null
+                if (overlay != null) {
+                    seq.request(1, overlay.sourcePath)
+                } else {
+                    seq.request(1, null)
+                }
+                if (!renderSegment(base, overlay, target.framebufferId, ptsUs, alphaFormat)) return null
+            }
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, target.framebufferId)
             bytes.position(0)
             GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, bytes)
@@ -240,14 +219,80 @@ class OffscreenDagFrameReader(
             bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
             return bitmap
         } finally {
+            outgoingHandle?.let(fboPool::release)
+            incomingHandle?.let(fboPool::release)
             fboPool.release(target)
             core.makeCurrent()
         }
     }
 
+    /** Renders [segment] (plus optional overlay) into [targetFboId]. */
+    private fun renderSegment(
+        segment: VideoSegment,
+        overlay: VideoSegment?,
+        targetFboId: Int,
+        ptsUs: Long,
+        alphaFormat: OffscreenAlphaFormat,
+    ): Boolean {
+        val dag = executor ?: return false
+        val comp = state.activeComposition()
+        // C3/A5: absolute timeline position (plan starts at 0 here) drives the
+        // pure-JVM render params and the transparent-background clear policy.
+        val renderParams =
+            resolveExportRenderParams(
+                composition = comp,
+                primaryClip = comp.clips[segment.clipId],
+                timelineUs = ptsUs,
+                overlayFallbackPtsUs =
+                    overlay?.let { MultiClipExportTimeline.sourcePtsUsAt(it, ptsUs) }
+                        ?: MultiClipExportTimeline.sourcePtsUsAt(segment, ptsUs),
+                fallbackGraph = com.kinetix3d.render.demoClipGraph(),
+            )
+        val graph =
+            renderParams.frameGraph.takeIf { it.nodes.containsKey(it.outputNodeId) }
+                ?: com.kinetix3d.render.demoClipGraph()
+        val renderPlan =
+            cachedRenderPlan?.takeIf { cachedPlanGraph == graph } ?: DagRenderPlanner()
+                .plan(
+                    graph = graph,
+                    comp = comp.settings.copy(width = width, height = height),
+                    previewScale = 1f,
+                    profile = profile,
+                    export = true,
+                ).also {
+                    cachedPlanGraph = graph
+                    cachedRenderPlan = it
+                }
+        val transparentBackground = resolveTransparentBackground(alphaFormat, comp, ptsUs)
+        return dag.render(
+            plan = renderPlan,
+            graph = graph,
+            windowWidth = width,
+            windowHeight = height,
+            ptsUs = MultiClipExportTimeline.sourcePtsUsAt(segment, ptsUs),
+            playing = false,
+            overlayPtsUs =
+                overlay?.let { MultiClipExportTimeline.sourcePtsUsAt(it, ptsUs) }
+                    ?: MultiClipExportTimeline.sourcePtsUsAt(segment, ptsUs),
+            targetFboId = targetFboId,
+            polygons = renderParams.polygons,
+            export = true,
+            clipTransform = renderParams.clipTransform,
+            activeClipId = renderParams.activeClipId,
+            clipLocalPtsUs = renderParams.clipLocalPtsUs,
+            overlayClipTransform = renderParams.overlayClipTransform,
+            overlayClipId = renderParams.overlayClipId,
+            overlayClipLocalPtsUs = renderParams.overlayClipLocalPtsUs,
+            transparentBackground = transparentBackground,
+        )
+    }
+
     override fun close() {
         runCatching { executor?.close() }
         executor = null
+        // EXP-07: release the compositor while EGL is still alive.
+        runCatching { transitionCompositor?.release() }
+        transitionCompositor = null
         runCatching { handoff?.close() }
         handoff = null
         runCatching { pool?.close() }
