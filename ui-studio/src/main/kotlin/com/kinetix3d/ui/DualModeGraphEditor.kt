@@ -157,9 +157,18 @@ fun DualModeGraphEditor(
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val compactHeight = maxHeight < 360.dp || isCompactLandscape
+        // Ultra-short panes (e.g. a bottom-edge curve pane below a 48 dp BSP header
+        // on a 490 dp landscape screen) must spend every dp on content: any chrome
+        // above the keyframe nav row pushes its touch bounds under the nav bar.
+        val veryCompactHeight = maxHeight < 160.dp
         val rulerHeight = if (isCompactLandscape) 32.dp else 44.dp
         val canvasHeight = if (compactHeight) 80.dp else 140.dp
-        val rootPadding = if (compactHeight) 6.dp else 12.dp
+        val rootPadding =
+            when {
+                veryCompactHeight -> 0.dp
+                compactHeight -> 6.dp
+                else -> 12.dp
+            }
         // D-18 filter + parameter strip. Hoisted above the canvas in short panes so
         // the chip row never clips against the pane's bottom edge / gesture inset.
         val paramStrip: @Composable () -> Unit = {
@@ -206,7 +215,7 @@ fun DualModeGraphEditor(
                         RoundedCornerShape(StudioShapeTokens.radiusMd),
                     ).verticalScroll(rememberScrollState())
                     .padding(rootPadding),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(if (veryCompactHeight) 0.dp else 4.dp),
         ) {
             // TASK-009A §2.3: responsive header so VALUE | VELOCITY + Copy/Paste never
             // clip on narrow side panels (251 dp foldable inner, 296 dp landscape drawer).

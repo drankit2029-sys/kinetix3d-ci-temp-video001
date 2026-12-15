@@ -338,13 +338,15 @@ internal fun StudioCurveEditorHost(
     DualModeGraphEditor(
         // Keep the plot and its bottom controls clear of the gesture/home bar only
         // when this host is actually docked at the bottom edge; a non-bottom BSP
-        // pane must not reserve dead nav-bar space.
+        // pane must not reserve dead nav-bar space. The testTag must stay LAST so
+        // uiautomator reports the padded content bounds, not the outer node that
+        // still includes the reserved inset.
         modifier =
             modifier
-                .semantics { testTagsAsResourceId = true }
-                .testTag("studio_curve_editor_host")
                 .then(if (reserveBottomNavInset) Modifier.navigationBarsPadding() else Modifier)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 12.dp)
+                .semantics { testTagsAsResourceId = true }
+                .testTag("studio_curve_editor_host"),
         mode = mode,
         onModeChange = { nextMode ->
             holder.graphEditorModeState.value = nextMode
