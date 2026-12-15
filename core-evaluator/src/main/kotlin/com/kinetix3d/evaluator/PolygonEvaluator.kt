@@ -18,6 +18,8 @@ data class ArcLengthTable(
 )
 
 object PolygonEvaluator {
+    private const val MAX_SUBDIVIDE_DEPTH = 10
+
     /** Adaptive de Casteljau flattening; bounded to <= [maxPoints] vertices. */
     fun flatten(
         shape: PolygonShape,
@@ -68,7 +70,7 @@ object PolygonEvaluator {
         val pts = table.points
         if (pts.isEmpty()) return PolygonPoint(0f, 0f)
         if (pts.size == 1 || table.totalLength <= 0f) return pts.first()
-        val d = distance.coerceIn(0f, table.totalLength)
+        val d = if (distance.isFinite()) distance.coerceIn(0f, table.totalLength) else 0f
         var lo = 0
         var hi = table.cumulative.lastIndex
         while (lo < hi) {
@@ -106,6 +108,7 @@ object PolygonEvaluator {
         tol: Float,
         out: MutableList<PolygonPoint>,
         maxPoints: Int,
+        depth: Int = 0,
     ) {
         if (out.size >= maxPoints) return
         // de Casteljau split at t=0.5
@@ -115,12 +118,14 @@ object PolygonEvaluator {
         val p012 = mid(p01, p12)
         val p123 = mid(p12, p23)
         val p0123 = mid(p012, p123)
-        if (isFlat(p0, p01, p012, p0123, tol) || out.size >= maxPoints - 2) {
+        val leftFlat = isFlat(p0, p01, p012, p0123, tol)
+        val rightFlat = isFlat(p0123, p123, p23, p3, tol)
+        if ((leftFlat && rightFlat) || depth >= MAX_SUBDIVIDE_DEPTH || out.size >= maxPoints - 2) {
             out += p0123
         } else {
-            subdivide(p0, p01, p012, p0123, tol, out, maxPoints)
-            out += p0123
-            subdivide(p0123, p123, p23, p3, tol, out, maxPoints)
+            if (!leftFlat) subdivide(p0, p01, p012, p0123, tol, out, maxPoints, depth + 1)
+            if (out.size < maxPoints) out += p0123
+            if (!rightFlat) subdivide(p0123, p123, p23, p3, tol, out, maxPoints, depth + 1)
         }
     }
 

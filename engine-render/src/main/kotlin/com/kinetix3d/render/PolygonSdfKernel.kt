@@ -20,6 +20,79 @@ class PolygonSdfKernel {
     var ready: Boolean = false
         private set
 
+    private val uboScratchFloats = FloatArray(MAX_SEGMENTS * 2 * 4)
+    private val uboScratchBuffer: FloatBuffer =
+        ByteBuffer
+            .allocateDirect(MAX_SEGMENTS * 2 * 4 * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+
+    internal fun scratchBufferIdentityHash(): Int = System.identityHashCode(uboScratchBuffer)
+
+    internal fun scratchFloatAt(index: Int): Float = uboScratchFloats[index]
+
+    /**
+     * Packs primary + secondary polygon segments and feathers into the reusable
+     * [uboScratchFloats] scratch array (zeroing stale tails), mirrors them into
+     * [uboScratchBuffer] and returns `segCount to segCount2`.
+     */
+    internal fun packSegmentsIntoScratch(
+        shape: PolygonShape,
+        second: PolygonShape?,
+        effectiveFeather: Float,
+    ): Pair<Int, Int> {
+        val (segments, feathers) = flatten(shape, effectiveFeather)
+        val (segments2, feathers2) =
+            if (second != null) {
+                flatten(second, effectiveFeather)
+            } else {
+                Pair(emptyList(), emptyList())
+            }
+        val segCount = min(MAX_SEGMENTS, segments.size)
+        val segCount2 = min(MAX_SEGMENTS - segCount, segments2.size)
+        uboScratchFloats.fill(0f)
+        // block 0: segments [0 .. MAX_SEGMENTS)
+        for (i in 0 until segCount) {
+            val s = segments[i]
+            val o = i * 4
+            uboScratchFloats[o + 0] = s[0]
+            uboScratchFloats[o + 1] = s[1]
+            uboScratchFloats[o + 2] = s[2]
+            uboScratchFloats[o + 3] = s[3]
+        }
+        val secondOffset = segCount
+        for (i in 0 until segCount2) {
+            val s = segments2[i]
+            val o = (secondOffset + i) * 4
+            uboScratchFloats[o + 0] = s[0]
+            uboScratchFloats[o + 1] = s[1]
+            uboScratchFloats[o + 2] = s[2]
+            uboScratchFloats[o + 3] = s[3]
+        }
+        // block 1: feathers [MAX_SEGMENTS .. 2*MAX_SEGMENTS)
+        val featherBase = MAX_SEGMENTS * 4
+        for (i in 0 until segCount) {
+            val f = feathers[i]
+            val o = featherBase + i * 4
+            uboScratchFloats[o + 0] = f[0]
+            uboScratchFloats[o + 1] = f[1]
+            uboScratchFloats[o + 2] = f[2]
+            uboScratchFloats[o + 3] = f[3]
+        }
+        for (i in 0 until segCount2) {
+            val f = feathers2[i]
+            val o = featherBase + (secondOffset + i) * 4
+            uboScratchFloats[o + 0] = f[0]
+            uboScratchFloats[o + 1] = f[1]
+            uboScratchFloats[o + 2] = f[2]
+            uboScratchFloats[o + 3] = f[3]
+        }
+        uboScratchBuffer.clear()
+        uboScratchBuffer.put(uboScratchFloats)
+        uboScratchBuffer.flip()
+        return segCount to segCount2
+    }
+
     fun ensureCreated(): Boolean {
         if (ready) return true
         ready = quad.create(Phase4Shaders.POLYGON_SDF_FRAG)
@@ -52,68 +125,10 @@ class PolygonSdfKernel {
     ): Boolean {
         if (!ensureCreated()) return false
         val effectiveFeather = (featherOverride ?: shape.feather).coerceAtLeast(0f)
-        val (segments, feathers) = flatten(shape, effectiveFeather)
-        val (segments2, feathers2) =
-            if (second !=
-                null
-            ) {
-                flatten(second, effectiveFeather)
-            } else {
-                Pair(emptyList(), emptyList())
-            }
-        val segCount = min(MAX_SEGMENTS, segments.size)
-        val segCount2 = min(MAX_SEGMENTS - segCount, segments2.size)
-
-        val floats = FloatArray(MAX_SEGMENTS * 2 * 4) // segments vec4 + feathers vec4 packed as two blocks
-        // block 0: segments [0 .. MAX_SEGMENTS)
-        for (i in 0 until segCount) {
-            val s = segments[i]
-            val o = i * 4
-            floats[o + 0] = s[0]
-            floats[o + 1] = s[1]
-            floats[o + 2] = s[2]
-            floats[o + 3] = s[3]
-        }
-        val secondOffset = segCount
-        for (i in 0 until segCount2) {
-            val s = segments2[i]
-            val o = (secondOffset + i) * 4
-            floats[o + 0] = s[0]
-            floats[o + 1] = s[1]
-            floats[o + 2] = s[2]
-            floats[o + 3] = s[3]
-        }
-        // block 1: feathers [MAX_SEGMENTS .. 2*MAX_SEGMENTS)
-        val featherBase = MAX_SEGMENTS * 4
-        for (i in 0 until segCount) {
-            val f = feathers[i]
-            val o = featherBase + i * 4
-            floats[o + 0] = f[0]
-            floats[o + 1] = f[1]
-            floats[o + 2] = f[2]
-            floats[o + 3] = f[3]
-        }
-        for (i in 0 until segCount2) {
-            val f = feathers2[i]
-            val o = featherBase + (secondOffset + i) * 4
-            floats[o + 0] = f[0]
-            floats[o + 1] = f[1]
-            floats[o + 2] = f[2]
-            floats[o + 3] = f[3]
-        }
-
-        val buf: FloatBuffer =
-            ByteBuffer
-                .allocateDirect(floats.size * 4)
-                .order(ByteOrder.nativeOrder())
-                .asFloatBuffer()
-                .apply {
-                    put(floats)
-                    position(0)
-                }
+        val (segCount, segCount2) = packSegmentsIntoScratch(shape, second, effectiveFeather)
 
         GLES30.glBindBuffer(GLES30.GL_UNIFORM_BUFFER, uboId)
-        GLES30.glBufferSubData(GLES30.GL_UNIFORM_BUFFER, 0, floats.size * 4, buf)
+        GLES30.glBufferSubData(GLES30.GL_UNIFORM_BUFFER, 0, uboScratchFloats.size * 4, uboScratchBuffer)
         val blockIndex = GLES30.glGetUniformBlockIndex(quad.programId, "PolygonData")
         if (blockIndex >= 0) {
             GLES30.glUniformBlockBinding(quad.programId, blockIndex, 0)
