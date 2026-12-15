@@ -54,7 +54,7 @@ internal class DagFxPassHandlers(
     private val checkGl: (String) -> Unit,
 ) {
     internal fun execColorSuite(ctx: NodePassContext): Boolean {
-        if (kernelInit.isFailed("colorSuite")) return skip(ctx)
+        if (kernelInit.isFailed("colorAndTime")) return skip(ctx)
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
         colorAndTime.renderColorSuite(
             inputTexture = ctx.currentTexture,
@@ -108,7 +108,7 @@ internal class DagFxPassHandlers(
     }
 
     internal fun execTiles(ctx: NodePassContext): Boolean {
-        if (kernelInit.isFailed("tiles")) return skip(ctx)
+        if (kernelInit.isFailed("distortAndStyle")) return skip(ctx)
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
         distortAndStyle.renderTiles(
             inputTexture = ctx.currentTexture,
@@ -128,10 +128,11 @@ internal class DagFxPassHandlers(
     }
 
     internal fun execBlur(ctx: NodePassContext): Boolean {
-        if (kernelInit.isFailed("blur")) return skip(ctx)
+        if (kernelInit.isFailed("blurAndGlow")) return skip(ctx)
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
         val radiusPx = ctx.param(ctx.pass.nodeId, "radius", 0.02f) * ctx.viewportHeight
         val quality = ctx.param(ctx.pass.nodeId, "quality", 2f).toInt().coerceIn(1, 4)
+        val edgeThreshold = ctx.param(ctx.pass.nodeId, "edgeThreshold", 0.1f).coerceIn(0.001f, 1f)
         val ok =
             when (ctx.pass.modeId ?: "gaussian") {
                 "kawase" -> {
@@ -206,7 +207,7 @@ internal class DagFxPassHandlers(
                         width = ctx.roiWidth,
                         height = ctx.roiHeight,
                         radiusPx = radiusPx,
-                        edgeThreshold = 0.1f,
+                        edgeThreshold = edgeThreshold,
                         quality = quality,
                     )
                     true
@@ -227,18 +228,37 @@ internal class DagFxPassHandlers(
                 }
 
                 else -> {
-                    // gaussian -> legacy separable blur semantics via directional kernel
-                    blurAndGlow.renderDirectional(
-                        inputTexture = ctx.currentTexture,
-                        outputFramebuffer = out.framebufferId,
-                        width = ctx.roiWidth,
-                        height = ctx.roiHeight,
-                        radiusPx = radiusPx,
-                        angleDegrees = 0f,
-                        mode = BlurAndGlowKernels.BlurMode.DIRECTIONAL,
-                        quality = quality,
-                    )
-                    true
+                    // gaussian -> true separable 2-pass (H then V) via the directional kernel.
+                    val mid = pool.acquire(ctx.roiWidth, ctx.roiHeight)
+                    if (mid == null) {
+                        false
+                    } else {
+                        try {
+                            blurAndGlow.renderDirectional(
+                                inputTexture = ctx.currentTexture,
+                                outputFramebuffer = mid.framebufferId,
+                                width = ctx.roiWidth,
+                                height = ctx.roiHeight,
+                                radiusPx = radiusPx,
+                                angleDegrees = 0f,
+                                mode = BlurAndGlowKernels.BlurMode.DIRECTIONAL,
+                                quality = quality,
+                            )
+                            blurAndGlow.renderDirectional(
+                                inputTexture = mid.textureId,
+                                outputFramebuffer = out.framebufferId,
+                                width = ctx.roiWidth,
+                                height = ctx.roiHeight,
+                                radiusPx = radiusPx,
+                                angleDegrees = 90f,
+                                mode = BlurAndGlowKernels.BlurMode.DIRECTIONAL,
+                                quality = quality,
+                            )
+                            true
+                        } finally {
+                            pool.release(mid)
+                        }
+                    }
                 }
             }
         if (!ok) {
@@ -379,7 +399,7 @@ internal class DagFxPassHandlers(
     }
 
     internal fun execKeyer(ctx: NodePassContext): Boolean {
-        if (kernelInit.isFailed("keyer")) return skip(ctx)
+        if (kernelInit.isFailed("colorAndTime")) return skip(ctx)
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
         val mattePath =
             (
@@ -411,7 +431,7 @@ internal class DagFxPassHandlers(
     }
 
     internal fun execOscillate(ctx: NodePassContext): Boolean {
-        if (kernelInit.isFailed("oscillate")) return skip(ctx)
+        if (kernelInit.isFailed("distortAndStyle")) return skip(ctx)
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
         distortAndStyle.renderOscillate(
             inputTexture = ctx.currentTexture,
@@ -431,7 +451,7 @@ internal class DagFxPassHandlers(
     }
 
     internal fun execOptics(ctx: NodePassContext): Boolean {
-        if (kernelInit.isFailed("optics")) return skip(ctx)
+        if (kernelInit.isFailed("distortAndStyle")) return skip(ctx)
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
         distortAndStyle.renderOptics(
             inputTexture = ctx.currentTexture,
@@ -454,7 +474,7 @@ internal class DagFxPassHandlers(
     }
 
     internal fun execLayerStyle(ctx: NodePassContext): Boolean {
-        if (kernelInit.isFailed("layerStyle")) return skip(ctx)
+        if (kernelInit.isFailed("distortAndStyle")) return skip(ctx)
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
         distortAndStyle.renderLayerStyle(
             inputTexture = ctx.currentTexture,
@@ -477,7 +497,7 @@ internal class DagFxPassHandlers(
     }
 
     internal fun execCornerPin(ctx: NodePassContext): Boolean {
-        if (kernelInit.isFailed("cornerPin")) return skip(ctx)
+        if (kernelInit.isFailed("distortAndStyle")) return skip(ctx)
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
         val aspect = ctx.viewportHeight.toFloat() / ctx.viewportWidth
         val corners =

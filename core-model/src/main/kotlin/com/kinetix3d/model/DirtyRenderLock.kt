@@ -60,6 +60,10 @@ class DirtyRenderLock(
     @Volatile
     private var mapped: MappedByteBuffer? = null
 
+    /** Reused across frames: beginFrame/clearAfterSwap run at 120 Hz. Guarded by @Synchronized callers. */
+    private val crc32 = CRC32()
+    private val crcScratch = ByteArray(OFFSET_CRC)
+
     /** Starts (or advances) a frame: generation must be non-zero while drawing. */
     @Synchronized
     fun beginFrame(
@@ -133,11 +137,12 @@ class DirtyRenderLock(
     }
 
     private fun crcOf(buffer: ByteBuffer): Int {
-        val crc = CRC32()
+        crc32.reset()
         for (offset in 0 until OFFSET_CRC) {
-            crc.update(buffer.get(offset).toInt())
+            crcScratch[offset] = buffer.get(offset)
         }
-        return crc.value.toInt()
+        crc32.update(crcScratch, 0, OFFSET_CRC)
+        return crc32.value.toInt()
     }
 
     @Synchronized

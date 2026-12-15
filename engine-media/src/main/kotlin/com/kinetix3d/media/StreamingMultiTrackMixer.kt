@@ -1172,6 +1172,7 @@ class MediaClipBlockReader(
     private var activeAfd: android.content.res.AssetFileDescriptor? = null
     private var resampler: StreamingLinearResampler? = null
     private var seededSourceRate: Int = 48_000
+    private var seededSourceChannels: Int = 2
     private var pendingPosUs: Long = entry.sourceInUs
     private var exhausted = false
 
@@ -1185,6 +1186,16 @@ class MediaClipBlockReader(
     private var starvationLogged = false
     private var reversedCursorUs: Long = entry.sourceOutUs
     private var timelineCursorUs: Long = entry.timelineInUs
+
+    // Exact frame→µs clock for the remap playhead: no cumulative truncation
+    // drift over long clips (naive per-block integer division lost 2/3 µs per
+    // 2048-frame block at 48 kHz).
+    private val timelineClock = ExactAudioFrameClock()
+
+    init {
+        timelineClock.reset(entry.timelineInUs)
+    }
+
     private var reversedDecodeFailed = false
     private var timeRemapResampler: AudioTimeRemapResampler? = null
 
@@ -1230,6 +1241,7 @@ class MediaClipBlockReader(
     ) {
         seekSourceUs(sourceUs)
         timelineCursorUs = timelineUs
+        timelineClock.reset(timelineUs)
         timeRemapResampler?.reset()
     }
 
@@ -1237,6 +1249,7 @@ class MediaClipBlockReader(
         pendingPosUs = sourceUs.coerceAtLeast(0L)
         reversedCursorUs = sourceUs.coerceAtLeast(0L)
         timelineCursorUs = entry.timelineInUs
+        timelineClock.reset(entry.timelineInUs)
         reversedDecodeFailed = false
         exhausted = false
         inputEosQueued = false
@@ -1299,7 +1312,7 @@ class MediaClipBlockReader(
                 resampler.pullRemapped(out, written * 2, maxFrames - written, timelineCursorUs, entry, exhausted)
             if (pulled > 0) {
                 written += pulled
-                timelineCursorUs += pulled * 1_000_000L / StreamingMultiTrackMixer.SAMPLE_RATE_HZ
+                timelineCursorUs = timelineClock.advance(pulled)
                 continue
             }
             // `out` is only reused as decode scratch while nothing was
@@ -1463,7 +1476,7 @@ class MediaClipBlockReader(
             val drained = resampler.pullRemapped(out, written * 2, maxFrames - written, timelineCursorUs, entry, eos)
             if (drained > 0) {
                 written += drained
-                timelineCursorUs += drained * 1_000_000L / StreamingMultiTrackMixer.SAMPLE_RATE_HZ
+                timelineCursorUs = timelineClock.advance(drained)
                 continue
             }
             if (eos) break
@@ -1471,18 +1484,27 @@ class MediaClipBlockReader(
             if (freeUs <= 0L) break
             val chunkEnd = reversedCursorUs
             val chunkStart = maxOf(entry.sourceInUs, chunkEnd - minOf(REVERSED_CHUNK_US, freeUs))
+            val isWav = entry.sourcePath.endsWith(".wav", ignoreCase = true)
             var reportedState: ClipDecoderState? = null
             val decoded =
-                decodeRangeToStereo48k(
-                    entry.sourcePath,
-                    chunkStart,
-                    chunkEnd - chunkStart,
-                    context = context,
-                    outState = { reportedState = it },
-                )
+                if (isWav) {
+                    // Fast WAV path: reads PCM directly, no MediaCodec involved.
+                    decodeRangeToStereo48k(
+                        entry.sourcePath,
+                        chunkStart,
+                        chunkEnd - chunkStart,
+                        context = context,
+                        outState = { reportedState = it },
+                    )
+                } else {
+                    // Non-WAV: stay on the reader's persistent extractor/codec
+                    // instead of creating 4 codecs per second of reversed audio.
+                    decodeReversedChunkPersistent(chunkStart, chunkEnd)
+                }
             if (decoded == null) {
                 reversedDecodeFailed = true
-                decoderStateInternal = classifyReversedDecodeFailure(reportedState)
+                val reported = if (isWav) reportedState else decoderStateInternal
+                decoderStateInternal = classifyReversedDecodeFailure(reported)
                 if (decoderStateInternal == ClipDecoderState.NO_AUDIO_TRACK) probeHasAudioTrackInternal = false
                 continue
             }
@@ -1494,6 +1516,145 @@ class MediaClipBlockReader(
         }
         if (reversedDecodeFailed && resampler.availableInputFrames == 0) exhausted = true
         return written
+    }
+
+    /**
+     * Decodes one reversed chunk through the reader's persistent extractor +
+     * codec: flush, seek backwards to the chunk start, decode until
+     * [chunkEndUs], trim keyframe lead-in and return 48 kHz stereo. The codec
+     * is never released between chunks (only [close] does), so reversed
+     * playback no longer pays 4 codec create/configure/start/stop cycles per
+     * second. Returns null on failure.
+     */
+    private fun decodeReversedChunkPersistent(
+        chunkStartUs: Long,
+        chunkEndUs: Long,
+    ): FloatArray? {
+        val startUs = chunkStartUs.coerceAtLeast(0L)
+        val endUs = maxOf(chunkEndUs, startUs)
+        var retried = false
+        while (true) {
+            if (!ensureDecoder()) return null
+            val ex = extractor ?: return null
+            val dec = codec ?: return null
+            try {
+                dec.flush()
+                ex.seekTo(startUs, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                return decodeReversedRange(dec, ex, startUs, endUs)
+            } catch (codecException: android.media.MediaCodec.CodecException) {
+                decoderFailureInternal = codecException
+                if (retried) return null
+                retried = true
+                // Broken codec: drop extractor + codec once and retry through
+                // ensureDecoder() before giving up on this reversed chunk.
+                releaseCodecAndExtractor()
+            }
+        }
+    }
+
+    /** Bounded decode of `[startUs, endUs)` from an already-seeked codec. */
+    private fun decodeReversedRange(
+        dec: android.media.MediaCodec,
+        ex: android.media.MediaExtractor,
+        startUs: Long,
+        endUs: Long,
+    ): FloatArray {
+        val info = android.media.MediaCodec.BufferInfo()
+        val collected = ArrayList<Float>()
+        var srcRate = seededSourceRate
+        var srcCh = seededSourceChannels.coerceAtLeast(1)
+        var inputDone = false
+        var outputDone = false
+        var tryAgainAfterInputDone = 0
+        var guard = 0
+        while (!outputDone && guard < REVERSED_DECODE_ITERATIONS) {
+            guard++
+            if (!inputDone) {
+                val inIndex = dec.dequeueInputBuffer(10_000L)
+                if (inIndex >= 0) {
+                    val buf = dec.getInputBuffer(inIndex)
+                    val size = if (buf != null) ex.readSampleData(buf, 0) else -1
+                    val pts = ex.sampleTime
+                    if (size < 0 || pts >= endUs) {
+                        dec.queueInputBuffer(
+                            inIndex,
+                            0,
+                            0,
+                            0L,
+                            android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                        )
+                        inputDone = true
+                    } else {
+                        dec.queueInputBuffer(inIndex, 0, size, pts, 0)
+                        ex.advance()
+                    }
+                }
+            }
+            val outIndex = dec.dequeueOutputBuffer(info, 10_000L)
+            if (outIndex >= 0) {
+                tryAgainAfterInputDone = 0
+                val endOfStream = info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                val buffer = dec.getOutputBuffer(outIndex)
+                if (buffer != null && info.size > 0) {
+                    val byteCount = (info.size / 2) * 2
+                    val slice =
+                        buffer
+                            .duplicate()
+                            .apply {
+                                position(info.offset)
+                                limit(info.offset + byteCount)
+                            }.slice()
+                            .order(java.nio.ByteOrder.nativeOrder())
+                    val shorts = ShortArray(byteCount / 2)
+                    slice.asShortBuffer().get(shorts)
+                    val floats = FloatArray(shorts.size) { shorts[it] / 32768f }
+                    val frames = shorts.size / srcCh
+                    val stereo = OfflineAudioResampler.toStereo(floats, srcCh, frames)
+                    // SEEK_TO_PREVIOUS_SYNC starts at the prior keyframe: drop lead-in.
+                    val skip = SeekLeadInTrimmer.framesToSkip(info.presentationTimeUs, startUs, srcRate, frames)
+                    for (i in skip * 2 until stereo.size) collected.add(stereo[i])
+                }
+                dec.releaseOutputBuffer(outIndex, false)
+                if (endOfStream) outputDone = true
+            } else if (outIndex == android.media.MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                tryAgainAfterInputDone = 0
+                val fmt = dec.outputFormat
+                srcRate =
+                    runCatching { fmt.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE) }
+                        .getOrDefault(srcRate)
+                srcCh =
+                    runCatching { fmt.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT) }
+                        .getOrDefault(srcCh)
+                        .coerceAtLeast(1)
+            } else if (outIndex == android.media.MediaCodec.INFO_TRY_AGAIN_LATER && inputDone) {
+                // Bounded EOS drain: a stalled codec must never hang the render.
+                if (++tryAgainAfterInputDone >= REVERSED_EOS_TRY_AGAIN) break
+            }
+        }
+        val stereo = collected.toFloatArray()
+        val resampled = if (srcRate == 48_000) stereo else OfflineAudioResampler.resample(stereo, srcRate, 2, 48_000)
+        if (endUs > startUs) {
+            // Cap end-PTS overshoot (AAC padding / overlap) to the exact chunk span.
+            val expectedFloats = ((endUs - startUs) * 48_000L / 1_000_000L).toInt() * 2
+            if (resampled.size > expectedFloats) return resampled.copyOf(expectedFloats)
+        }
+        return resampled
+    }
+
+    /** Drops a broken codec + extractor once so [ensureDecoder] can reopen fresh. */
+    private fun releaseCodecAndExtractor() {
+        runCatching { codec?.stop() }
+        runCatching { codec?.release() }
+        codec = null
+        runCatching { extractor?.release() }
+        extractor = null
+        // AFD strictly after the extractor that owns its fd.
+        runCatching { activeAfd?.close() }
+        activeAfd = null
+        decoderStateInternal = ClipDecoderState.NOT_ATTEMPTED
+        decoderFailureInternal = null
+        inputEosQueued = false
+        outputEosSeen = false
     }
 
     private fun ensureDecoder(): Boolean {
@@ -1545,6 +1706,10 @@ class MediaClipBlockReader(
                 seedSourceSampleRate(
                     runCatching { format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE) }.getOrNull(),
                 )
+            seededSourceChannels =
+                runCatching { format.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT) }
+                    .getOrDefault(2)
+                    .coerceAtLeast(1)
             val mime =
                 format.getString(android.media.MediaFormat.KEY_MIME)
                     ?: throw IllegalStateException("audio track has no mime for ${entry.sourcePath}")
@@ -1607,6 +1772,12 @@ class MediaClipBlockReader(
     companion object {
         private const val REVERSED_CHUNK_US = 250_000L
         private const val FORWARD_READ_ITERATIONS = 16
+
+        /** Bounded decode rounds per reversed chunk (10 ms dequeue timeout each). */
+        private const val REVERSED_DECODE_ITERATIONS = 512
+
+        /** Consecutive INFO_TRY_AGAIN_LATER rounds after input EOS before giving up (~0.5 s). */
+        private const val REVERSED_EOS_TRY_AGAIN = 50
 
         /** ~100 output-dequeue rounds at 10 ms ≈ 1 s (≤2 s with input waits). */
         private const val FIRST_FRAME_WAIT_ITERATIONS = 100

@@ -49,7 +49,9 @@ class DagRenderPlanner(
         profile: DeviceCapabilityProfile,
         export: Boolean = false,
     ): RenderPlan {
-        require(previewScale > 0f) { "previewScale must be positive" }
+        require(previewScale.isFinite() && previewScale > 0f) {
+            "previewScale must be finite and positive: $previewScale"
+        }
         val budget = FboBudget.forProfile(profile)
         val width = if (export) comp.width else max(1, (comp.width * previewScale).roundToInt())
         val height = if (export) comp.height else max(1, (comp.height * previewScale).roundToInt())

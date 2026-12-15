@@ -66,8 +66,8 @@ class RenderThread(
     @Volatile
     private var sourceErrorListener: ((String?) -> Unit)? = null
 
-    @Volatile
-    private var lastTicket: RenderTicket? = null
+    /** Latest ticket ever submitted; never mutated in place (overrides merge on the render thread). */
+    private val lastTicketRef = AtomicReference<RenderTicket?>(null)
 
     private var eglCore: EglCore? = null
     private var renderer: TestPatternRenderer? = null
@@ -148,7 +148,7 @@ class RenderThread(
             executor?.close()
             executor = null
             createSource()
-            lastTicket?.let { pendingTicket.set(it) }
+            lastTicketRef.get()?.let { pendingTicket.set(it) }
             renderFrame()
         }
     }
@@ -166,10 +166,10 @@ class RenderThread(
 
     fun setTransientOverrides(overrides: com.kinetix3d.model.TransientOverrideMap) {
         transientOverrides = overrides
-        lastTicket?.let {
-            val updated = it.copy(overrides = overrides)
-            lastTicket = updated
-            pendingTicket.set(updated)
+        // Never clobber a newer in-flight ticket and never mutate the last ticket:
+        // the render thread merges overrides via ticket.overrides.merge(transientOverrides).
+        if (pendingTicket.get() == null) {
+            lastTicketRef.get()?.let { pendingTicket.compareAndSet(null, it) }
         }
         requestRender()
     }
@@ -187,6 +187,8 @@ class RenderThread(
     /** Releases transient Phase 4 caches (onion-skin rasters, etc.). Safe on render thread. */
     fun trimTransientCaches() {
         handler.post {
+            // GL program/texture deletion requires the EGL context to be current.
+            runCatching { eglCore?.makeCurrent() }
             executor?.trimCaches()
             executor?.onionSkinPass?.trimCaches()
             pool?.trim()
@@ -222,7 +224,7 @@ class RenderThread(
         handler.post {
             if (eglCore != null && executor == null) {
                 createSource()
-                lastTicket?.let { pendingTicket.set(it) }
+                lastTicketRef.get()?.let { pendingTicket.set(it) }
                 renderFrame()
             }
         }
@@ -239,7 +241,7 @@ class RenderThread(
             frameRequested.set(false)
             lastLoggedLatched = false
             hasRenderedTicket = false
-            lastTicket?.let { pendingTicket.set(it) }
+            lastTicketRef.get()?.let { pendingTicket.set(it) }
             renderFrame()
         }
     }
@@ -255,13 +257,13 @@ class RenderThread(
             frameRequested.set(false)
             lastLoggedLatched = false
             hasRenderedTicket = false
-            lastTicket?.let { pendingTicket.set(it) }
+            lastTicketRef.get()?.let { pendingTicket.set(it) }
             renderFrame()
         }
     }
 
     fun setTicket(ticket: RenderTicket) {
-        lastTicket = ticket
+        lastTicketRef.set(ticket)
         pendingTicket.set(ticket)
         requestRender()
     }
@@ -288,7 +290,7 @@ class RenderThread(
                     Log.w(TAG, "EGL window surface recreate failed on size change")
                 }
             }
-            lastTicket?.let { pendingTicket.set(it) }
+            lastTicketRef.get()?.let { pendingTicket.set(it) }
             renderFrame()
         }
     }
@@ -320,7 +322,7 @@ class RenderThread(
         if (!frameRequested.compareAndSet(false, true)) return
         handler.post {
             frameRequested.set(false)
-            lastTicket?.let { pendingTicket.compareAndSet(null, it) }
+            lastTicketRef.get()?.let { pendingTicket.compareAndSet(null, it) }
             renderFrame()
         }
     }
@@ -417,26 +419,28 @@ class RenderThread(
                 MediaSource(resolvedPath)
             }
         val overlayPath = overlaySourcePath
+        // A bad overlay path must never abort the primary video: validate it and
+        // fall back to no overlay instead of failing dag.initialize().
+        val overlayValidation = overlayPath?.let { MediaSourcePathValidator.validateLocalPath(it) }
         val overlay =
-            when {
-                overlayPath == null -> {
-                    null
-                }
-
-                isVideoPath(overlayPath) -> {
+            if (overlayValidation is MediaSourceValidation.Valid) {
+                if (isVideoPath(overlayValidation.path)) {
                     MediaCodecSource(
-                        path = overlayPath,
+                        path = overlayValidation.path,
                         decoderPool = decoderLeases,
                         onFrameAvailable = { requestFrame() },
                         onSourceError = { msg -> sourceErrorListener?.invoke(msg) },
                         quirks = renderQuirks,
                         ptsIndexRepository = ptsRepo,
                     )
+                } else {
+                    MediaSource(overlayValidation.path)
                 }
-
-                else -> {
-                    MediaSource(overlayPath)
+            } else {
+                if (overlayPath != null) {
+                    Log.w(TAG, "Overlay source validation failed for $overlayPath: $overlayValidation")
                 }
+                null
             }
         val dag =
             DagRenderExecutor(
@@ -486,9 +490,17 @@ class RenderThread(
         var sync: Long = 0L
         try {
             renderFrameContent(core, pattern, fboPool)
-            // Single-fence pacing: at most one GLES30.glFenceSync per frame; guard on ES3 context.
+            // Single-fence pacing: at most one glFenceSync per frame, and a bounded
+            // client wait so CPU submission never runs unboundedly ahead of the GPU.
             if (core.isEs3) {
                 sync = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+                if (sync != 0L) {
+                    GLES30.glClientWaitSync(
+                        sync,
+                        GLES30.GL_SYNC_FLUSH_COMMANDS_BIT,
+                        FENCE_WAIT_TIMEOUT_NANOS,
+                    )
+                }
             }
         } finally {
             if (sync != 0L) GLES30.glDeleteSync(sync)
@@ -625,7 +637,6 @@ class RenderThread(
                                     hasActiveSource = activeSource != null,
                                     isSourceFrameReady = activeSource?.isFrameReady == true,
                                 )
-                            runCatching { renderLock.clearAfterSwap() }
                             recordFrame(
                                 startNanos = startNanos,
                                 plan = plan,
@@ -638,6 +649,9 @@ class RenderThread(
                         }
                     }
                 } finally {
+                    // Never strand the breadcrumb in ACTIVE_RECORD on a recoverable
+                    // failure (render false/throw or failed swap); process death skips this.
+                    runCatching { renderLock.clearAfterSwap() }
                     compositeHandle?.let { fboPool.release(it) }
                 }
             }
@@ -654,19 +668,22 @@ class RenderThread(
             }
         lastFrameNanos = now
         runCatching { renderLock.beginFrame(generation, 0L) }
-        val drawn = pattern.drawToWindow(fboPool, width, height, timeSeconds, core.isEs3)
-        if (drawn && core.swapBuffers()) {
+        try {
+            val drawn = pattern.drawToWindow(fboPool, width, height, timeSeconds, core.isEs3)
+            if (drawn && core.swapBuffers()) {
+                recordFrame(
+                    startNanos = startNanos,
+                    plan = null,
+                    backend = RenderBackend.TEST_PATTERN,
+                    latched = false,
+                    sourceName = sourceName(),
+                    passCount = 0,
+                )
+            } else {
+                Log.w(TAG, "frame draw/swap failed")
+            }
+        } finally {
             runCatching { renderLock.clearAfterSwap() }
-            recordFrame(
-                startNanos = startNanos,
-                plan = null,
-                backend = RenderBackend.TEST_PATTERN,
-                latched = false,
-                sourceName = sourceName(),
-                passCount = 0,
-            )
-        } else {
-            Log.w(TAG, "frame draw/swap failed")
         }
     }
 
@@ -684,18 +701,21 @@ class RenderThread(
         GLES20.glClearColor(0.039f, 0.043f, 0.055f, 1.0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         runCatching { renderLock.beginFrame(generation, 0L) }
-        if (core.swapBuffers()) {
+        try {
+            if (core.swapBuffers()) {
+                recordFrame(
+                    startNanos = startNanos,
+                    plan = null,
+                    backend = RenderBackend.EMPTY,
+                    latched = false,
+                    sourceName = "none",
+                    passCount = 0,
+                )
+            } else {
+                Log.w(TAG, "empty canvas swap failed")
+            }
+        } finally {
             runCatching { renderLock.clearAfterSwap() }
-            recordFrame(
-                startNanos = startNanos,
-                plan = null,
-                backend = RenderBackend.EMPTY,
-                latched = false,
-                sourceName = "none",
-                passCount = 0,
-            )
-        } else {
-            Log.w(TAG, "empty canvas swap failed")
         }
     }
 
@@ -786,6 +806,9 @@ class RenderThread(
         private const val DEFAULT_HW_DECODERS = 4
         private const val STATS_INTERVAL_NANOS = 250_000_000L
         private const val SURFACE_DESTROY_TIMEOUT_MS = 1_500L
+
+        /** Bounded GPU fence wait: never ANR/hang on a stalled driver. */
+        private const val FENCE_WAIT_TIMEOUT_NANOS: Long = 16_000_000L
     }
 }
 
