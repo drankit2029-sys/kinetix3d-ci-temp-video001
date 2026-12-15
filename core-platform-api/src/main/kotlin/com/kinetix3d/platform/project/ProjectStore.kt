@@ -21,9 +21,33 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+
+/**
+ * Rejects [projectId] values that could escape the project directory or collide
+ * with snapshot side files: blank, NUL, path separators, `..`, a leading `.`,
+ * more than 128 chars, or characters outside `[A-Za-z0-9._-]`.
+ */
+internal fun validateProjectId(projectId: String) {
+    require(projectId.isNotBlank()) { "projectId must not be blank" }
+    require(projectId.length <= 128) { "projectId must be at most 128 chars: ${projectId.length}" }
+    require(!projectId.contains('\u0000')) { "projectId must not contain NUL" }
+    require(!projectId.startsWith('.')) { "projectId must not start with '.'" }
+    require(!projectId.contains("..")) { "projectId must not contain '..'" }
+    require(!projectId.contains('/') && !projectId.contains('\\')) {
+        "projectId must not contain path separators: $projectId"
+    }
+    require(projectId.all { it.isAllowedProjectIdChar() }) {
+        "projectId contains unsupported characters: $projectId"
+    }
+}
+
+private fun Char.isAllowedProjectIdChar(): Boolean =
+    this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9' || this == '.' || this == '_' || this == '-'
 
 class ProjectStore(
     private val directory: File,
@@ -31,6 +55,11 @@ class ProjectStore(
     private val projectId: String,
 ) : AutoCloseable {
     private val mutex = Mutex()
+
+    init {
+        validateProjectId(projectId)
+    }
+
     private val projectFile = File(directory, "$projectId.kproj")
     private val tempFile = File(directory, "$projectId.kproj.tmp")
 
@@ -67,85 +96,110 @@ class ProjectStore(
 
     suspend fun save(state: ProjectState): File =
         withContext(Dispatchers.IO) {
-            mutex.withLock {
-                directory.mkdirs()
-                val bytes = ProjectFileCodec.encode(state)
-                FileOutputStream(tempFile).use { out ->
-                    out.write(bytes)
-                    out.fd.sync()
-                }
-                publish(tempFile, projectFile)
-                projectFile
-            }
+            mutex.withLock { saveLocked(state) }
         }
 
     /**
      * Appends the clip update to the WAL immediately and refreshes the snapshot
      * at most once per [SAVE_THROTTLE_NANOS] while a trim drag is in flight.
+     * When a snapshot is written it is also marked applied and checkpointed so
+     * the journal cannot grow without bound.
      */
     suspend fun recordClipUpdate(
         state: ProjectState,
         clip: ClipNode,
-    ): Long {
-        val mutation = ProjectMutationCodec.updateClip(state.activeCompId, clip)
-        val seq = wal.append(mutation)
-        val now = System.nanoTime()
-        if (now - lastSaveNanos >= SAVE_THROTTLE_NANOS) {
-            lastSaveNanos = now
-            save(state)
+    ): Long =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val seq = wal.append(ProjectMutationCodec.updateClip(state.activeCompId, clip))
+                val now = System.nanoTime()
+                if (now - lastSaveNanos >= SAVE_THROTTLE_NANOS) {
+                    lastSaveNanos = now
+                    saveLocked(state)
+                    wal.markApplied(seq)
+                    wal.checkpoint(KEEP_LAST)
+                }
+                seq
+            }
         }
-        return seq
-    }
 
     /** Records both halves of a split (left update + right add) and saves. */
     suspend fun recordClipSplit(
         state: ProjectState,
         left: ClipNode,
         right: ClipNode,
-    ): Long {
-        val compositionId = state.activeCompId
-        wal.append(ProjectMutationCodec.updateClip(compositionId, left))
-        val seq = wal.append(ProjectMutationCodec.addClip(compositionId, right))
-        save(state)
-        wal.markApplied(seq)
-        wal.checkpoint(KEEP_LAST)
-        return seq
-    }
+    ): Long =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val compositionId = state.activeCompId
+                wal.append(ProjectMutationCodec.updateClip(compositionId, left))
+                val seq = wal.append(ProjectMutationCodec.addClip(compositionId, right))
+                saveLocked(state)
+                wal.markApplied(seq)
+                wal.checkpoint(KEEP_LAST)
+                seq
+            }
+        }
 
     suspend fun recordClipDelete(
         state: ProjectState,
         clipId: String,
-    ): Long {
-        val seq = wal.append(ProjectMutationCodec.removeClip(state.activeCompId, clipId))
-        save(state)
-        wal.markApplied(seq)
-        wal.checkpoint(KEEP_LAST)
-        return seq
-    }
+    ): Long =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val seq = wal.append(ProjectMutationCodec.removeClip(state.activeCompId, clipId))
+                saveLocked(state)
+                wal.markApplied(seq)
+                wal.checkpoint(KEEP_LAST)
+                seq
+            }
+        }
 
     /** Records a full-state checkpoint (undo/redo, bulk edits) and saves it. */
-    suspend fun recordSnapshot(state: ProjectState): Long {
-        val seq = wal.append(ProjectMutationCodec.replaceState(state))
-        save(state)
-        wal.markApplied(seq)
-        wal.checkpoint(KEEP_LAST)
-        return seq
-    }
+    suspend fun recordSnapshot(state: ProjectState): Long =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val seq = wal.append(ProjectMutationCodec.replaceState(state))
+                saveLocked(state)
+                wal.markApplied(seq)
+                wal.checkpoint(KEEP_LAST)
+                seq
+            }
+        }
 
     /** Replays journal rows newer than the last applied sequence, then checkpoints. */
-    suspend fun recover(base: ProjectState): ProjectState {
-        val from = wal.lastAppliedSeq()
-        val records = wal.readRecordsFrom(from)
-        if (records.isEmpty()) return base
-        val recovered = records.fold(base) { state, record -> ProjectReducer.apply(state, record.mutation) }
-        save(recovered)
-        wal.markApplied(records.last().seqId)
-        wal.checkpoint(KEEP_LAST)
-        return recovered
-    }
+    suspend fun recover(base: ProjectState): ProjectState =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val from = wal.lastAppliedSeq()
+                val records = wal.readRecordsFrom(from)
+                if (records.isEmpty()) return@withLock base
+                val recovered = records.fold(base) { state, record -> ProjectReducer.apply(state, record.mutation) }
+                saveLocked(recovered)
+                wal.markApplied(records.last().seqId)
+                wal.checkpoint(KEEP_LAST)
+                recovered
+            }
+        }
 
     override fun close() {
         (wal as? AutoCloseable)?.close()
+    }
+
+    /** Caller already holds [mutex]: encode, fsync and atomically publish one snapshot. */
+    private fun saveLocked(state: ProjectState): File {
+        directory.mkdirs()
+        val bytes = ProjectFileCodec.encode(state)
+        try {
+            FileOutputStream(tempFile).use { out ->
+                out.write(bytes)
+                out.fd.sync()
+            }
+            publish(tempFile, projectFile)
+        } finally {
+            runCatching { if (tempFile.exists()) tempFile.delete() }
+        }
+        return projectFile
     }
 
     private fun renameCorruptAside(
@@ -179,11 +233,9 @@ class ProjectStore(
                 StandardCopyOption.ATOMIC_MOVE,
             )
         } catch (_: AtomicMoveNotSupportedException) {
-            if (target.exists() && !target.delete()) {
-                error("Failed to replace ${target.name}")
-            }
-            check(source.renameTo(target)) { "Failed to publish ${target.name}" }
+            replaceWithBackup(source, target)
         }
+        syncParentDirectory(target)
     }
 
     companion object {
@@ -193,12 +245,44 @@ class ProjectStore(
         fun create(
             context: Context,
             projectId: String,
-        ): ProjectStore =
-            ProjectStore(
+        ): ProjectStore {
+            validateProjectId(projectId)
+            return ProjectStore(
                 directory = File(context.filesDir, "projects"),
                 wal = AndroidWalJournal(context, projectId),
                 projectId = projectId,
             )
+        }
+    }
+}
+
+/**
+ * Non-atomic publish fallback: swap [target] aside to `.bak`, rename [source]
+ * into place, and restore `.bak` when the rename fails so the previous snapshot
+ * is never lost.
+ */
+internal fun replaceWithBackup(
+    source: File,
+    target: File,
+) {
+    val backup = File(target.path + ".bak")
+    if (target.exists()) {
+        Files.move(target.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+    if (!source.renameTo(target)) {
+        if (backup.exists()) {
+            runCatching { Files.move(backup.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+        }
+        error("Failed to publish ${target.name}")
+    }
+    runCatching { backup.delete() }
+}
+
+/** Best-effort parent-directory fsync so a completed rename survives power loss. */
+internal fun syncParentDirectory(file: File) {
+    runCatching {
+        val parent = file.absoluteFile.parentFile ?: return@runCatching
+        FileChannel.open(parent.toPath(), StandardOpenOption.READ).use { it.force(true) }
     }
 }
 

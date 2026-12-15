@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -51,14 +52,17 @@ class AndroidWalJournal(
     private val appContext = context.applicationContext
     private val databaseName = databaseNameFor(projectId)
     private val mutex = Mutex()
-    private val closed = AtomicBoolean(false)
-    private val initLock = Any()
+    private val closeState = WalCloseState<WalResources>()
 
-    @Volatile
-    private var helper: SupportSQLiteOpenHelper? = null
-
-    @Volatile
-    private var database: SupportSQLiteDatabase? = null
+    /** Open helper + database, closed together by [close] under the init lock. */
+    private class WalResources(
+        private val helper: SupportSQLiteOpenHelper,
+        val database: SupportSQLiteDatabase,
+    ) : Closeable {
+        override fun close() {
+            runCatching { helper.close() }
+        }
+    }
 
     /** Next sequence id, initialized from the database and advanced under [mutex]. */
     private var nextSeqIdCache: Long = 1L
@@ -69,9 +73,9 @@ class AndroidWalJournal(
                 val db = requireDatabase()
                 val payload = MutationCodec.encode(mutation)
                 val timestampMs = System.currentTimeMillis()
+                val seqId = nextSeqIdCache
                 db.beginTransaction()
                 try {
-                    val seqId = nextSeqIdCache
                     val values =
                         ContentValues().apply {
                             put(COLUMN_SEQ_ID, seqId)
@@ -83,12 +87,14 @@ class AndroidWalJournal(
                     val conflictAlgorithm = SQLiteDatabase.CONFLICT_ABORT
                     val inserted = db.insert(TABLE_MUTATIONS, conflictAlgorithm, values)
                     check(inserted != -1L) { "Failed to append WAL mutation at seq_id=$seqId" }
-                    nextSeqIdCache = seqId + 1L
                     db.setTransactionSuccessful()
-                    seqId
                 } finally {
                     db.endTransaction()
                 }
+                // Advance only after the commit succeeded: a failed commit must not
+                // burn a sequence id (that would leave a permanent replay gap).
+                nextSeqIdCache = seqId + 1L
+                seqId
             }
         }
 
@@ -171,11 +177,7 @@ class AndroidWalJournal(
         }
 
     override fun close() {
-        if (closed.compareAndSet(false, true)) {
-            helper?.close()
-            helper = null
-            database = null
-        }
+        closeState.close()
     }
 
     /**
@@ -184,16 +186,14 @@ class AndroidWalJournal(
      * a test or a future non-IO caller.
      */
     private suspend fun requireDatabase(): SupportSQLiteDatabase {
-        check(!closed.get()) { "AndroidWalJournal is closed" }
-        database?.let { return it }
+        closeState.current()?.let { return it.database }
         return withContext(Dispatchers.IO) {
-            database ?: synchronized(initLock) {
-                database ?: openDatabase().also { database = it }
-            }
+            closeState.acquire { openDatabase() }.database
         }
     }
 
-    private fun openDatabase(): SupportSQLiteDatabase {
+    private fun openDatabase(): WalResources {
+        check(!closeState.isClosed) { "AndroidWalJournal is closed" }
         val directory = File(appContext.filesDir, WAL_DIRECTORY)
         if (!directory.exists() && !directory.mkdirs()) {
             throw IOException("Unable to create WAL directory ${directory.absolutePath}")
@@ -206,25 +206,27 @@ class AndroidWalJournal(
                 .callback(JournalOpenCallback())
                 .build()
         val createdHelper = FrameworkSQLiteOpenHelperFactory().create(configuration)
-        createdHelper.setWriteAheadLoggingEnabled(true)
-        val db =
-            try {
-                createdHelper.writableDatabase
-            } catch (throwable: Throwable) {
-                runCatching { createdHelper.close() }
-                throw throwable
+        try {
+            createdHelper.setWriteAheadLoggingEnabled(true)
+            val db = createdHelper.writableDatabase
+            if (closeState.isClosed) {
+                throw IllegalStateException("AndroidWalJournal is closed")
             }
-        if (!db.enableWriteAheadLogging()) {
-            Log.d(TAG, "SQLite WAL mode was not accepted for ${dbFile.absolutePath}")
+            if (!db.enableWriteAheadLogging()) {
+                Log.d(TAG, "SQLite WAL mode was not accepted for ${dbFile.absolutePath}")
+            }
+            // FULL (not NORMAL) so a committed WAL transaction survives abrupt power loss.
+            db.execSQL("PRAGMA synchronous = FULL")
+            // user_version is owned by SupportSQLiteOpenHelper's callback: never clobber it.
+            db.execSQL(CREATE_MUTATIONS_TABLE)
+            db.execSQL(CREATE_STATE_TABLE)
+            db.execSQL(SEED_STATE_ROW)
+            nextSeqIdCache = queryNextSeqId(db)
+            return WalResources(createdHelper, db)
+        } catch (throwable: Throwable) {
+            runCatching { createdHelper.close() }
+            throw throwable
         }
-        db.execSQL("PRAGMA synchronous = NORMAL")
-        db.execSQL("PRAGMA user_version = $SCHEMA_VERSION")
-        db.execSQL(CREATE_MUTATIONS_TABLE)
-        db.execSQL(CREATE_STATE_TABLE)
-        db.execSQL(SEED_STATE_ROW)
-        nextSeqIdCache = queryNextSeqId(db)
-        helper = createdHelper
-        return db
     }
 
     /**
@@ -265,10 +267,12 @@ class AndroidWalJournal(
             db: SupportSQLiteDatabase,
             oldVersion: Int,
             newVersion: Int,
-        ) = Unit
+        ) {
+            requireSupportedWalSchema(oldVersion, newVersion)
+        }
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "KinetixWalJournal"
         const val WAL_DIRECTORY = "wal"
         const val SCHEMA_VERSION = 1
@@ -314,5 +318,57 @@ class AndroidWalJournal(
                 }
             return "$PROJECT_DB_PREFIX${hash.take(PROJECT_HASH_CHARS)}.db"
         }
+    }
+}
+
+/**
+ * Pure-JVM close/open state machine used by [AndroidWalJournal].
+ *
+ * [acquire] runs its factory under [initLock]; [close] flips the closed flag
+ * first and then waits for that lock. A resource created while a close is in
+ * flight is therefore never leaked: [acquire] closes it itself and throws.
+ */
+internal class WalCloseState<T : Closeable> {
+    private val closed = AtomicBoolean(false)
+    private val initLock = Any()
+
+    @Volatile
+    private var resource: T? = null
+
+    val isClosed: Boolean
+        get() = closed.get()
+
+    fun current(): T? = resource
+
+    fun acquire(create: () -> T): T =
+        synchronized(initLock) {
+            resource?.let { return it }
+            check(!closed.get()) { "AndroidWalJournal is closed" }
+            val created = create()
+            if (closed.get()) {
+                runCatching { created.close() }
+                throw IllegalStateException("AndroidWalJournal is closed")
+            }
+            resource = created
+            created
+        }
+
+    /** Marks closed, then closes the published resource under [initLock]. Idempotent. */
+    fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        synchronized(initLock) {
+            resource?.let { runCatching { it.close() } }
+            resource = null
+        }
+    }
+}
+
+/** Rejects opening an older app against a newer WAL schema (silent corruption). */
+internal fun requireSupportedWalSchema(
+    oldVersion: Int,
+    newVersion: Int,
+) {
+    if (newVersion < oldVersion) {
+        throw IllegalStateException("WAL schema downgrade from $oldVersion to $newVersion is not supported")
     }
 }
