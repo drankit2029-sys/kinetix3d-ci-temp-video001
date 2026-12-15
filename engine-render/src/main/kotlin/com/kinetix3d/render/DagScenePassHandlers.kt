@@ -67,11 +67,16 @@ internal class DagScenePassHandlers(
     internal val particles3DEntries = mutableMapOf<String, Particles3DEntry>()
     private val fallbackCamera = Camera3DController()
     private var lastGlslSource: String? = null
+    private var particlePositionsScratch = FloatArray(0)
+    private var particleInstanceScratch = FloatArray(0)
+    private val glslParamScratch = HashMap<String, FloatArray>()
+    private val glslAxisKeyCache = HashMap<String, Pair<String, String>>()
 
     internal class Particles3DEntry(
         var config: Particles3DConfig,
         var solver: Particles3DSolver,
         var lastTimeSeconds: Float,
+        val export: Boolean,
     )
 
     internal fun execParticles2D(ctx: NodePassContext): Boolean {
@@ -305,8 +310,9 @@ internal class DagScenePassHandlers(
             )
         val timeSeconds = ctx.ptsUs / 1_000_000f
         val solver = particles3DSolverFor(ctx.pass.nodeId, config, timeSeconds, ctx.export)
-        val positions = solver.positions()
-        val instanceData = FloatArray(solver.count * Particles3DKernel.INSTANCE_FLOATS)
+        val positions = acquireParticlePositionsScratch(solver.count)
+        solver.copyPositionsInto(positions)
+        val instanceData = acquireParticleInstanceScratch(solver.count)
         for (i in 0 until solver.count) {
             val base = i * Particles3DKernel.INSTANCE_FLOATS
             instanceData[base] = positions[i * 3]
@@ -416,6 +422,8 @@ internal class DagScenePassHandlers(
                 .orEmpty()
         if (glslSource != lastGlslSource) {
             lastGlslSource = glslSource
+            glslParamScratch.clear()
+            glslAxisKeyCache.clear()
             if (glslSource.isBlank()) {
                 onGlslErrors(emptyList())
             } else {
@@ -429,41 +437,23 @@ internal class DagScenePassHandlers(
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ctx.currentTexture)
-        val paramValues = HashMap<String, FloatArray>()
+        val paramValues = glslParamScratch
         for (p in liveGlsl.compiledParams) {
             val d = p.defaultValue
 
             fun dv(i: Int): Float = d.getOrElse(i) { 0f }
-            paramValues[p.name] =
+            val arity =
                 when (p.glslType) {
-                    "vec2" -> {
-                        floatArrayOf(
-                            ctx.param(ctx.pass.nodeId, p.name, dv(0)),
-                            ctx.paramY(ctx.pass.nodeId, p.name, dv(1)),
-                        )
-                    }
-
-                    "vec3" -> {
-                        floatArrayOf(
-                            ctx.param(ctx.pass.nodeId, p.name, dv(0)),
-                            ctx.paramY(ctx.pass.nodeId, p.name, dv(1)),
-                            ctx.param(ctx.pass.nodeId, p.name + ".z", dv(2)),
-                        )
-                    }
-
-                    "vec4" -> {
-                        floatArrayOf(
-                            ctx.param(ctx.pass.nodeId, p.name, dv(0)),
-                            ctx.paramY(ctx.pass.nodeId, p.name, dv(1)),
-                            ctx.param(ctx.pass.nodeId, p.name + ".z", dv(2)),
-                            ctx.param(ctx.pass.nodeId, p.name + ".w", dv(3)),
-                        )
-                    }
-
-                    else -> {
-                        floatArrayOf(ctx.param(ctx.pass.nodeId, p.name, dv(0)))
-                    }
+                    "vec2" -> 2
+                    "vec3" -> 3
+                    "vec4" -> 4
+                    else -> 1
                 }
+            val slot = acquireGlslParamSlot(p.name, arity)
+            slot[0] = ctx.param(ctx.pass.nodeId, p.name, dv(0))
+            if (arity >= 2) slot[1] = ctx.paramY(ctx.pass.nodeId, p.name, dv(1))
+            if (arity >= 3) slot[2] = ctx.param(ctx.pass.nodeId, glslAxisKeys(p.name).first, dv(2))
+            if (arity >= 4) slot[3] = ctx.param(ctx.pass.nodeId, glslAxisKeys(p.name).second, dv(3))
         }
         liveGlsl.draw(
             timeSec = ctx.ptsUs / 1_000_000f,
@@ -550,8 +540,7 @@ internal class DagScenePassHandlers(
             val points = PolygonEvaluator.flatten(target)
             val table = PolygonEvaluator.toArcLengthTable(points)
             val strength = ctx.param(ctx.pass.nodeId, "deformStrength", 1f)
-            val version =
-                (target.polygonId.hashCode().toLong() shl 32) xor target.vertices.size.toLong()
+            val version = CurveDeformKernel.computePolygonVersion(target)
             curveDeform.render(
                 table = table,
                 polygonVersion = version,
@@ -560,6 +549,10 @@ internal class DagScenePassHandlers(
                 height = ctx.roiHeight,
                 sourceTextureId = ctx.currentTexture,
                 outputFramebuffer = out.framebufferId,
+                tileOffsetX = ctx.offsetX,
+                tileOffsetY = ctx.offsetY,
+                tileScaleX = if (ctx.scaleX > 0f) ctx.scaleX else 1f,
+                tileScaleY = if (ctx.scaleY > 0f) ctx.scaleY else 1f,
             )
         } else if (target != null) {
             // Transform mode: evaluate FollowPathEvaluator (per spec) then pass through.
@@ -631,8 +624,8 @@ internal class DagScenePassHandlers(
     }
 
     /**
-     * Deterministic per-node particle solver: rebuilt on config change, stepped
-     * by the wall-clock delta between frames (clamped so a seek never explodes).
+     * Deterministic per-node particle solver: rebuilt on config/export-toggle change,
+     * then always advanced through the canonical fixed-step [Particles3DSolver.seekTo].
      */
     internal fun particles3DSolverFor(
         nodeId: String,
@@ -641,29 +634,68 @@ internal class DagScenePassHandlers(
         export: Boolean,
     ): Particles3DSolver {
         val existing = particles3DEntries[nodeId]
-        if (existing == null || existing.config != config) {
+        if (existing == null || existing.config != config || existing.export != export) {
             val solver = Particles3DSolver(config, profile.tier, export)
-            particles3DEntries[nodeId] = Particles3DEntry(config, solver, timeSeconds)
+            if (timeSeconds > 0f) {
+                solver.seekTo(timeSeconds, Particles3DSolver.MAX_SEEK_SUBSTEPS)
+            }
+            particles3DEntries[nodeId] = Particles3DEntry(config, solver, solver.timeSeconds, export)
             return solver
         }
-        val dt = (timeSeconds - existing.lastTimeSeconds).coerceIn(0f, MAX_PARTICLE_STEP_SECONDS)
-        if (dt > 0f) existing.solver.step(dt)
-        existing.lastTimeSeconds = timeSeconds
+        existing.solver.seekTo(timeSeconds, Particles3DSolver.MAX_SEEK_SUBSTEPS)
+        existing.lastTimeSeconds = existing.solver.timeSeconds
         return existing.solver
     }
+
+    internal fun acquireParticlePositionsScratch(particleCount: Int): FloatArray {
+        val needed = particleCount.coerceAtLeast(0) * 3
+        if (particlePositionsScratch.size < needed) {
+            particlePositionsScratch = FloatArray(needed)
+        }
+        return particlePositionsScratch
+    }
+
+    internal fun acquireParticleInstanceScratch(particleCount: Int): FloatArray {
+        val needed = particleCount.coerceAtLeast(0) * Particles3DKernel.INSTANCE_FLOATS
+        if (particleInstanceScratch.size < needed) {
+            particleInstanceScratch = FloatArray(needed)
+        }
+        return particleInstanceScratch
+    }
+
+    internal fun acquireGlslParamSlot(
+        name: String,
+        arity: Int,
+    ): FloatArray {
+        val existing = glslParamScratch[name]
+        if (existing != null && existing.size == arity) return existing
+        val created = FloatArray(arity)
+        glslParamScratch[name] = created
+        return created
+    }
+
+    internal fun glslAxisKeys(name: String): Pair<String, String> =
+        glslAxisKeyCache.getOrPut(name) { Pair("$name.z", "$name.w") }
 
     internal fun close() {
         alphaOverPassInstance?.release()
         alphaOverPassInstance = null
-        particles3DEntries.clear()
+        releaseScratchCaches()
     }
 
     internal fun trimCaches() {
+        releaseScratchCaches()
+    }
+
+    private fun releaseScratchCaches() {
+        particlePositionsScratch = FloatArray(0)
+        particleInstanceScratch = FloatArray(0)
+        glslParamScratch.clear()
+        glslAxisKeyCache.clear()
         particles3DEntries.clear()
     }
 
     companion object {
-        internal const val MAX_PARTICLE_STEP_SECONDS = 0.1f
         internal const val PARTICLE_POINT_SIZE = 0.02f
     }
 }

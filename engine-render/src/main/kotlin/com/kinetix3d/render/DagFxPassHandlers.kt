@@ -251,9 +251,8 @@ internal class DagFxPassHandlers(
     }
 
     internal fun execGlow(ctx: NodePassContext): Boolean {
-        if (kernelInit.isFailed("glow")) return skip(ctx)
+        if (kernelInit.isFailed("blurAndGlow")) return skip(ctx)
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
-        val glowMode = ctx.pass.modeId ?: "optical_mip"
         val ok =
             blurAndGlow.renderGlow(
                 inputTexture = ctx.currentTexture,
@@ -269,7 +268,7 @@ internal class DagFxPassHandlers(
                 tintG = ctx.param(ctx.pass.nodeId, "tint.g", 1f),
                 tintB = ctx.param(ctx.pass.nodeId, "tint.b", 1f),
                 tintA = ctx.param(ctx.pass.nodeId, "tint.a", 1f),
-                saber = glowMode == "saber",
+                mode = glowMode(ctx.pass.modeId),
             )
         if (!ok) {
             pool.release(out)
@@ -351,8 +350,18 @@ internal class DagFxPassHandlers(
     }
 
     internal fun execVectorify(ctx: NodePassContext): Boolean {
-        if (kernelInit.isFailed("vectorify")) return skip(ctx)
+        if (kernelInit.isFailed("distortAndStyle")) return skip(ctx)
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
+        val smoothRadiusPx =
+            DistortAndStyleKernels.resolveVectorifySmoothRadiusPx(
+                rawSmoothRadius =
+                    ctx.param(
+                        ctx.pass.nodeId,
+                        "smoothRadius",
+                        DistortAndStyleKernels.DEFAULT_VECTORIFY_SMOOTH_RADIUS,
+                    ),
+                viewportHeight = ctx.viewportHeight,
+            )
         distortAndStyle.renderVectorify(
             inputTexture = ctx.currentTexture,
             outputFramebuffer = out.framebufferId,
@@ -362,6 +371,7 @@ internal class DagFxPassHandlers(
             mode = vectorifyMode(ctx.pass.modeId),
             edgeThreshold = ctx.param(ctx.pass.nodeId, "edgeThreshold", 0.2f),
             dotScale = ctx.param(ctx.pass.nodeId, "dotScale", 0.01f),
+            smoothRadiusPx = smoothRadiusPx,
         )
         adoptOutput(ctx, out)
         checkGl("vectorify")
@@ -509,17 +519,29 @@ internal class DagFxPassHandlers(
     internal fun execCopyBackground(ctx: NodePassContext): Boolean {
         if (kernelInit.isFailed("distortAndStyle")) return skip(ctx)
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
+        val rawBlur =
+            ctx.param(
+                ctx.pass.nodeId,
+                "blurRadius",
+                DistortAndStyleKernels.DEFAULT_COPY_BACKGROUND_BLUR_RADIUS,
+            )
+        val blurRadiusPx = DistortAndStyleKernels.resolveCopyBackgroundBlurRadiusPx(rawBlur, ctx.viewportHeight)
         distortAndStyle.renderCopyBackground(
             currentTexture = ctx.currentTexture,
             underlyingCompositeTextureId = ctx.underlyingCompositeTextureId,
             outputFramebuffer = out.framebufferId,
             width = ctx.roiWidth,
             height = ctx.roiHeight,
-            blurRadius = ctx.param(ctx.pass.nodeId, "blurRadius", 0.015f),
+            blurRadius = rawBlur,
             tint = ctx.param(ctx.pass.nodeId, "tint", 0f),
-            liquid = (ctx.pass.modeId ?: "copy_background") == "liquid",
+            mode = copyBackgroundMode(ctx.pass.modeId),
             ior = ctx.param(ctx.pass.nodeId, "ior", 1.15f),
             fresnel = ctx.param(ctx.pass.nodeId, "fresnel", 0.35f),
+            blurRadiusPx = blurRadiusPx,
+            tileOffsetX = ctx.offsetX,
+            tileOffsetY = ctx.offsetY,
+            tileScaleX = if (ctx.scaleX > 0f) ctx.scaleX else 1f,
+            tileScaleY = if (ctx.scaleY > 0f) ctx.scaleY else 1f,
         )
         adoptOutput(ctx, out)
         checkGl("copy-background")
@@ -659,5 +681,25 @@ internal class DagFxPassHandlers(
 
     companion object {
         internal val IDENTITY_MAT3 = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+
+        internal fun glowMode(modeId: String?): BlurAndGlowKernels.GlowMode =
+            when (modeId) {
+                "optical_mip" -> BlurAndGlowKernels.GlowMode.OPTICAL_MIP
+                "outer_edge" -> BlurAndGlowKernels.GlowMode.OUTER_EDGE
+                "inner" -> BlurAndGlowKernels.GlowMode.INNER
+                "saber" -> BlurAndGlowKernels.GlowMode.SABER
+                "anamorphic_streak" -> BlurAndGlowKernels.GlowMode.ANAMORPHIC_STREAK
+                "film_halation" -> BlurAndGlowKernels.GlowMode.FILM_HALATION
+                else -> BlurAndGlowKernels.GlowMode.OPTICAL_MIP
+            }
+
+        internal fun copyBackgroundMode(modeId: String?): DistortAndStyleKernels.CopyBackgroundMode =
+            when (modeId) {
+                "copy_background" -> DistortAndStyleKernels.CopyBackgroundMode.COPY_BACKGROUND
+                "liquid" -> DistortAndStyleKernels.CopyBackgroundMode.LIQUID
+                "acrylic" -> DistortAndStyleKernels.CopyBackgroundMode.ACRYLIC
+                "loupe" -> DistortAndStyleKernels.CopyBackgroundMode.LOUPE
+                else -> DistortAndStyleKernels.CopyBackgroundMode.COPY_BACKGROUND
+            }
     }
 }

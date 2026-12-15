@@ -107,7 +107,7 @@ class DagRenderPlanner(
                     tiling = tiling,
                     outputDoD = outDoD,
                     requiredRoI = requiredRoI,
-                    isBarrier = barrier,
+                    isBarrier = barrier || (node.schemaId == "kinetix.copy-background" && node.modeId == "loupe"),
                     usesUnderlyingComposite = schema.readsUnderlyingComposite,
                 )
         }
@@ -123,8 +123,12 @@ class DagRenderPlanner(
             )
         // Phase 5B mip-chain footprints: kawase / optical_mip passes need extra mip pyramid memory.
         val hasMipPyramid = passes.any { isMipPyramidPass(it) }
-        // barrier promotion: spatial barriers, apron overflow, or mip-chain passes
-        val barrier = passes.any { it.isBarrier } || apronPx > budget.maxApronPx(export) || hasMipPyramid
+        // barrier promotion: spatial barriers, global remaps, apron overflow, or mip-chain passes
+        val barrier =
+            passes.any { it.isBarrier } ||
+                passes.any { isGlobalRemapModePass(it) } ||
+                apronPx > budget.maxApronPx(export) ||
+                hasMipPyramid
 
         // ---- Phase 5B VRAM-safe internalScale ----
         val budgetBytes = budget.budgetBytes(export)
@@ -186,14 +190,16 @@ class DagRenderPlanner(
         )
     }
 
-    /** kawase mip pyramid or optical_mip glow. */
-    private fun isMipPyramidPass(pass: RenderPassPlan): Boolean {
+    /** kawase mip pyramid or any kinetix.glow mode (all 6 modes use the 6-level Kawase pyramid). */
+    internal fun isMipPyramidPass(pass: RenderPassPlan): Boolean {
         val kawase = pass.schemaId == "kinetix.blur" && (pass.modeId ?: "gaussian") == "kawase"
-        val opticalMip =
-            pass.schemaId == "kinetix.glow" &&
-                (pass.modeId ?: "optical_mip") in setOf("optical_mip", "saber")
-        return kawase || opticalMip
+        val glow = pass.schemaId == "kinetix.glow"
+        return kawase || glow
     }
+
+    /** Global UV-remapping mode passes that must run as a single full-frame barrier (matching CoordinateRemap). */
+    internal fun isGlobalRemapModePass(pass: RenderPassPlan): Boolean =
+        pass.schemaId == "kinetix.copy-background" && pass.modeId == "loupe"
 
     private fun planTiles(
         viewport: DoDRect,
