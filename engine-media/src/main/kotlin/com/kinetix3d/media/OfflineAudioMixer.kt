@@ -20,9 +20,11 @@ import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.tanh
 
 /** 48 kHz stereo target. */
 const val OFFLINE_OUTPUT_SAMPLE_RATE: Int = 48_000
@@ -477,7 +479,6 @@ class OfflineAudioMixer(
         val blockSamples = blockFrames * OFFLINE_OUTPUT_CHANNELS
         // Primitive ring buffer (TASK-P0D §1.1): no ArrayList<Float>, no O(N^2) removeAt(0).
         val pending = FloatRingBuffer(blockSamples * 8)
-        val block = FloatArray(blockSamples)
         renderStereo48k(
             sourcePath = sourcePath,
             seekToUs = sourceInUs,
@@ -487,12 +488,7 @@ class OfflineAudioMixer(
             blockFrames = blockFrames,
             exactOutputFrames = exactOutputFrames,
         ) { raw ->
-            pending.write(raw)
-            while (pending.sizeFloats >= blockSamples) {
-                val read = pending.read(block, 0, blockSamples)
-                if (read <= 0) break
-                sink(applyNative(block.copyOf(read), dsp))
-            }
+            drainRingLossless(pending, raw, blockSamples) { drained -> sink(applyNative(drained, dsp)) }
         }
         // Final short block.
         if (pending.sizeFloats > 0) {
@@ -543,7 +539,7 @@ class OfflineAudioMixer(
         }
     }
 
-    /** Applies finite guard + the Rust DSP chain to a stereo block. */
+    /** Applies finite guard + the Rust DSP chain (Kotlin fallback when unavailable). */
     fun applyNative(
         block: FloatArray,
         dsp: NativeDspState?,
@@ -552,30 +548,99 @@ class OfflineAudioMixer(
         for (i in samples.indices) {
             if (!samples[i].isFinite()) samples[i] = 0f
         }
-        runCatching {
-            KinetixAudioNative.applyEq(
-                samples = samples,
-                lowDb = eqLowDb,
-                midDb = eqMidDb,
-                highDb = eqHighDb,
-                sampleRate = outputSampleRate.toFloat(),
-                channels = OFFLINE_OUTPUT_CHANNELS,
-                state = dsp?.eqState ?: FloatArray(12),
-            )
+        val eqState = dsp?.eqState ?: FloatArray(12)
+        val compState = dsp?.compressorState ?: FloatArray(1)
+        // applyEqSafe dispatches to native applyEq when loaded and to
+        // MasterAudioDspFallback.applyEq otherwise: never a silent no-op.
+        KinetixAudioNative.applyEqSafe(
+            samples = samples,
+            frameCount = samples.size / OFFLINE_OUTPUT_CHANNELS,
+            lowDb = eqLowDb,
+            midDb = eqMidDb,
+            highDb = eqHighDb,
+            sampleRate = outputSampleRate.toFloat(),
+            channels = OFFLINE_OUTPUT_CHANNELS,
+            state = eqState,
+        )
+        if (KinetixAudioNative.isNativeLoaded) {
+            val compressed =
+                runCatching {
+                    KinetixAudioNative.applyCompressor(
+                        samples = samples,
+                        threshold = compressorThreshold,
+                        ratio = compressorRatio,
+                        attackSeconds = compressorAttackSeconds,
+                        releaseSeconds = compressorReleaseSeconds,
+                        sampleRate = outputSampleRate.toFloat(),
+                        state = compState,
+                    )
+                }.isSuccess
+            if (!compressed) applyKotlinCompressor(samples, compState)
+            val limited = runCatching { KinetixAudioNative.applyGainAndLimit(samples, 1f, outputLimit) }.isSuccess
+            if (!limited) applyKotlinGainAndLimit(samples)
+        } else {
+            applyKotlinCompressor(samples, compState)
+            applyKotlinGainAndLimit(samples)
         }
-        runCatching {
-            KinetixAudioNative.applyCompressor(
-                samples = samples,
-                threshold = compressorThreshold,
-                ratio = compressorRatio,
-                attackSeconds = compressorAttackSeconds,
-                releaseSeconds = compressorReleaseSeconds,
-                sampleRate = outputSampleRate.toFloat(),
-                state = dsp?.compressorState ?: FloatArray(1),
-            )
-        }
-        runCatching { KinetixAudioNative.applyGainAndLimit(samples, 1f, outputLimit) }
         return samples
+    }
+
+    /**
+     * Pure-Kotlin mirror of the frozen Rust `compress`: one-pole stereo-linked
+     * peak envelope in [state] (1 float), hard-knee ratio above the linear
+     * threshold.
+     */
+    private fun applyKotlinCompressor(
+        samples: FloatArray,
+        state: FloatArray,
+    ) {
+        if (state.isEmpty()) return
+        val ratio = compressorRatio.coerceAtLeast(1f)
+        val threshold = compressorThreshold.coerceAtLeast(1e-6f)
+        val rate = outputSampleRate.toFloat().coerceAtLeast(1f)
+        val attack = exp(-1f / (compressorAttackSeconds.coerceAtLeast(0.0001f) * rate))
+        val release = exp(-1f / (compressorReleaseSeconds.coerceAtLeast(0.0001f) * rate))
+        var envelope = if (state[0].isFinite()) state[0] else 0f
+        for (i in samples.indices) {
+            val sample = samples[i]
+            if (!sample.isFinite()) {
+                samples[i] = 0f
+                continue
+            }
+            val level = abs(sample)
+            val coeff = if (level > envelope) attack else release
+            envelope = coeff * envelope + (1f - coeff) * level
+            val gain =
+                if (envelope > threshold) {
+                    (threshold + (envelope - threshold) / ratio) / envelope
+                } else {
+                    1f
+                }
+            samples[i] = sample * gain
+        }
+        state[0] = envelope
+    }
+
+    /** Pure-Kotlin gain + tanh-knee soft limiter guaranteeing |sample| <= [outputLimit]. */
+    private fun applyKotlinGainAndLimit(samples: FloatArray) {
+        val ceiling = if (outputLimit.isFinite()) outputLimit.coerceIn(0.1f, 1f) else 0.98f
+        val linearCeiling = 0.85f * ceiling
+        val span = (ceiling - linearCeiling).coerceAtLeast(1e-6f)
+        for (i in samples.indices) {
+            val y = samples[i]
+            if (!y.isFinite()) {
+                samples[i] = 0f
+                continue
+            }
+            val absY = abs(y)
+            val limited =
+                if (absY <= linearCeiling) {
+                    y
+                } else {
+                    (linearCeiling + span * tanh((absY - linearCeiling) / span)) * if (y >= 0f) 1f else -1f
+                }
+            samples[i] = if (limited.isFinite()) limited.coerceIn(-ceiling, ceiling) else 0f
+        }
     }
 
     /**
@@ -672,6 +737,7 @@ class OfflineAudioMixer(
 
             var inputDone = false
             var outputDone = false
+            var consecutiveTryAgainAfterEos = 0
             val timeoutUs = 10_000L
 
             while (!outputDone && emittedFrames < maxOutputFrames) {
@@ -703,6 +769,9 @@ class OfflineAudioMixer(
                 }
 
                 val outIndex = codec.dequeueOutputBuffer(info, timeoutUs)
+                if (outIndex >= 0 || outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    consecutiveTryAgainAfterEos = 0
+                }
                 if (outIndex >= 0) {
                     val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     val buffer = codec.getOutputBuffer(outIndex)
@@ -742,12 +811,7 @@ class OfflineAudioMixer(
                         // Drain bounded output blocks.
                         var block = resampler.drain(blockFrames)
                         while (block.isNotEmpty()) {
-                            pending.write(block)
-                            while (pending.sizeFloats >= blockSamples) {
-                                val outBlock = FloatArray(blockSamples)
-                                pending.read(outBlock, 0, blockSamples)
-                                emit(outBlock)
-                            }
+                            drainRingLossless(pending, block, blockSamples) { emit(it) }
                             block = resampler.drain(blockFrames)
                         }
                     }
@@ -763,27 +827,31 @@ class OfflineAudioMixer(
                         resampler.setSourceSampleRate(srcSampleRate)
                     }
                     if (newChannels > 0) srcChannels = newChannels
+                } else if (outIndex == MediaCodec.INFO_TRY_AGAIN_LATER && inputDone) {
+                    // Bounded EOS drain: some decoders stop emitting output after
+                    // EOS is queued; never hang the export forever.
+                    consecutiveTryAgainAfterEos++
+                    if (consecutiveTryAgainAfterEos >= MAX_EOS_TRY_AGAIN) {
+                        runCatching {
+                            Log.w(
+                                AUDIO_DIAG_TAG,
+                                "renderStereo48k EOS drain timed out path=$sourcePath " +
+                                    "emittedFrames=$emittedFrames tryAgain=$consecutiveTryAgainAfterEos",
+                            )
+                        }
+                        outputDone = true
+                    }
                 }
             }
             // Flush remaining.
             resampler.finish()
             var tail = resampler.drain(blockFrames)
             while (tail.isNotEmpty()) {
-                pending.write(tail)
-                while (pending.sizeFloats >= blockSamples) {
-                    val outBlock = FloatArray(blockSamples)
-                    pending.read(outBlock, 0, blockSamples)
-                    emit(outBlock)
-                }
+                drainRingLossless(pending, tail, blockSamples) { emit(it) }
                 tail = resampler.drain(blockFrames)
             }
             val rem = resampler.drainAll()
-            if (rem.isNotEmpty()) pending.write(rem)
-            while (pending.sizeFloats >= blockSamples) {
-                val outBlock = FloatArray(blockSamples)
-                pending.read(outBlock, 0, blockSamples)
-                emit(outBlock)
-            }
+            if (rem.isNotEmpty()) drainRingLossless(pending, rem, blockSamples) { emit(it) }
             if (pending.sizeFloats > 0) {
                 val last = FloatArray(pending.sizeFloats)
                 pending.read(last, 0, last.size)
@@ -910,6 +978,37 @@ class OfflineAudioMixer(
 
     companion object {
         const val BLOCK_FRAMES: Int = OFFLINE_BLOCK_FRAMES
+
+        /** Consecutive post-EOS INFO_TRY_AGAIN_LATER rounds before the drain is abandoned (200 × 10 ms). */
+        private const val MAX_EOS_TRY_AGAIN = 200
+    }
+}
+
+/**
+ * Writes [block] into [pending] without silently dropping samples: an
+ * oversized block is written in ring-capacity increments while every full
+ * [blockSamples] block is drained to [emit]. Requires
+ * `pending` capacity >= [blockSamples] (true for every mixer call site), so a
+ * full ring can always be drained before the next write.
+ */
+internal fun drainRingLossless(
+    pending: FloatRingBuffer,
+    block: FloatArray,
+    blockSamples: Int,
+    emit: (FloatArray) -> Unit,
+) {
+    val chunkSamples = blockSamples.coerceAtLeast(2)
+    var off = 0
+    while (off < block.size) {
+        val wrote = pending.write(block, off, block.size - off)
+        off += wrote
+        while (pending.sizeFloats >= chunkSamples) {
+            val outBlock = FloatArray(chunkSamples)
+            val read = pending.read(outBlock, 0, chunkSamples)
+            if (read <= 0) break
+            emit(if (read == chunkSamples) outBlock else outBlock.copyOf(read))
+        }
+        if (wrote == 0) break
     }
 }
 
