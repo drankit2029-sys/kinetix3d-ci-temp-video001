@@ -312,11 +312,14 @@ fun NodeStudioCanvas(
     // §1.5): the drag-free geometries supply display names + socket specs, so
     // pan/zoom/drag frames never call measure again.
     val nodeColors = LocalKinetixColors.current
+    // TASK-020 §3.7: cache base geometry once per graph/palette/density change so
+    // steady-state pan/zoom draw frames allocate zero NodeGeom/List/Set/sorted().
     val nodeGeoms =
         remember(graph, densityPx, nodeWidthWorld, nodeColors, pluginRegistry, pluginRegistry.revision) {
-            graph.nodes.keys.mapNotNull { nodeId ->
-                drawNodeGeom(graph, nodeId, NodeDragState(), densityPx, nodeWidthWorld, nodeColors, pluginRegistry)
-            }
+            graph.nodes.keys
+                .mapNotNull { nodeId ->
+                    drawNodeGeom(graph, nodeId, NodeDragState(), densityPx, nodeWidthWorld, nodeColors, pluginRegistry)
+                }.associateBy { it.nodeId }
         }
     val textCache =
         remember(nodeGeoms, textMeasurer, nodeColors) {
@@ -330,7 +333,7 @@ fun NodeStudioCanvas(
             val titles = LinkedHashMap<String, TextLayoutResult>()
             val badges = LinkedHashMap<Pair<String, Long>, TextLayoutResult>()
             val names = LinkedHashMap<String, TextLayoutResult>()
-            nodeGeoms.forEach { geom ->
+            nodeGeoms.values.forEach { geom ->
                 if (geom.displayName !in titles) {
                     titles[geom.displayName] =
                         textMeasurer.measure(
@@ -902,19 +905,34 @@ fun NodeStudioCanvas(
         ) {
             // ------------------------------ wires + nodes (0-recomp: reads inside draw) ------------------------------
             val canvasColors = LocalKinetixColors.current
+            val wirePath = remember { Path() }
+            val sortedNodeIds = remember(graph) { graph.nodes.keys.sorted() }
+            val wires = remember(graph) { NodeStudioMath.wiresOf(graph) }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val pan = panOffsetState.value
                 val z = NodeStudioMath.clampZoom(zoomScaleState.value)
                 val drag = dragState.value
                 val socketRadiusWorld = SOCKET_DRAW_RADIUS_DP * densityPx
+                val draggedNodeId = if (drag.mode == NodeDragMode.NODE) drag.nodeId else null
+                val draggedGeom =
+                    draggedNodeId?.let { id ->
+                        nodeGeoms[id]?.let { base ->
+                            base.copy(
+                                topLeftWorld =
+                                    Vec2(
+                                        base.topLeftWorld.x + drag.nodeDragDeltaWorld.x,
+                                        base.topLeftWorld.y + drag.nodeDragDeltaWorld.y,
+                                    ),
+                            )
+                        }
+                    }
 
                 fun w2s(world: Vec2): Offset = Offset(world.x * z + pan.x, world.y * z + pan.y)
 
-                fun geomOf(nodeId: String): NodeGeom? =
-                    drawNodeGeom(graph, nodeId, drag, densityPx, nodeWidthWorld, canvasColors, pluginRegistry)
+                fun geomOf(nodeId: String): NodeGeom? = if (nodeId == draggedNodeId) draggedGeom else nodeGeoms[nodeId]
 
                 // color-coded cubic-Bezier wires
-                for (wire in NodeStudioMath.wiresOf(graph)) {
+                for (wire in wires) {
                     val fromGeom = geomOf(wire.fromNodeId) ?: continue
                     val toGeom = geomOf(wire.toNodeId) ?: continue
                     val fromIndex = fromGeom.outputs.indexOfFirst { it.name == wire.fromSocket }.coerceAtLeast(0)
@@ -922,16 +940,21 @@ fun NodeStudioCanvas(
                     val color = socketColor(fromGeom.outputs.getOrNull(fromIndex)?.dataType ?: SocketDataType.IMAGE)
                     val fromScreen = w2s(drawSocketWorld(fromGeom, isOutput = true, fromIndex, densityPx))
                     val toScreen = w2s(drawSocketWorld(toGeom, isOutput = false, toIndex, densityPx))
-                    drawWire(
-                        WireGeometry.between(wire.wireId, fromScreen.toVec2(), toScreen.toVec2()),
-                        color,
-                        z,
-                        densityPx,
-                    )
+                    drawWire(wirePath, fromScreen, toScreen, color, z, densityPx)
                 }
 
                 // live wire-splice highlight
-                drag.spliceCandidate?.let { drawWire(it, canvasColors.accentPrimary, z, densityPx, highlight = true) }
+                drag.spliceCandidate?.let {
+                    drawWire(
+                        wirePath,
+                        Offset(it.p0.x, it.p0.y),
+                        Offset(it.p3.x, it.p3.y),
+                        canvasColors.accentPrimary,
+                        z,
+                        densityPx,
+                        highlight = true,
+                    )
+                }
 
                 // socket-drag temp wire + snap
                 if (drag.mode == NodeDragMode.SOCKET && drag.socket != null) {
@@ -943,13 +966,11 @@ fun NodeStudioCanvas(
                         val anchor = w2s(drawSocketWorld(fromGeom, socketRef.isOutput, index, densityPx))
                         val cursor = Offset(drag.socketCurrentScreenPx.x, drag.socketCurrentScreenPx.y)
                         val color = socketColor(socketRef.dataType)
-                        val geometry =
-                            if (socketRef.isOutput) {
-                                WireGeometry.between("drag", anchor.toVec2(), cursor.toVec2())
-                            } else {
-                                WireGeometry.between("drag", cursor.toVec2(), anchor.toVec2())
-                            }
-                        drawWire(geometry, color, z, densityPx, highlight = true)
+                        if (socketRef.isOutput) {
+                            drawWire(wirePath, anchor, cursor, color, z, densityPx, highlight = true)
+                        } else {
+                            drawWire(wirePath, cursor, anchor, color, z, densityPx, highlight = true)
+                        }
                         drag.snapSocket?.let { snap ->
                             val snapGeom = geomOf(snap.nodeId)
                             if (snapGeom != null) {
@@ -967,7 +988,7 @@ fun NodeStudioCanvas(
                 }
 
                 // LocalKinetixColors.current.surfaceElevated-styled nodes
-                for (nodeId in graph.nodes.keys.sorted()) {
+                for (nodeId in sortedNodeIds) {
                     val geom = geomOf(nodeId) ?: continue
                     drawNode(
                         geom = geom,
@@ -1202,8 +1223,6 @@ private fun distance(
     b: Vec2,
 ): Float = hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()).toFloat()
 
-private fun Offset.toVec2(): Vec2 = Vec2(x, y)
-
 private fun socketColor(type: SocketDataType): Color = Color(NodeStudioMath.socketBadgeFor(type).argb)
 
 // ----------------------------------------------------------------------
@@ -1270,17 +1289,20 @@ private fun drawSocketWorld(
 }
 
 private fun DrawScope.drawWire(
-    geometry: WireGeometry,
+    path: Path,
+    from: Offset,
+    to: Offset,
     color: Color,
     z: Float,
     densityPx: Float,
     highlight: Boolean = false,
 ) {
-    val path =
-        Path().apply {
-            moveTo(geometry.p0.x, geometry.p0.y)
-            cubicTo(geometry.p1.x, geometry.p1.y, geometry.p2.x, geometry.p2.y, geometry.p3.x, geometry.p3.y)
-        }
+    // Same control-point formula as WireGeometry.between, but computed from
+    // primitives so no WireGeometry or Path is allocated per wire per frame.
+    val offset = max(WireGeometry.DEFAULT_HORIZONTAL_OFFSET_PX, abs(to.x - from.x) / 2f)
+    path.reset()
+    path.moveTo(from.x, from.y)
+    path.cubicTo(from.x + offset, from.y, to.x - offset, to.y, to.x, to.y)
     drawPath(
         path = path,
         color = color.copy(alpha = if (highlight) 1f else 0.85f),

@@ -114,13 +114,30 @@ class StudioWindowLayoutTest {
     }
 
     @Test
-    fun `phone landscape covers 560 plus by sub 480 heights`() {
+    fun `phone landscape covers 480 plus widths by sub 480 heights`() {
         assertEquals(StudioFormFactor.PHONE_LANDSCAPE, classifyStudioFormFactor(560, 340))
         assertEquals(StudioFormFactor.PHONE_LANDSCAPE, classifyStudioFormFactor(700, 400))
         assertEquals(StudioFormFactor.PHONE_LANDSCAPE, classifyStudioFormFactor(839, 479))
         assertEquals(StudioFormFactor.PHONE_LANDSCAPE, classifyStudioFormFactor(915, 412))
-        assertEquals(StudioFormFactor.COMPACT_PORTRAIT, classifyStudioFormFactor(559, 400))
+        assertEquals(StudioFormFactor.PHONE_LANDSCAPE, classifyStudioFormFactor(559, 400))
+        assertEquals(StudioFormFactor.COMPACT_PORTRAIT, classifyStudioFormFactor(400, 400))
         assertEquals(StudioFormFactor.STANDARD_PORTRAIT, classifyStudioFormFactor(560, 480))
+        assertEquals(StudioFormFactor.STANDARD_PORTRAIT, classifyStudioFormFactor(360, 780))
+        assertEquals(StudioFormFactor.PHONE_LANDSCAPE, classifyStudioFormFactor(540, 360))
+        assertEquals(StudioFormFactor.TABLET_LANDSCAPE, classifyStudioFormFactor(900, 490))
+    }
+
+    @Test
+    fun `legacy layout mode is always derived from the form factor classifier`() {
+        for (w in 200..1700 step 7) {
+            for (h in 200..1300 step 7) {
+                assertEquals(
+                    "parity broken at ${w}x$h",
+                    classifyStudioFormFactor(w, h).toLegacyLayoutMode(),
+                    classifyStudioLayout(w, h),
+                )
+            }
+        }
     }
 
     @Test

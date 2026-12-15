@@ -29,13 +29,21 @@ class WorkspaceBspModelAndCodecTest {
         assertEquals(7, WorkspaceFormFactor.entries.size)
         // boundary + degenerate sizes never throw
         assertEquals(WorkspaceFormFactor.COMPACT_PORTRAIT, classifyWorkspaceFormFactor(0, 0))
-        assertEquals(WorkspaceFormFactor.COMPACT_PORTRAIT, classifyWorkspaceFormFactor(399, 900))
+        assertEquals(WorkspaceFormFactor.COMPACT_PORTRAIT, classifyWorkspaceFormFactor(359, 900))
+        assertEquals(WorkspaceFormFactor.STANDARD_PORTRAIT, classifyWorkspaceFormFactor(399, 900))
         assertEquals(WorkspaceFormFactor.STANDARD_PORTRAIT, classifyWorkspaceFormFactor(400, 520))
         assertEquals(WorkspaceFormFactor.FOLDABLE_UNFOLDED, classifyWorkspaceFormFactor(600, 600))
         assertEquals(WorkspaceFormFactor.TABLET_PORTRAIT, classifyWorkspaceFormFactor(900, 1000))
-        assertEquals(WorkspaceFormFactor.PHONE_LANDSCAPE, classifyWorkspaceFormFactor(900, 480))
+        assertEquals(WorkspaceFormFactor.PHONE_LANDSCAPE, classifyWorkspaceFormFactor(900, 479))
+        assertEquals(WorkspaceFormFactor.TABLET_LANDSCAPE, classifyWorkspaceFormFactor(900, 480))
         assertEquals(WorkspaceFormFactor.TABLET_LANDSCAPE, classifyWorkspaceFormFactor(840, 600))
         assertEquals(WorkspaceFormFactor.DESKTOP_EXPANDED, classifyWorkspaceFormFactor(1440, 1440))
+        // TASK-020 §3.4: shared parity points with the Studio form-factor classifier.
+        assertEquals(WorkspaceFormFactor.STANDARD_PORTRAIT, classifyWorkspaceFormFactor(360, 780))
+        assertEquals(WorkspaceFormFactor.PHONE_LANDSCAPE, classifyWorkspaceFormFactor(540, 360))
+        assertEquals(WorkspaceFormFactor.FOLDABLE_UNFOLDED, classifyWorkspaceFormFactor(620, 480))
+        assertEquals(WorkspaceFormFactor.FOLDABLE_UNFOLDED, classifyWorkspaceFormFactor(673, 841))
+        assertEquals(WorkspaceFormFactor.TABLET_LANDSCAPE, classifyWorkspaceFormFactor(900, 490))
     }
 
     // ---------------- presets ----------------

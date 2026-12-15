@@ -45,16 +45,14 @@ enum class ViewportOverlayMode {
     STAGE_3D_CAMERA,
 }
 
+/**
+ * TASK-020 §3.4: single source of truth. Legacy routing is always derived from
+ * [classifyStudioFormFactor] so the two classifiers can never disagree.
+ */
 fun classifyStudioLayout(
     widthDp: Int,
     heightDp: Int,
-): StudioLayoutMode =
-    when {
-        heightDp < 480 && widthDp >= 560 -> StudioLayoutMode.COMPACT_LANDSCAPE
-        widthDp < 600 -> StudioLayoutMode.COMPACT_PORTRAIT
-        widthDp < 840 -> StudioLayoutMode.MEDIUM_FOLDABLE
-        else -> StudioLayoutMode.EXPANDED_DESKTOP
-    }
+): StudioLayoutMode = classifyStudioFormFactor(widthDp, heightDp).toLegacyLayoutMode()
 
 /**
  * TASK-012C: contiguous 6-bucket form-factor classifier (zero (w, h) gaps).
@@ -89,19 +87,29 @@ enum class StudioFormFactor {
         }
 }
 
+/**
+ * TASK-020 §3.4: [widthDp]/[heightDp] are pre-inset window dimensions while
+ * [safeHeightDp] is the post-inset content height. Keeping them separate means a
+ * tall window under a huge status/navigation inset can still downgrade to
+ * COMPACT_PORTRAIT without corrupting the landscape/tablet classification.
+ */
 fun classifyStudioFormFactor(
     widthDp: Int,
     heightDp: Int,
     safeHeightDp: Int = heightDp,
-): StudioFormFactor =
-    when {
-        widthDp >= 1440 && heightDp >= 480 -> StudioFormFactor.DESKTOP_EXPANDED
-        widthDp >= 840 && heightDp >= 480 -> StudioFormFactor.TABLET_LANDSCAPE
-        widthDp >= 600 && heightDp >= 480 -> StudioFormFactor.FOLDABLE_UNFOLDED
-        heightDp < 480 && widthDp >= 560 -> StudioFormFactor.PHONE_LANDSCAPE
-        widthDp in 360..599 && heightDp >= 480 && safeHeightDp >= 434 -> StudioFormFactor.STANDARD_PORTRAIT
+): StudioFormFactor {
+    val width = widthDp.coerceAtLeast(0)
+    val height = heightDp.coerceAtLeast(0)
+    val safeH = safeHeightDp.coerceAtLeast(0)
+    return when {
+        width >= 1440 && height >= 480 -> StudioFormFactor.DESKTOP_EXPANDED
+        width > height && height < 480 && width >= 480 -> StudioFormFactor.PHONE_LANDSCAPE
+        width >= 840 && height >= 480 -> StudioFormFactor.TABLET_LANDSCAPE
+        width >= 600 && height >= 480 -> StudioFormFactor.FOLDABLE_UNFOLDED
+        width in 360..599 && height >= 480 && safeH >= 434 -> StudioFormFactor.STANDARD_PORTRAIT
         else -> StudioFormFactor.COMPACT_PORTRAIT
     }
+}
 
 fun useCompactTimelineChrome(
     layoutMode: StudioLayoutMode,
