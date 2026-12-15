@@ -22,7 +22,12 @@ class AlphaOverCompositePass {
         if (ready) return true
         val vs = compile(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER)
         val fs = compile(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER)
-        if (vs == 0 || fs == 0) return false
+        if (vs == 0 || fs == 0) {
+            // Delete whichever shader compiled so a partial failure leaks nothing.
+            if (vs != 0) GLES20.glDeleteShader(vs)
+            if (fs != 0) GLES20.glDeleteShader(fs)
+            return false
+        }
         programId = GLES20.glCreateProgram()
         GLES20.glAttachShader(programId, vs)
         GLES20.glAttachShader(programId, fs)
@@ -67,6 +72,11 @@ class AlphaOverCompositePass {
         if (vao != 0) GLES30.glBindVertexArray(vao)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
         if (vao != 0) GLES30.glBindVertexArray(0)
+        // Restore default texture state (unit 0 active, nothing bound).
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
     }
 
@@ -112,7 +122,7 @@ void main() {
 """
 
         const val FRAGMENT_SHADER: String = """#version 300 es
-precision mediump float;
+precision highp float;
 in vec2 vUv;
 uniform sampler2D uBackground;
 uniform sampler2D uForeground;
@@ -120,7 +130,8 @@ out vec4 fragColor;
 void main() {
   vec4 bg = texture(uBackground, vUv);
   vec4 fg = texture(uForeground, vUv);
-  fragColor = vec4(fg.rgb + bg.rgb * (1.0 - fg.a), fg.a + bg.a * (1.0 - fg.a));
+  float a = clamp(fg.a, 0.0, 1.0);
+  fragColor = vec4(fg.rgb + bg.rgb * (1.0 - a), a + bg.a * (1.0 - a));
 }
 """
     }

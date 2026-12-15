@@ -39,6 +39,7 @@ class GltfModelLoader(
     private val assetLoader = AssetLoader(engine, materialProvider, entityManager)
     private val resourceLoader = ResourceLoader(engine)
     private val loaded = ArrayList<FilamentAsset>()
+    private var released = false
 
     /** Load a validated GLB byte buffer. */
     fun loadGlb(
@@ -62,14 +63,22 @@ class GltfModelLoader(
         if (!file.isFile) return null
         // Reject oversized files before reading them into memory.
         if (file.length() > GlbValidator.MAX_BYTES) return null
-        val bytes = file.readBytes()
+        val bytes =
+            try {
+                file.readBytes()
+            } catch (_: java.io.IOException) {
+                return null
+            }
         return loadGlb(bytes, maxTriangles = maxTriangles)
     }
 
     /** Load a glTF JSON (self-contained; external URIs are rejected by [GlbValidator]). */
-    fun loadGltf(jsonBytes: ByteArray): LoadedModel? {
+    fun loadGltf(
+        jsonBytes: ByteArray,
+        maxTriangles: Long = GlbValidator.MAX_TRIANGLES,
+    ): LoadedModel? {
         val validation = GlbValidator.validateJson(jsonBytes)
-        if (!validation.ok) return null
+        if (!validation.ok || validation.triangleCount > maxTriangles) return null
         val buffer =
             ByteBuffer
                 .allocateDirect(
@@ -92,7 +101,12 @@ class GltfModelLoader(
 
     private fun createAsset(buffer: ByteBuffer): LoadedModel? {
         val asset = assetLoader.createAsset(buffer) ?: return null
-        resourceLoader.loadResources(asset)
+        try {
+            resourceLoader.loadResources(asset)
+        } catch (t: Throwable) {
+            runCatching { assetLoader.destroyAsset(asset) }
+            throw t
+        }
         asset.releaseSourceData()
         loaded.add(asset)
         val box = asset.boundingBox
@@ -130,6 +144,8 @@ class GltfModelLoader(
     }
 
     fun release() {
+        if (released) return
+        released = true
         loaded.forEach { runCatching { assetLoader.destroyAsset(it) } }
         loaded.clear()
         runCatching { resourceLoader.destroy() }

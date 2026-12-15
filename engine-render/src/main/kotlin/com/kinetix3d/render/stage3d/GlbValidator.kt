@@ -239,6 +239,17 @@ object GlbValidator {
             val uri = (image.fields["uri"] as? MiniJson.Str)?.value
             if (uri != null) {
                 checkUri(uri, "images[$index].uri", errors)
+                if (uri.startsWith("data:")) {
+                    // Embedded data: URIs bypass bufferViews; decode (bounded) and
+                    // validate the image dimensions like a BIN-backed image.
+                    val decoded = decodeDataUriBytes(uri, MAX_BYTES)
+                    val dims = decoded?.let { imageDimensions(it, 0, it.size) }
+                    if (dims == null) {
+                        errors.add("images[$index].uri: unsupported or malformed embedded image")
+                    } else {
+                        stats.maxTextureDimension = maxOf(stats.maxTextureDimension, dims.first, dims.second)
+                    }
+                }
             } else {
                 val viewIndex = (image.fields["bufferView"] as? MiniJson.Num)?.value?.toInt()
                 if (viewIndex != null) {
@@ -265,8 +276,18 @@ object GlbValidator {
         }
         val accessors = (obj.fields["accessors"] as? MiniJson.Arr)?.items.orEmpty()
         val accessorCounts =
-            accessors.map { accessor ->
-                ((accessor as? MiniJson.Obj)?.fields?.get("count") as? MiniJson.Num)?.value?.toLong() ?: 0L
+            accessors.mapIndexed { index, accessor ->
+                val raw =
+                    ((accessor as? MiniJson.Obj)?.fields?.get("count") as? MiniJson.Num)?.value
+                        ?: return@mapIndexed 0L
+                if (!raw.isFinite() || raw < 0.0 || raw > Long.MAX_VALUE.toDouble() ||
+                    raw != kotlin.math.floor(raw)
+                ) {
+                    errors.add("accessors[$index].count is invalid: $raw")
+                    0L
+                } else {
+                    raw.toLong()
+                }
             }
         // Existing semantics: vertex count = max count among VEC3 accessors.
         var maxVec3 = 0L
@@ -287,7 +308,7 @@ object GlbValidator {
                     if (indices !in accessorCounts.indices) {
                         errors.add("primitive.indices references missing accessor $indices")
                     } else {
-                        triangles += accessorCounts[indices] / 3L
+                        triangles = saturatingAdd(triangles, accessorCounts[indices] / 3L)
                     }
                 } else {
                     val attributes = prim.fields["attributes"] as? MiniJson.Obj
@@ -296,7 +317,7 @@ object GlbValidator {
                         if (position !in accessorCounts.indices) {
                             errors.add("primitive POSITION references missing accessor $position")
                         } else {
-                            triangles += accessorCounts[position] / 3L
+                            triangles = saturatingAdd(triangles, accessorCounts[position] / 3L)
                         }
                     }
                 }
@@ -356,7 +377,7 @@ object GlbValidator {
             return 0
         }
         val binLength = (binEnd - binStart).toLong()
-        if (byteOffset < 0L || byteLength < 0L || byteOffset + byteLength > binLength) {
+        if (byteOffset < 0L || byteLength < 0L || byteOffset > binLength || byteLength > binLength - byteOffset) {
             errors.add("images bufferView $viewIndex is out of BIN chunk bounds")
             return 0
         }
@@ -378,37 +399,45 @@ object GlbValidator {
     ): Pair<Int, Int>? {
         val end = start + length
         if (start < 0 || end > data.size) return null
-        // PNG: 89 50 4E 47 0D 0A 1A 0A, length(4), "IHDR", width(4 BE), height(4 BE)
-        if (length >= 24 &&
-            u8(data, start) == 0x89 &&
-            u8(data, start + 1) == 0x50 &&
-            u8(data, start + 2) == 0x4E &&
-            u8(data, start + 3) == 0x47 &&
-            u8(data, start + 12) == 0x49 &&
-            u8(data, start + 13) == 0x48 &&
-            u8(data, start + 14) == 0x44 &&
-            u8(data, start + 15) == 0x52
-        ) {
-            return Pair(be32(data, start + 16), be32(data, start + 20))
-        }
-        // JPEG: FF D8 ... SOF0/SOF2 segment.
-        if (length >= 4 && u8(data, start) == 0xFF && u8(data, start + 1) == 0xD8) {
-            return jpegDimensions(data, start, end)
-        }
-        // WebP: RIFF....WEBP.
-        if (length >= 20 &&
-            u8(data, start) == 'R'.code &&
-            u8(data, start + 1) == 'I'.code &&
-            u8(data, start + 2) == 'F'.code &&
-            u8(data, start + 3) == 'F'.code &&
-            u8(data, start + 8) == 'W'.code &&
-            u8(data, start + 9) == 'E'.code &&
-            u8(data, start + 10) == 'B'.code &&
-            u8(data, start + 11) == 'P'.code
-        ) {
-            return webpDimensions(data, start, end)
-        }
-        return null
+        val dims =
+            if (length >= 24 &&
+                u8(data, start) == 0x89 &&
+                u8(data, start + 1) == 0x50 &&
+                u8(data, start + 2) == 0x4E &&
+                u8(data, start + 3) == 0x47 &&
+                u8(data, start + 12) == 0x49 &&
+                u8(data, start + 13) == 0x48 &&
+                u8(data, start + 14) == 0x44 &&
+                u8(data, start + 15) == 0x52
+            ) {
+                // PNG IHDR width/height are unsigned 32-bit big-endian; reject
+                // zero and anything that cannot fit a positive Int.
+                val w = be32(data, start + 16).toLong() and 0xFFFFFFFFL
+                val h = be32(data, start + 20).toLong() and 0xFFFFFFFFL
+                if (w <= 0L || h <= 0L || w > Int.MAX_VALUE.toLong() || h > Int.MAX_VALUE.toLong()) {
+                    null
+                } else {
+                    Pair(w.toInt(), h.toInt())
+                }
+            } else if (length >= 4 && u8(data, start) == 0xFF && u8(data, start + 1) == 0xD8) {
+                // JPEG: FF D8 ... SOF0/SOF2 segment.
+                jpegDimensions(data, start, end)
+            } else if (length >= 20 &&
+                u8(data, start) == 'R'.code &&
+                u8(data, start + 1) == 'I'.code &&
+                u8(data, start + 2) == 'F'.code &&
+                u8(data, start + 3) == 'F'.code &&
+                u8(data, start + 8) == 'W'.code &&
+                u8(data, start + 9) == 'E'.code &&
+                u8(data, start + 10) == 'B'.code &&
+                u8(data, start + 11) == 'P'.code
+            ) {
+                // WebP: RIFF....WEBP.
+                webpDimensions(data, start, end)
+            } else {
+                null
+            }
+        return dims?.takeIf { it.first > 0 && it.second > 0 }
     }
 
     private fun jpegDimensions(
@@ -482,6 +511,39 @@ object GlbValidator {
                 null
             }
         }
+    }
+
+    /** Saturating Long addition so hostile accessor counts cannot wrap triangles. */
+    private fun saturatingAdd(
+        a: Long,
+        b: Long,
+    ): Long = if (Long.MAX_VALUE - a < b) Long.MAX_VALUE else a + b
+
+    /**
+     * Decode the base64 payload of a `data:` URI, bounded to [maxBytes].
+     * Returns null for a missing `,` separator, an oversized payload, or
+     * malformed base64.
+     */
+    internal fun decodeDataUriBytes(
+        uri: String,
+        maxBytes: Int,
+    ): ByteArray? {
+        val comma = uri.indexOf(',')
+        if (comma < 0) return null
+        val payload = uri.substring(comma + 1)
+        // 4 base64 chars carry 3 bytes; reject before allocating/decoding.
+        if (payload.length.toLong() > (maxBytes.toLong() / 3L + 2L) * 4L) return null
+        if (payload.isEmpty()) return ByteArray(0)
+        val decoded =
+            try {
+                java.util.Base64
+                    .getDecoder()
+                    .decode(payload)
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+        if (decoded.size > maxBytes) return null
+        return decoded
     }
 
     private fun u8(
@@ -581,6 +643,8 @@ internal object MiniJson {
             val p = Parser(text)
             p.skipWs()
             val v = p.parseValue(0)
+            p.skipWs()
+            if (p.i != text.length) throw IllegalStateException("trailing token at ${p.i}")
             v
         } catch (_: Throwable) {
             null
@@ -656,11 +720,11 @@ internal object MiniJson {
                 }
                 if (i < s.length && s[i] == '}') {
                     i++
-                    break
+                    return Obj(fields)
                 }
                 throw IllegalStateException("expected ',' or '}'")
             }
-            return Obj(fields)
+            throw IllegalStateException("unterminated object")
         }
 
         private fun parseArr(depth: Int): Arr {
@@ -680,11 +744,11 @@ internal object MiniJson {
                 }
                 if (i < s.length && s[i] == ']') {
                     i++
-                    break
+                    return Arr(items)
                 }
                 throw IllegalStateException("expected ',' or ']'")
             }
-            return Arr(items)
+            throw IllegalStateException("unterminated array")
         }
 
         private fun parseString(): String {
@@ -734,7 +798,11 @@ internal object MiniJson {
                             }
 
                             'u' -> {
-                                val hex = s.substring(i, (i + 4).coerceAtMost(s.length))
+                                if (i + 4 > s.length) throw IllegalStateException("truncated unicode escape")
+                                val hex = s.substring(i, i + 4)
+                                if (!hex.all { it.isHexDigit() }) {
+                                    throw IllegalStateException("invalid unicode escape")
+                                }
                                 sb.append(hex.toInt(16).toChar())
                                 i += 4
                             }
@@ -752,6 +820,8 @@ internal object MiniJson {
             }
             throw IllegalStateException("unterminated string")
         }
+
+        private fun Char.isHexDigit(): Boolean = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
 
         private fun parseNum(): Num {
             val start = i
