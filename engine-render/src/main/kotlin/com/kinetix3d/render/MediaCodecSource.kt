@@ -239,6 +239,15 @@ class MediaCodecSource(
             releaseRequested = true
             if (decodeLoopExited || thread == null) {
                 releaseLeaseAndSurfaceLocked(deleteGlTexture = true)
+            } else {
+                // The decode thread owns surface/surfaceTexture/lease teardown, but
+                // the OES texture belongs to this GL context: delete it HERE on the
+                // GL thread so it can never leak when the decode thread exits later.
+                runCatching { surfaceTexture?.detachFromGLContext() }
+                if (textureId != 0) {
+                    GLES20.glDeleteTextures(1, intArrayOf(textureId), 0)
+                    textureId = 0
+                }
             }
         }
     }
@@ -546,47 +555,93 @@ class MediaCodecSource(
     ): Long {
         val deadline = System.nanoTime() + SEEK_TIMEOUT_NANOS
         var lastPts = -1L
-        while (running && System.nanoTime() < deadline) {
-            if (seekTargetUs.get() != NO_SEEK) return lastPts
-            feedInput(decoder, extractor, state)
-            val outputIndex = decoder.dequeueOutputBuffer(info, DEQUEUE_TIMEOUT_US)
-            when {
-                outputIndex >= 0 -> {
-                    val pts = info.presentationTimeUs
-                    val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                    val hasData = info.size > 0
-                    val remainingNanos = deadline - System.nanoTime()
-                    if (hasData) {
-                        if (pts >= targetUs || end || remainingNanos < OPPORTUNISTIC_RENDER_WINDOW_NANOS) {
+        var renderedAny = false
+        val eosState = MediaCodecSeekEosPolicy.SeekState()
+        try {
+            while (running && System.nanoTime() < deadline) {
+                if (seekTargetUs.get() != NO_SEEK) return lastPts
+                feedInput(decoder, extractor, state)
+                val outputIndex = decoder.dequeueOutputBuffer(info, DEQUEUE_TIMEOUT_US)
+                when {
+                    outputIndex >= 0 -> {
+                        val pts = info.presentationTimeUs
+                        val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                        val hasData = info.size > 0
+                        val remainingNanos = deadline - System.nanoTime()
+                        if (hasData && (pts >= targetUs || end || remainingNanos < OPPORTUNISTIC_RENDER_WINDOW_NANOS)) {
+                            // Render immediately; a held older frame is superseded.
+                            if (eosState.pendingOutputIndex != MediaCodecSeekEosPolicy.NO_BUFFER) {
+                                decoder.releaseOutputBuffer(eosState.pendingOutputIndex, false)
+                                eosState.pendingOutputIndex = MediaCodecSeekEosPolicy.NO_BUFFER
+                                eosState.pendingPtsUs = -1L
+                            }
                             decoder.releaseOutputBuffer(outputIndex, true)
+                            renderedAny = true
                             state.currentPtsUs = pts
                             state.outputDone = end
                             if (end) eofReached = true
                             return if (end && pts < targetUs) targetUs else pts
-                        } else {
-                            decoder.releaseOutputBuffer(outputIndex, false)
-                            lastPts = pts
                         }
-                    } else {
-                        decoder.releaseOutputBuffer(outputIndex, false)
-                        if (end) {
-                            state.outputDone = true
-                            eofReached = true
-                            return if (lastPts >= 0L) targetUs else -1L
+                        val action =
+                            MediaCodecSeekEosPolicy.onPreTargetOutput(
+                                outputIndex = outputIndex,
+                                hasData = hasData,
+                                ptsUs = pts,
+                                end = end,
+                                inputDone = state.inputDone,
+                                targetUs = targetUs,
+                                state = eosState,
+                            )
+                        when (action) {
+                            is MediaCodecSeekEosPolicy.Action.Drop -> {
+                                decoder.releaseOutputBuffer(outputIndex, false)
+                                if (hasData) lastPts = pts
+                            }
+
+                            is MediaCodecSeekEosPolicy.Action.Hold -> {
+                                if (action.supersededIndex != MediaCodecSeekEosPolicy.NO_BUFFER) {
+                                    decoder.releaseOutputBuffer(action.supersededIndex, false)
+                                }
+                            }
+
+                            is MediaCodecSeekEosPolicy.Action.Eos -> {
+                                if (action.heldIndex != MediaCodecSeekEosPolicy.NO_BUFFER) {
+                                    // EOS on an empty buffer: present the final real frame
+                                    // instead of dropping it.
+                                    decoder.releaseOutputBuffer(action.heldIndex, true)
+                                    renderedAny = true
+                                    state.currentPtsUs = action.heldPtsUs
+                                }
+                                decoder.releaseOutputBuffer(outputIndex, false)
+                                state.outputDone = true
+                                eofReached = true
+                                return action.resultPtsUs
+                            }
+
+                            MediaCodecSeekEosPolicy.Action.NotPreTarget -> {
+                                decoder.releaseOutputBuffer(outputIndex, false)
+                            }
                         }
                     }
-                }
 
-                outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    refreshActiveHdrMode(decoder)
-                }
+                    outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        refreshActiveHdrMode(decoder)
+                    }
 
-                outputIndex == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> {
-                    // keep looping
+                    outputIndex == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> {
+                        // keep looping
+                    }
                 }
             }
+            return lastPts
+        } finally {
+            // Never strand a held decoder output buffer on any exit path.
+            val pending = eosState.pendingOutputIndex
+            if (pending != MediaCodecSeekEosPolicy.NO_BUFFER) {
+                eosState.pendingOutputIndex = MediaCodecSeekEosPolicy.NO_BUFFER
+                runCatching { decoder.releaseOutputBuffer(pending, !renderedAny) }
+            }
         }
-        return lastPts
     }
 
     private fun feedInput(
@@ -670,6 +725,78 @@ class MediaCodecSource(
         private const val MAX_DROP_DRAIN = 8
         private const val OPPORTUNISTIC_RENDER_WINDOW_NANOS = 150_000_000L
         private const val MAX_CONSECUTIVE_SEEK_FAILURES = 3
+    }
+}
+
+/**
+ * Pure-JVM EOS retention policy for [MediaCodecSource.decodeToTarget]: while a
+ * seek decodes toward `targetUs`, the last real frame before the target must not
+ * be dropped when the codec's next output is the empty EOS marker. At most one
+ * output buffer is ever held (codec-safe), and only after input EOF.
+ */
+internal object MediaCodecSeekEosPolicy {
+    const val NO_BUFFER: Int = -1
+
+    /** Mutable per-seek state: at most ONE held pre-target output buffer. */
+    class SeekState {
+        var pendingOutputIndex: Int = NO_BUFFER
+        var pendingPtsUs: Long = -1L
+        var lastDataPtsUs: Long = -1L
+        var renderedPtsUs: Long = -1L
+    }
+
+    /** What the decode loop must do with the current output buffer. */
+    sealed interface Action {
+        /** Not a pre-target data buffer: the caller keeps its existing handling. */
+        data object NotPreTarget : Action
+
+        /** Release now without rendering. */
+        data class Drop(
+            val outputIndex: Int,
+        ) : Action
+
+        /** Keep this buffer; release [supersededIndex] (when >= 0) unrendered first. */
+        data class Hold(
+            val outputIndex: Int,
+            val supersededIndex: Int,
+        ) : Action
+
+        /** Empty EOS marker: render [heldIndex] (when >= 0), drop EOS, finish at [resultPtsUs]. */
+        data class Eos(
+            val heldIndex: Int,
+            val heldPtsUs: Long,
+            val resultPtsUs: Long,
+        ) : Action
+    }
+
+    fun onPreTargetOutput(
+        outputIndex: Int,
+        hasData: Boolean,
+        ptsUs: Long,
+        end: Boolean,
+        inputDone: Boolean,
+        targetUs: Long,
+        state: SeekState,
+    ): Action {
+        if (hasData) state.lastDataPtsUs = ptsUs
+        if (!hasData) {
+            if (!end) return Action.Drop(outputIndex)
+            if (state.pendingOutputIndex == NO_BUFFER) {
+                return Action.Eos(NO_BUFFER, -1L, if (state.lastDataPtsUs >= 0L) targetUs else -1L)
+            }
+            val heldIndex = state.pendingOutputIndex
+            val heldPts = state.pendingPtsUs
+            state.pendingOutputIndex = NO_BUFFER
+            state.pendingPtsUs = -1L
+            state.renderedPtsUs = heldPts
+            return Action.Eos(heldIndex, heldPts, targetUs)
+        }
+        if (ptsUs >= targetUs || end) return Action.NotPreTarget
+        if (!inputDone) return Action.Drop(outputIndex)
+        val superseded = state.pendingOutputIndex
+        state.pendingOutputIndex = outputIndex
+        state.pendingPtsUs = ptsUs
+        return Action.Hold(outputIndex, superseded)
     }
 }
 

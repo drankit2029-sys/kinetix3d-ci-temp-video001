@@ -56,18 +56,8 @@ class DagRenderExecutor(
 ) : AutoCloseable {
     private val passThrough = PassThroughKernel()
     private val externalPassThrough = ExternalPassThroughKernel()
-    private val colorSuite = ColorSuiteKernel()
-    private val blur = BlurKernel()
-    private val tiles = TilesKernel()
-    private val glow = GlowKernel()
     private val warp = WarpKernel()
     private val glitch = GlitchKernel()
-    private val vectorify = VectorifyKernel()
-    private val keyer = KeyerKernel()
-    private val oscillate = OscillateKernel()
-    private val optics = OpticsKernel()
-    private val layerStyle = LayerStyleKernel()
-    private val cornerPin = CornerPinKernel()
     private val composite = CompositeKernel()
     private val polygonSdf = PolygonSdfKernel()
     private val curveDeform = CurveDeformKernel()
@@ -202,18 +192,8 @@ class DagRenderExecutor(
                 passThrough.initialize() &&
                 externalPassThrough.initialize()
         if (!required) return false
-        initOptional("colorSuite") { colorSuite.initialize() }
-        initOptional("blur") { blur.initialize() }
-        initOptional("tiles") { tiles.initialize() }
-        initOptional("glow") { glow.initialize() }
         initOptional("warp") { warp.initialize() }
         initOptional("glitch") { glitch.initialize() }
-        initOptional("vectorify") { vectorify.initialize() }
-        initOptional("keyer") { keyer.initialize() }
-        initOptional("oscillate") { oscillate.initialize() }
-        initOptional("optics") { optics.initialize() }
-        initOptional("layerStyle") { layerStyle.initialize() }
-        initOptional("cornerPin") { cornerPin.initialize() }
         initOptional("composite") { composite.initialize() }
         // ---- Phase 5B ----
         initOptional("blurAndGlow") { blurAndGlow.initialize() }
@@ -283,12 +263,14 @@ class DagRenderExecutor(
         // even on early pool.acquire(...) == null / early-return paths (no leak, no double-release).
         try {
             val ctx = passContext
+            var tileIndex = -1
             val completed =
                 runTilesGuarded(
                     tiles = plan.tiles,
                     ctx = ctx,
                     releaseHandle = { pool.release(it) },
                 ) { tile ->
+                    tileIndex++
                     bindTile(
                         ctx = ctx,
                         plan = plan,
@@ -325,21 +307,17 @@ class DagRenderExecutor(
                         if (!ctx.skipped && !export && abCompare != null &&
                             pass.nodeId == abCompare && ctx.currentTexture != 0
                         ) {
-                            if (compareKeep == null) {
-                                compareKeep = pool.acquire(viewportWidth, viewportHeight)
-                            }
-                            compareKeep?.let { keep ->
-                                passThrough.render(
-                                    inputTexture = ctx.currentTexture,
-                                    outputFramebuffer = keep.framebufferId,
-                                    width = keep.width,
-                                    height = keep.height,
-                                    tileOffsetX = 0f,
-                                    tileOffsetY = 0f,
-                                    tileScaleX = 1f,
-                                    tileScaleY = 1f,
-                                )
-                            }
+                            val keep =
+                                compareKeep
+                                    ?: pool.acquire(viewportWidth, viewportHeight)?.also { acquired ->
+                                        compareKeep = acquired
+                                        // Clear once per acquisition: tiles then fill their own sub-rect.
+                                        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, acquired.framebufferId)
+                                        GLES20.glClearColor(0f, 0f, 0f, if (transparentBackground) 0f else 1f)
+                                        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                                        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                                    }
+                            keep?.let { captureAbTile(ctx, it, tileIndex) }
                         }
                     }
                     true
@@ -353,6 +331,8 @@ class DagRenderExecutor(
                     blitAbSplit(
                         targetFboId = targetFboId,
                         compareTextureId = keep.textureId,
+                        viewportWidth = viewportWidth,
+                        viewportHeight = viewportHeight,
                         windowWidth = windowWidth,
                         windowHeight = windowHeight,
                         splitFraction = splitFraction.coerceIn(0f, 1f),
@@ -622,7 +602,8 @@ class DagRenderExecutor(
     private fun execComposite(ctx: NodePassContext): Boolean {
         if (kernelInit.isFailed("composite")) return skip(ctx)
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
-        val overlay = overlaySource
+        // Never sample an unlatched external OES overlay: pass the base through.
+        val overlay = overlaySource?.takeIf { !it.isExternal || it.isFrameReady }
         if (overlay == null) {
             passThrough.render(
                 inputTexture = ctx.currentTexture,
@@ -735,26 +716,80 @@ class DagRenderExecutor(
     }
 
     /**
+     * Captures one tile's compare output into the stable [keep] FBO. The pass
+     * output lives in a RoI-sized FBO, so only the tile's sub-rect is blitted at
+     * its viewport position; multi-tile plans therefore compose instead of
+     * overwriting the whole keep buffer with the last tile.
+     */
+    private fun captureAbTile(
+        ctx: NodePassContext,
+        keep: ReferenceCountedFboPool.Handle,
+        tileIndex: Int,
+    ) {
+        val tile = ctx.tile
+        if (ctx.currentFramebuffer != 0) {
+            val roi = tile.requiredRoI
+            val sourceX0 = (tile.output.left - roi.left).toInt().coerceAtLeast(0)
+            val sourceY0 = (tile.output.top - roi.top).toInt().coerceAtLeast(0)
+            val sourceX1 = (sourceX0 + tile.output.width.toInt()).coerceAtMost(roi.width.toInt())
+            val sourceY1 = (sourceY0 + tile.output.height.toInt()).coerceAtMost(roi.height.toInt())
+            GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, ctx.currentFramebuffer)
+            GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, keep.framebufferId)
+            GLES30.glBlitFramebuffer(
+                sourceX0,
+                sourceY0,
+                sourceX1,
+                sourceY1,
+                tile.output.left.toInt(),
+                tile.output.top.toInt(),
+                tile.output.right.toInt(),
+                tile.output.bottom.toInt(),
+                GLES20.GL_COLOR_BUFFER_BIT,
+                GLES20.GL_LINEAR,
+            )
+            GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, 0)
+            GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, 0)
+        } else if (tileIndex == 0) {
+            // No adopted FBO (e.g. overlay input): currentTexture is already full-frame,
+            // so draw it once with the quad directly - passThrough would clobber glViewport.
+            val quad = abQuad ?: return
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, keep.framebufferId)
+            GLES20.glViewport(0, 0, keep.width, keep.height)
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ctx.currentTexture)
+            GLES20.glUseProgram(quad.programId)
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(quad.programId, "uTexture"), 0)
+            quad.draw()
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        }
+    }
+
+    /**
      * A/B split blit: left [splitFraction] keeps main output in [targetFboId];
-     * right side scissor-blits compare output. Never hardcodes FBO 0.
+     * right side scissor-blits compare output strictly inside the same
+     * letterbox/pillarbox rect the main output uses. Never hardcodes FBO 0.
      */
     private fun blitAbSplit(
         targetFboId: Int,
         compareTextureId: Int,
+        viewportWidth: Int,
+        viewportHeight: Int,
         windowWidth: Int,
         windowHeight: Int,
         splitFraction: Float,
     ) {
         if (compareTextureId == 0 || windowWidth <= 0 || windowHeight <= 0) return
-        val splitX = (windowWidth * splitFraction).toInt().coerceIn(0, windowWidth)
-        if (splitX >= windowWidth) return // nothing on the right
+        val rect =
+            computeAbSplitRect(viewportWidth, viewportHeight, windowWidth, windowHeight, splitFraction)
+                ?: return
         val quad = abQuad ?: return
-        // scissor region = right of splitX; draw compare fullscreen scissored
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, targetFboId)
-        GLES20.glViewport(0, 0, windowWidth, windowHeight)
+        GLES20.glViewport(rect.viewportX, rect.viewportY, rect.viewportW, rect.viewportH)
         GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
-        GLES20.glScissor(splitX, 0, windowWidth - splitX, windowHeight)
+        GLES20.glScissor(rect.scissorX, rect.scissorY, rect.scissorW, rect.scissorH)
         val p = quad.programId
         GLES20.glUseProgram(p)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -837,18 +872,8 @@ class DagRenderExecutor(
     override fun close() {
         passThrough.release()
         externalPassThrough.release()
-        colorSuite.release()
-        blur.release()
-        tiles.release()
-        glow.release()
         warp.release()
         glitch.release()
-        vectorify.release()
-        keyer.release()
-        oscillate.release()
-        optics.release()
-        layerStyle.release()
-        cornerPin.release()
         composite.release()
         polygonSdf.release()
         curveDeform.release()
@@ -936,6 +961,46 @@ fun computeLetterboxViewport(
         padX = padX,
         padY = padY,
         fit = fit,
+    )
+}
+
+/** A/B split rectangles in window pixels: viewport = letterboxed rect, scissor = its right part. */
+internal data class AbSplitRect(
+    val viewportX: Int,
+    val viewportY: Int,
+    val viewportW: Int,
+    val viewportH: Int,
+    val scissorX: Int,
+    val scissorY: Int,
+    val scissorW: Int,
+    val scissorH: Int,
+)
+
+/**
+ * Split the letterboxed composition rect at [splitFraction] so the compare half
+ * is drawn exactly over the main output instead of across the black bars.
+ * Pure helper (no GL calls); null when nothing remains on the right side.
+ */
+internal fun computeAbSplitRect(
+    viewportWidth: Int,
+    viewportHeight: Int,
+    windowWidth: Int,
+    windowHeight: Int,
+    splitFraction: Float,
+): AbSplitRect? {
+    val fit = computeLetterboxViewport(viewportWidth, viewportHeight, windowWidth, windowHeight)
+    if (fit.width <= 0 || fit.height <= 0) return null
+    val splitPx = (fit.width * splitFraction.coerceIn(0f, 1f)).toInt().coerceIn(0, fit.width)
+    if (splitPx >= fit.width) return null
+    return AbSplitRect(
+        viewportX = fit.x,
+        viewportY = fit.y,
+        viewportW = fit.width,
+        viewportH = fit.height,
+        scissorX = fit.x + splitPx,
+        scissorY = fit.y,
+        scissorW = fit.width - splitPx,
+        scissorH = fit.height,
     )
 }
 
