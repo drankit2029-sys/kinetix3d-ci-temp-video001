@@ -162,18 +162,27 @@ internal fun OmniTrackpadDeckHost(
         fillScale = fillScale,
         onPenVertexNudge = { dx, dy, feather, commit ->
             if (clipId.isNotEmpty() && polygonShape != null) {
-                val idx = holder.selectedPenVertexIndexState.value ?: 0
-                val verts = polygonShape.vertices.toMutableList()
-                if (idx in verts.indices) {
-                    val v = verts[idx]
-                    // dx/dy are cumulative from gesture start, so the preview never snaps back.
-                    verts[idx] = v.copy(x = (v.x + dx).coerceIn(0f, 1f), y = (v.y + dy).coerceIn(0f, 1f))
-                    val updated = polygonShape.copy(vertices = verts, feather = feather.coerceIn(0f, 0.12f))
-                    if (commit) {
-                        holder.timeline.commitPolygonContour(clipId, updated)
-                        holder.renderViewState.value?.setPolygons(emptyMap())
-                    } else {
-                        holder.renderViewState.value?.setPolygons(mapOf(updated.polygonId to updated))
+                if (holder.timeline.isClipOnLockedTrack(clipId)) {
+                    if (commit) holder.postStatusBanner("Unlock track to edit")
+                } else {
+                    val idx = holder.selectedPenVertexIndexState.value ?: 0
+                    val verts = polygonShape.vertices.toMutableList()
+                    if (idx in verts.indices) {
+                        val v = verts[idx]
+                        // dx/dy are cumulative from gesture start, so the preview never snaps back.
+                        verts[idx] = v.copy(x = (v.x + dx).coerceIn(0f, 1f), y = (v.y + dy).coerceIn(0f, 1f))
+                        val updated = polygonShape.copy(vertices = verts, feather = feather.coerceIn(0f, 0.12f))
+                        if (commit) {
+                            holder.timeline.commitPolygonContour(clipId, updated)
+                            val committedPolygons =
+                                holder.timeline.demoState
+                                    .activeComposition()
+                                    .polygons
+                            holder.renderViewState.value?.setPolygons(committedPolygons)
+                        } else {
+                            val previewPolygons = comp.polygons.putting(updated.polygonId, updated)
+                            holder.renderViewState.value?.setPolygons(previewPolygons)
+                        }
                     }
                 }
             }
@@ -194,7 +203,18 @@ internal fun OmniTrackpadDeckHost(
                 )
             }
         },
-        onSeekPlayhead = { holder.playheadUsState.longValue = it },
+        onSeekPlayhead = { localUs ->
+            val c =
+                holder.timeline.demoState
+                    .activeComposition()
+                    .clips[clipId]
+            holder.playheadUsState.longValue =
+                if (c != null) {
+                    c.timelineInUs + localUs.coerceIn(0L, c.durationUs)
+                } else {
+                    localUs.coerceAtLeast(0L)
+                }
+        },
         clipDurationUs = clipNode?.durationUs ?: 1_000_000L,
         onFlipH = { if (clipId.isNotEmpty()) holder.timeline.toggleTransformFlip(clipId, true) },
         onFlipV = { if (clipId.isNotEmpty()) holder.timeline.toggleTransformFlip(clipId, false) },

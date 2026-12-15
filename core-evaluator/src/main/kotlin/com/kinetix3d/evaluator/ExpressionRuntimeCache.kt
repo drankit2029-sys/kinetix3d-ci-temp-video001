@@ -70,37 +70,7 @@ class DagExpressionContext : ExpressionContext {
             else -> audioRms
         }
 
-    private fun evalWiggle(call: ExpressionCall): Float {
-        if (call.argumentCount < 1) return 0f
-        val freq = call.number(0)
-        val amp = if (call.argumentCount > 1) call.number(1) else 1f
-        val seed = if (call.argumentCount > 2) call.number(2).toInt() else 0
-        if (!freq.isFinite() || !amp.isFinite() || freq <= 0f || amp == 0f) return 0f
-        val pos = timeSeconds * freq
-        val base = floor(pos)
-        val frac = pos - base
-        val smooth = frac * frac * (3f - 2f * frac)
-        val from = valueNoise(base.toInt(), seed)
-        val to = valueNoise(base.toInt() + 1, seed)
-        return (from + (to - from) * smooth) * amp
-    }
-
-    private fun valueNoise(
-        step: Int,
-        seed: Int,
-    ): Float {
-        var x = step * 1664525 + 1013904223
-        var y = seed * 1664525 + 1013904223
-        var z = 0x9E3779B9.toInt()
-        x += y * z
-        y += z * x
-        z += x * y
-        x = x xor (x ushr 16)
-        y = y xor (y ushr 16)
-        z = z xor (z ushr 16)
-        x += y * z
-        return ((x ushr 8).toFloat() / 8388608f) - 1f
-    }
+    private fun evalWiggle(call: ExpressionCall): Float = ExpressionNoise.evaluateWiggle(timeSeconds, call)
 }
 
 /**

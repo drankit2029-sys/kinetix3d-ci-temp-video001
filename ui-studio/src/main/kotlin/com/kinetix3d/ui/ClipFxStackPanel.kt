@@ -280,8 +280,10 @@ fun ClipFxStackPanel(
                             },
                         onClick = {
                             guardedMutation {
+                                val before = holder.nodeGraph.nodeStudioGraphState.value
                                 holder.nodeGraph.toggleBypass(effectiveNodeGraph, node.nodeId)
-                                persistUpdatedGraph("FX updated")
+                                val after = holder.nodeGraph.nodeStudioGraphState.value
+                                if (after !== before && after != before) persistUpdatedGraph("FX updated")
                             }
                         },
                         minTouchTarget = 48.dp,
@@ -377,8 +379,10 @@ fun ClipFxStackPanel(
                     onSelectNode = { holder.nodeGraph.selectedNodeStudioIdState.value = it },
                     onToggleBypass = { id ->
                         guardedMutation {
+                            val before = holder.nodeGraph.nodeStudioGraphState.value
                             holder.nodeGraph.toggleBypass(effectiveNodeGraph, id)
-                            persistUpdatedGraph("FX updated")
+                            val after = holder.nodeGraph.nodeStudioGraphState.value
+                            if (after !== before && after != before) persistUpdatedGraph("FX updated")
                         }
                     },
                     onDeleteNode = { id ->

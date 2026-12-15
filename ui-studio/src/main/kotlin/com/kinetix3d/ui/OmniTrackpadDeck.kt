@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -278,7 +279,11 @@ fun OmniTrackpadDeck(
         }
     }
 
-    val isCompactHeight = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp < 640.dp }
+    val windowHeightPx = LocalWindowInfo.current.containerSize.height
+    val isCompactHeight =
+        with(LocalDensity.current) {
+            (if (windowHeightPx > 0) windowHeightPx.toDp() else LocalConfiguration.current.screenHeightDp.dp) < 640.dp
+        }
     var opacityValue by remember(targetId, initialTransform) { mutableFloatStateOf(initialTransform.opacity) }
     val currentPlayheadProvider by rememberUpdatedState(playheadUsProvider)
     val currentInitialTransform by rememberUpdatedState(initialTransform)
@@ -775,17 +780,20 @@ private fun TrackpadKeyframeStripLeaf(
     onToggleKeyframe: (String, Float, Long) -> Unit,
     mode: OmniTrackpadMode = OmniTrackpadMode.MOVE,
 ) {
-    val channelKey =
+    val channelKey: String? =
         when (mode) {
             OmniTrackpadMode.MOVE -> TransformCurveKeys.POS_X
             OmniTrackpadMode.PIVOT -> TransformCurveKeys.ANCHOR_X
             OmniTrackpadMode.ROTATE -> TransformCurveKeys.ROTATION_DEG
             OmniTrackpadMode.SCALE -> TransformCurveKeys.SCALE_X
-            else -> TransformCurveKeys.POS_X
+            OmniTrackpadMode.CAMERA, OmniTrackpadMode.PEN -> null
         }
 
-    fun resolvedChannel(resolved: com.kinetix3d.render.ResolvedClipTransform): Float =
-        when (channelKey) {
+    fun resolvedChannel(
+        resolved: com.kinetix3d.render.ResolvedClipTransform,
+        key: String,
+    ): Float =
+        when (key) {
             TransformCurveKeys.ANCHOR_X -> resolved.anchorX
             TransformCurveKeys.ROTATION_DEG -> resolved.rotationZDeg
             TransformCurveKeys.SCALE_X -> resolved.scaleX
@@ -794,8 +802,10 @@ private fun TrackpadKeyframeStripLeaf(
     val provider by rememberUpdatedState(playheadUsProvider)
     val derived by remember(initialTransform, channelKey) {
         derivedStateOf {
+            // CAMERA/PEN have no transform channel: never fall back to POS_X.
+            val key = channelKey ?: return@derivedStateOf Triple(-1, null, null)
             val t = provider()
-            val c = initialTransform.curves[channelKey]
+            val c = initialTransform.curves[key]
             val near = if (c != null && !c.isEmpty) GraphEditorMath.hasKeyframeNear(c, t) else -1
             val prev = if (c != null && !c.isEmpty) GraphEditorMath.prevKeyframeTimeUs(c, t) else null
             val next = if (c != null && !c.isEmpty) GraphEditorMath.nextKeyframeTimeUs(c, t) else null
@@ -823,7 +833,8 @@ private fun TrackpadKeyframeStripLeaf(
             Modifier
                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                 .testTag("trackpad_strip_keyframe")
-                .clickable(role = Role.Button) {
+                .clickable(role = Role.Button, enabled = channelKey != null) {
+                    val key = channelKey ?: return@clickable
                     val t = provider()
                     val resolved =
                         ClipTransformMath.resolveTransform(
@@ -832,7 +843,7 @@ private fun TrackpadKeyframeStripLeaf(
                             "",
                             t,
                         )
-                    onToggleKeyframe(channelKey, resolvedChannel(resolved), t)
+                    onToggleKeyframe(key, resolvedChannel(resolved, key), t)
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -840,9 +851,9 @@ private fun TrackpadKeyframeStripLeaf(
                 imageVector = StudioIcons.KeyframeDiamond,
                 contentDescription = null,
                 tint =
-                    if (nearIdx >=
-                        0
-                    ) {
+                    if (channelKey == null) {
+                        LocalKinetixColors.current.inkMuted
+                    } else if (nearIdx >= 0) {
                         LocalKinetixColors.current.accentPrimary
                     } else {
                         LocalKinetixColors.current.inkSecondary

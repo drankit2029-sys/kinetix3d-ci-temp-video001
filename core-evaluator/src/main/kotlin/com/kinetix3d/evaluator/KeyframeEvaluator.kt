@@ -13,6 +13,7 @@ import com.kinetix3d.model.OklabColor
 import com.kinetix3d.model.Quaternion
 import com.kinetix3d.model.Vec2
 import com.kinetix3d.model.Vec3
+import java.math.BigInteger
 import kotlin.math.roundToInt
 
 /**
@@ -65,7 +66,11 @@ object IntKeyframeLerp : KeyframeValueLerp<Int> {
         from: Int,
         to: Int,
         t: Float,
-    ): Int = (from + (to - from) * t).roundToInt()
+    ): Int {
+        if (!t.isFinite()) return from
+        val interpolated = from.toDouble() + (to.toDouble() - from.toDouble()) * t.toDouble()
+        return interpolated.coerceIn(Int.MIN_VALUE.toDouble(), Int.MAX_VALUE.toDouble()).roundToInt()
+    }
 }
 
 object BoolKeyframeLerp : KeyframeValueLerp<Boolean> {
@@ -240,14 +245,22 @@ object KeyframeEvaluator {
         config: SpringConfig,
         normalizedInitialVelocity: Float,
         timeSeconds: Float,
-    ): Float =
-        AnalyticalSpringSolver.solve(
+    ): Float {
+        val safeVel =
+            if (normalizedInitialVelocity.isFinite()) {
+                normalizedInitialVelocity.coerceIn(-MAX_NORMALIZED_VELOCITY, MAX_NORMALIZED_VELOCITY)
+            } else {
+                0f
+            }
+        val safeTime = if (timeSeconds.isFinite()) timeSeconds else 0f
+        return AnalyticalSpringSolver.solve(
             config = config,
             fromValue = 0f,
             toValue = 1f,
-            initialVelocity = normalizedInitialVelocity.coerceIn(-MAX_NORMALIZED_VELOCITY, MAX_NORMALIZED_VELOCITY),
-            timeSeconds = timeSeconds,
+            initialVelocity = safeVel,
+            timeSeconds = safeTime,
         )
+    }
 
     private fun <T> evaluateInRange(
         curve: KeyframeCurve<T>,
@@ -268,8 +281,8 @@ object KeyframeEvaluator {
         val index = low.coerceAtMost(keys.size - 2)
         val from = keys[index]
         val to = keys[index + 1]
-        val durationUs = (to.timeUs - from.timeUs).coerceAtLeast(1L)
-        val x = ((timeUs - from.timeUs).toDouble() / durationUs).coerceIn(0.0, 1.0).toFloat()
+        val span = (to.timeUs.toDouble() - from.timeUs.toDouble()).coerceAtLeast(1.0)
+        val x = ((timeUs.toDouble() - from.timeUs.toDouble()) / span).coerceIn(0.0, 1.0).toFloat()
 
         return when (val easing = curve.segmentEasing(index)) {
             Easing.Linear -> {
@@ -307,13 +320,15 @@ object KeyframeEvaluator {
         return if (timeUs < keys.first().timeUs) {
             val from = keys[0]
             val to = keys[1]
-            val durationUs = (to.timeUs - from.timeUs).coerceAtLeast(1L)
-            lerp.lerp(from.value, to.value, (timeUs - from.timeUs).toFloat() / durationUs)
+            val durationD = (to.timeUs.toDouble() - from.timeUs.toDouble()).coerceAtLeast(1.0)
+            val t = ((timeUs.toDouble() - from.timeUs.toDouble()) / durationD).toFloat()
+            if (t.isFinite()) lerp.lerp(from.value, to.value, t) else from.value
         } else {
             val from = keys[keys.size - 2]
             val to = keys.last()
-            val durationUs = (to.timeUs - from.timeUs).coerceAtLeast(1L)
-            lerp.lerp(from.value, to.value, (timeUs - from.timeUs).toFloat() / durationUs)
+            val durationD = (to.timeUs.toDouble() - from.timeUs.toDouble()).coerceAtLeast(1.0)
+            val t = ((timeUs.toDouble() - from.timeUs.toDouble()) / durationD).toFloat()
+            if (t.isFinite()) lerp.lerp(from.value, to.value, t) else to.value
         }
     }
 
@@ -351,6 +366,7 @@ object KeyframeEvaluator {
                     0f
                 }
             }
+        if (!slope.isFinite()) return 0f
         return (slope / seconds).coerceIn(-MAX_NORMALIZED_VELOCITY, MAX_NORMALIZED_VELOCITY)
     }
 
@@ -359,9 +375,10 @@ object KeyframeEvaluator {
         startUs: Long,
         endUs: Long,
     ): Long {
-        val span = endUs - startUs
-        if (span <= 0L) return startUs
-        return startUs + Math.floorMod(timeUs - startUs, span)
+        val span = endUs.toBigInteger() - startUs.toBigInteger()
+        if (span <= BigInteger.ZERO) return startUs
+        val offset = (timeUs.toBigInteger() - startUs.toBigInteger()).mod(span)
+        return (startUs.toBigInteger() + offset).toLong()
     }
 
     private fun wrapPingPong(
@@ -369,10 +386,11 @@ object KeyframeEvaluator {
         startUs: Long,
         endUs: Long,
     ): Long {
-        val span = endUs - startUs
-        if (span <= 0L) return startUs
-        val period = span * 2
-        val phase = Math.floorMod(timeUs - startUs, period)
-        return if (phase <= span) startUs + phase else startUs + (period - phase)
+        val span = endUs.toBigInteger() - startUs.toBigInteger()
+        if (span <= BigInteger.ZERO) return startUs
+        val period = span.shiftLeft(1)
+        val phase = (timeUs.toBigInteger() - startUs.toBigInteger()).mod(period)
+        val offset = if (phase <= span) phase else period - phase
+        return (startUs.toBigInteger() + offset).toLong()
     }
 }

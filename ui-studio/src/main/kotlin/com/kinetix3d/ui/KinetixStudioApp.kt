@@ -88,6 +88,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
@@ -154,6 +155,7 @@ import com.kinetix3d.ui.workspace.WorkspacePaneType
 import com.kinetix3d.ui.workspace.allLeaves
 import com.kinetix3d.ui.workspace.classifyWorkspaceFormFactor
 import com.kinetix3d.ui.workspace.findViewportPaneIds
+import com.kinetix3d.ui.workspace.isPaneAtBottomEdge
 import com.kinetix3d.ui.workspace.readCustomPresets
 import com.kinetix3d.ui.workspace.readOrDefault
 import com.kinetix3d.ui.workspace.resolveNodeStudioRailWidthDp
@@ -313,6 +315,24 @@ fun KinetixStudioApp(
     var debugImportCompletedNonce by remember { mutableLongStateOf(0L) }
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
+    // TASK-020 §3.4: classify from the real (pre-inset) window box, not the
+    // configuration snapshot, so desktop/freeform and split-screen windows land
+    // in the same bucket as the BSP tree. Configuration is only a cold-start fallback.
+    val windowContainerSize = LocalWindowInfo.current.containerSize
+    val hasWindowSize = windowContainerSize.width > 0 && windowContainerSize.height > 0
+    val densityScale = density.density
+    val windowWidthDp =
+        if (hasWindowSize) {
+            (windowContainerSize.width / densityScale).toInt()
+        } else {
+            configuration.screenWidthDp
+        }
+    val windowHeightDp =
+        if (hasWindowSize) {
+            (windowContainerSize.height / densityScale).toInt()
+        } else {
+            configuration.screenHeightDp
+        }
     val holder =
         remember {
             StudioStateHolder(
@@ -515,7 +535,7 @@ fun KinetixStudioApp(
     BspBackHandlerLeaf(holder = holder)
 
     val isPhoneFormFactor =
-        classifyStudioLayout(configuration.screenWidthDp, configuration.screenHeightDp) in
+        classifyStudioLayout(windowWidthDp, windowHeightDp) in
             setOf(StudioLayoutMode.COMPACT_PORTRAIT, StudioLayoutMode.COMPACT_LANDSCAPE)
     val imeVisible = isPhoneFormFactor && WindowInsets.ime.getBottom(density) > 0
 
@@ -1362,7 +1382,7 @@ fun KinetixStudioApp(
             val studioFormFactorState =
                 remember {
                     mutableStateOf(
-                        classifyStudioFormFactor(configuration.screenWidthDp, configuration.screenHeightDp),
+                        classifyStudioFormFactor(windowWidthDp, windowHeightDp),
                     )
                 }
             BoxWithConstraints(
@@ -1388,12 +1408,14 @@ fun KinetixStudioApp(
                             },
                         ),
             ) {
-                // Un-padded edge-to-edge root height, same coordinate space as rootCoordsHolder[0].
+                // Un-padded edge-to-edge root size, same coordinate space as rootCoordsHolder[0].
+                val preInsetWidthDp = maxWidth.value.toInt().coerceAtLeast(1)
+                val preInsetHeightDp = maxHeight.value.toInt().coerceAtLeast(1)
                 val rootMaxHeightDp = maxHeight
                 val studioLayoutModeState =
                     remember {
                         mutableStateOf(
-                            classifyStudioLayout(configuration.screenWidthDp, configuration.screenHeightDp),
+                            classifyStudioLayout(windowWidthDp, windowHeightDp),
                         )
                     }
                 BoxWithConstraints(
@@ -1408,24 +1430,30 @@ fun KinetixStudioApp(
                                     .asPaddingValues(),
                             ),
                 ) {
+                    // Post-inset content box: only the safe height downgrades a
+                    // portrait window; width/height classification stays pre-inset.
+                    val safeHeightDp = maxHeight.value.toInt().coerceAtLeast(1)
                     val studioFormFactor =
                         classifyStudioFormFactor(
-                            configuration.screenWidthDp,
-                            configuration.screenHeightDp,
-                            safeHeightDp = maxHeight.value.toInt(),
+                            preInsetWidthDp,
+                            preInsetHeightDp,
+                            safeHeightDp = safeHeightDp,
                         )
                     val studioLayoutMode = studioFormFactor.toLegacyLayoutMode()
                     SideEffect { studioLayoutModeState.value = studioLayoutMode }
                     SideEffect { studioFormFactorState.value = studioFormFactor }
                     SideEffect {
                         holder.bspController.onFormFactorChanged(
-                            classifyWorkspaceFormFactor(
-                                configuration.screenWidthDp,
-                                configuration.screenHeightDp,
-                            ),
+                            classifyWorkspaceFormFactor(preInsetWidthDp, preInsetHeightDp),
                         )
                     }
-                    val studioMetrics = studioLayoutMetrics(studioLayoutMode, maxHeight.value.toInt())
+                    LaunchedEffect(studioFormFactor, preInsetWidthDp > preInsetHeightDp) {
+                        Log.i(
+                            "KinetixWorkflow",
+                            "studio_form_factor=${studioFormFactor.name} is_landscape=${preInsetWidthDp > preInsetHeightDp}",
+                        )
+                    }
+                    val studioMetrics = studioLayoutMetrics(studioLayoutMode, safeHeightDp)
                     val compactChrome = studioMetrics.compactChrome
                     val minTouchTarget = studioFormFactor.minTouchTargetDp
 
@@ -1583,6 +1611,12 @@ fun KinetixStudioApp(
                                         }
                                     },
                                     inspectorFxSlot = { mod ->
+                                        // Reserve the nav-bar inset only when this pane really
+                                        // touches the bottom edge (or is maximized).
+                                        val inspectorAtBottomEdge =
+                                            holder.bspController.maximizedPaneIdState.value != null ||
+                                                holder.bspController.rootState.value
+                                                    .isPaneAtBottomEdge(WorkspacePaneType.INSPECTOR_FX)
                                         StudioSidePanel(
                                             modifier = mod,
                                             showDeckTabs = false,
@@ -1613,6 +1647,7 @@ fun KinetixStudioApp(
                                             onExportWithFlush = onExportWithFlush,
                                             timingCardExpandedState = timingCardExpandedState,
                                             onGraphChanged = { persistNodeStudioGraph() },
+                                            reserveBottomNavInset = inspectorAtBottomEdge,
                                         )
                                     },
                                     mediaPoolSlot = { mod -> StudioMediaPoolSlot(mod, holder, minTouchTarget) },
@@ -1720,8 +1755,12 @@ fun KinetixStudioApp(
                                                 },
                                                 onToggleBypass = { id ->
                                                     guardNodeStudioMutation {
+                                                        val before = nodeGraph.nodeStudioGraphState.value
                                                         nodeGraph.toggleBypass(effectiveNodeGraph, id)
-                                                        persistNodeStudioGraph()
+                                                        val after = nodeGraph.nodeStudioGraphState.value
+                                                        if (after !== before && after != before) {
+                                                            persistNodeStudioGraph()
+                                                        }
                                                     }
                                                 },
                                                 onDeleteNode = { id ->
@@ -1881,7 +1920,17 @@ fun KinetixStudioApp(
                                         }
                                     },
                                     curveEditorSlot = { m ->
-                                        StudioCurveEditorHost(m, holder, effectiveNodeGraph, activeClipProvider)
+                                        val curveAtBottomEdge =
+                                            holder.bspController.maximizedPaneIdState.value != null ||
+                                                holder.bspController.rootState.value
+                                                    .isPaneAtBottomEdge(WorkspacePaneType.CURVE_EDITOR)
+                                        StudioCurveEditorHost(
+                                            modifier = m,
+                                            holder = holder,
+                                            effectiveNodeGraph = effectiveNodeGraph,
+                                            activeClipProvider = activeClipProvider,
+                                            reserveBottomNavInset = curveAtBottomEdge,
+                                        )
                                     },
                                     audioMixerSlot = { mod ->
                                         Column(
@@ -2035,7 +2084,7 @@ fun KinetixStudioApp(
                     holder = holder,
                     projects = projects,
                     exportStateFlow = exportStateFlow,
-                    layoutMode = classifyStudioLayout(configuration.screenWidthDp, configuration.screenHeightDp),
+                    layoutMode = studioLayoutModeState.value,
                     activeSourcePathProvider = activeSourcePathProvider,
                     rangeDurationUs = rangeDurationUs,
                     effectiveNodeGraph = effectiveNodeGraph,

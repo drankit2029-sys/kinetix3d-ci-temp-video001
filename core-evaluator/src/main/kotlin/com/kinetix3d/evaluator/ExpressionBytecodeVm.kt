@@ -90,7 +90,7 @@ private class EvaluationScratch {
     val textArguments = arrayOfNulls<String>(MAX_CALL_ARGUMENTS)
     val call = ExpressionCall(numericArguments, textArguments)
     var stackPointer = 0
-    var inUse = false
+    var reentrancyDepth = 0
 
     fun push(value: Float) {
         if (stackPointer >= STACK_SIZE) throw ExpressionException("Expression stack overflow (max depth $STACK_SIZE)")
@@ -121,16 +121,24 @@ class CompiledExpression internal constructor(
 
     fun evaluate(context: ExpressionContext): Float {
         val scratch = SCRATCH.get()
-        if (scratch.inUse) {
-            // Re-entrant evaluation (a host function evaluating another expression)
-            // gets a private scratchpad; this is cold and never the render hot path.
-            return run(context, EvaluationScratch())
+        if (scratch.reentrancyDepth == 0) {
+            scratch.reentrancyDepth = 1
+            try {
+                return run(context, scratch)
+            } finally {
+                scratch.reentrancyDepth = 0
+            }
         }
-        scratch.inUse = true
+        // Re-entrant evaluation (a host function evaluating another expression)
+        // gets a private scratchpad; this is cold and never the render hot path.
+        if (scratch.reentrancyDepth >= MAX_REENTRANCY_DEPTH) {
+            throw ExpressionException("Expression re-entrancy depth exceeded (max $MAX_REENTRANCY_DEPTH)")
+        }
+        scratch.reentrancyDepth++
         try {
-            return run(context, scratch)
+            return run(context, EvaluationScratch())
         } finally {
-            scratch.inUse = false
+            scratch.reentrancyDepth--
         }
     }
 
@@ -280,14 +288,29 @@ internal object ExpressionMath {
             "sqrt" -> sqrt(args[0].coerceAtLeast(0f))
             "floor" -> floor(args[0])
             "ceil" -> ceil(args[0])
-            "round" -> args[0].roundToInt().toFloat()
+            "round" -> if (args[0].isFinite()) args[0].roundToInt().toFloat() else 0f
             "min" -> reduce(args, count, true)
             "max" -> reduce(args, count, false)
-            "clamp" -> if (count >= 3) args[0].coerceIn(min(args[1], args[2]), max(args[1], args[2])) else null
+            "clamp" -> clamp(args, count)
             "lerp" -> if (count >= 3) args[0] + (args[1] - args[0]) * args[2] else null
             "linear" -> if (count >= 5) ramp(args[0], args[1], args[2], args[3], args[4], smooth = false) else null
             "ease" -> if (count >= 5) ramp(args[0], args[1], args[2], args[3], args[4], smooth = true) else null
             else -> null
+        }
+    }
+
+    private fun clamp(
+        args: FloatArray,
+        count: Int,
+    ): Float? {
+        if (count < 3) return null
+        val v = args[0]
+        val b1 = args[1]
+        val b2 = args[2]
+        return when {
+            !v.isFinite() -> 0f
+            !b1.isFinite() || !b2.isFinite() -> v
+            else -> v.coerceIn(min(b1, b2), max(b1, b2))
         }
     }
 
@@ -311,11 +334,18 @@ internal object ExpressionMath {
         outMax: Float,
         smooth: Boolean,
     ): Float {
+        val safeOutMin = if (outMin.isFinite()) outMin else 0f
+        if (!t.isFinite() || !inMin.isFinite() || !inMax.isFinite() || !outMin.isFinite() || !outMax.isFinite()) {
+            return safeOutMin
+        }
         val span = inMax - inMin
-        if (abs(span) < 1e-12f) return outMin
-        var progress = ((t - inMin) / span).coerceIn(0f, 1f)
+        if (!span.isFinite() || abs(span) < 1e-12f) return safeOutMin
+        val rawProgress = (t - inMin) / span
+        if (!rawProgress.isFinite()) return safeOutMin
+        var progress = rawProgress.coerceIn(0f, 1f)
         if (smooth) progress = progress * progress * (3f - 2f * progress)
-        return outMin + (outMax - outMin) * progress
+        val out = outMin + (outMax - outMin) * progress
+        return if (out.isFinite()) out else safeOutMin
     }
 }
 
@@ -366,19 +396,23 @@ class StandardExpressionContext(
             }
 
             "posterizeTime" -> {
-                posterizedFrameRate = call.number(0).coerceAtLeast(1f)
+                if (call.argumentCount < 1) throw ExpressionException("posterizeTime requires 1 argument")
+                val fps = call.number(0)
+                posterizedFrameRate = if (fps.isFinite()) fps.coerceAtLeast(1f) else 30f
                 0f
             }
 
             "valueAtTime" -> {
+                if (call.argumentCount < 1) throw ExpressionException("valueAtTime requires 1 argument")
                 val provider =
                     valueProvider
                         ?: throw ExpressionException("valueAtTime requires a value host provider")
-                provider(call.number(0))
+                val t = call.number(0)
+                provider(if (t.isFinite()) t else timeSeconds)
             }
 
             "audioBand" -> {
-                val band = call.text(0) ?: ""
+                val band = if (call.argumentCount > 0) call.text(0) ?: "" else ""
                 val provider =
                     audioBandProvider
                         ?: throw ExpressionException("audioBand(\"$band\") requires an audio host provider")
@@ -391,20 +425,7 @@ class StandardExpressionContext(
         }
     }
 
-    private fun wiggle(call: ExpressionCall): Float {
-        val frequency = call.number(0)
-        val amplitude = if (call.argumentCount > 1) call.number(1) else 1f
-        val seed = if (call.argumentCount > 2) call.number(2).toInt() else 0
-        if (frequency <= 0f || amplitude == 0f) return 0f
-
-        val position = timeSeconds * frequency
-        val base = floor(position)
-        val fraction = position - base
-        val smooth = fraction * fraction * (3f - 2f * fraction)
-        val from = valueNoise(base.toInt(), seed)
-        val to = valueNoise(base.toInt() + 1, seed)
-        return (from + (to - from) * smooth) * amplitude
-    }
+    private fun wiggle(call: ExpressionCall): Float = ExpressionNoise.evaluateWiggle(timeSeconds, call)
 
     private fun loop(
         call: ExpressionCall,
@@ -420,14 +441,50 @@ class StandardExpressionContext(
         return provider(direction, type, keyframes, timeSeconds)
             ?: throw ExpressionException("loop${direction.replaceFirstChar { it.uppercase() }} host returned no value")
     }
+}
 
+/**
+ * Single source of truth for `wiggle()` noise shared by [StandardExpressionContext] and
+ * the DAG hot-loop context, so identical inputs always produce bit-identical values.
+ */
+internal object ExpressionNoise {
     /** Deterministic 1D value noise in `[-1, 1)`; stateless `pcg3d` hashing. */
-    private fun valueNoise(
-        index: Int,
+    fun valueNoise(
+        step: Int,
         seed: Int,
     ): Float {
-        val hash = pcgHash(index * 0x9E3779B9.toInt() + seed)
+        val hash = pcgHash(step * 0x9E3779B9.toInt() + seed)
         return (hash ushr 8) / 8_388_608f - 1f
+    }
+
+    fun evaluateWiggle(
+        timeSeconds: Float,
+        call: ExpressionCall,
+    ): Float {
+        if (call.argumentCount < 1) return 0f
+        val frequency = call.number(0)
+        val amplitude = if (call.argumentCount > 1) call.number(1) else 1f
+        val rawSeed = if (call.argumentCount > 2) call.number(2) else 0f
+        val seed = if (rawSeed.isFinite()) rawSeed.toInt() else 0
+        if (!timeSeconds.isFinite() ||
+            !frequency.isFinite() ||
+            !amplitude.isFinite() ||
+            frequency <= 0f ||
+            amplitude == 0f
+        ) {
+            return 0f
+        }
+        val pos = timeSeconds.toDouble() * frequency.toDouble()
+        if (!pos.isFinite()) return 0f
+        val baseFloor = floor(pos)
+        val frac = (pos - baseFloor).toFloat()
+        val smooth = frac * frac * (3f - 2f * frac)
+        val step0 = baseFloor.toLong().toInt()
+        val step1 = step0 + 1
+        val from = valueNoise(step0, seed)
+        val to = valueNoise(step1, seed)
+        val out = (from + (to - from) * smooth) * amplitude
+        return if (out.isFinite()) out else 0f
     }
 
     private fun pcgHash(input: Int): Int {
@@ -452,6 +509,8 @@ private const val OP_NEG = 11
 
 private const val MAX_CALL_ARGUMENTS = 16
 private const val STACK_SIZE = 16
+private const val MAX_PARSE_DEPTH = 64
+private const val MAX_REENTRANCY_DEPTH = 8
 
 private fun readInt(
     bytes: ByteArray,
@@ -487,6 +546,7 @@ private class Parser(
     private val source: String,
 ) {
     private var position = 0
+    private var depth = 0
     private val code = BytecodeBuilder()
     private val constants = ArrayList<Float>()
     private val strings = ArrayList<String>()
@@ -506,24 +566,26 @@ private class Parser(
     }
 
     private fun parseAdditive() {
-        parseMultiplicative()
-        while (true) {
-            skipWhitespace()
-            when (peekChar()) {
-                '+' -> {
-                    advance()
-                    parseMultiplicative()
-                    code.emitOpcode(OP_ADD)
-                }
+        withDepth {
+            parseMultiplicative()
+            while (true) {
+                skipWhitespace()
+                when (peekChar()) {
+                    '+' -> {
+                        advance()
+                        parseMultiplicative()
+                        code.emitOpcode(OP_ADD)
+                    }
 
-                '-' -> {
-                    advance()
-                    parseMultiplicative()
-                    code.emitOpcode(OP_SUB)
-                }
+                    '-' -> {
+                        advance()
+                        parseMultiplicative()
+                        code.emitOpcode(OP_SUB)
+                    }
 
-                else -> {
-                    return
+                    else -> {
+                        return
+                    }
                 }
             }
         }
@@ -547,23 +609,26 @@ private class Parser(
     }
 
     private fun parseUnary() {
-        skipWhitespace()
-        when (peekChar()) {
-            '-' -> {
-                advance()
-                parseUnary()
-                code.emitOpcode(OP_NEG)
-            }
+        var negParity = 0
+        while (true) {
+            skipWhitespace()
+            when (peekChar()) {
+                '-' -> {
+                    advance()
+                    negParity = negParity xor 1
+                }
 
-            '+' -> {
-                advance()
-                parseUnary()
-            }
+                '+' -> {
+                    advance()
+                }
 
-            else -> {
-                parsePower()
+                else -> {
+                    break
+                }
             }
         }
+        parsePower()
+        if (negParity == 1) code.emitOpcode(OP_NEG)
     }
 
     private fun parsePower() {
@@ -571,7 +636,7 @@ private class Parser(
         skipWhitespace()
         if (peekChar() == '^') {
             advance()
-            parseUnary()
+            withDepth { parseUnary() }
             code.emitOpcode(OP_POW)
         }
     }
@@ -773,6 +838,16 @@ private class Parser(
     private fun isIdentifierStart(value: Char): Boolean = value.isLetter() || value == '_'
 
     private fun isIdentifierPart(value: Char): Boolean = value.isLetterOrDigit() || value == '_'
+
+    private inline fun <T> withDepth(block: () -> T): T {
+        if (depth >= MAX_PARSE_DEPTH) fail("Expression nesting depth exceeded (max $MAX_PARSE_DEPTH)")
+        depth++
+        return try {
+            block()
+        } finally {
+            depth--
+        }
+    }
 
     private fun fail(
         message: String,

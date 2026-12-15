@@ -76,6 +76,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -248,110 +249,133 @@ internal fun StudioDebugAutomationEffect(
     val export = holder.export
     val dbgAutomationContext = LocalContext.current
     val dbgConfiguration = LocalConfiguration.current
+    val dbgDensity = LocalDensity.current
+    val dbgWindowSize = LocalWindowInfo.current.containerSize
     // The intent handlers below outlive composition; keep them on the latest
-    // configuration without restarting the effect (which would re-apply intents).
+    // configuration/window without restarting the effect (which would re-apply intents).
     val currentDbgConfiguration by rememberUpdatedState(dbgConfiguration)
+    val currentDbgDensity by rememberUpdatedState(dbgDensity)
+    val currentDbgWindowSize by rememberUpdatedState(dbgWindowSize)
+
+    // TASK-020 §3.4: prefer the real window box; configuration is a cold-start fallback only.
+    fun windowSizeDp(): Pair<Int, Int> {
+        val size = currentDbgWindowSize
+        val configuration = currentDbgConfiguration
+        return if (size.width > 0 && size.height > 0) {
+            with(currentDbgDensity) {
+                (size.width / density).toInt() to (size.height / density).toInt()
+            }
+        } else {
+            configuration.screenWidthDp to configuration.screenHeightDp
+        }
+    }
     val dbgScope = rememberCoroutineScope()
-    val dbgLayoutMode =
-        classifyStudioLayout(
-            dbgConfiguration.screenWidthDp,
-            dbgConfiguration.screenHeightDp,
-        )
+    val (dbgWindowWidthDp, dbgWindowHeightDp) = windowSizeDp()
+    val dbgLayoutMode = classifyStudioLayout(dbgWindowWidthDp, dbgWindowHeightDp)
     val currentOnDebugThemeSelect by rememberUpdatedState(onDebugThemeSelect)
-    DisposableEffect(dbgAutomationContext) {
-        val isDebuggable =
-            (dbgAutomationContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    val isDebuggable =
+        (dbgAutomationContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
-        fun applyDebugTheme(intent: android.content.Intent?) {
-            if (!isDebuggable) return
-            intent
-                ?.getStringExtra("kinetix_debug_theme")
-                ?.let { key -> currentOnDebugThemeSelect(StudioThemeId.fromStorageKey(key)) }
+    fun applyDebugTheme(intent: android.content.Intent?) {
+        if (!isDebuggable) return
+        intent
+            ?.getStringExtra("kinetix_debug_theme")
+            ?.let { key -> currentOnDebugThemeSelect(StudioThemeId.fromStorageKey(key)) }
+    }
+
+    fun applyBspIntent(intent: android.content.Intent?) {
+        if (!isDebuggable || intent == null) return
+        val controller = holder.bspController
+        // The controller boots at STANDARD_PORTRAIT and only adopts the real
+        // form factor on the first layout pass; debug intents must mutate the
+        // same tree the renderer will classify, not the startup placeholder.
+        val (windowWidthDp, windowHeightDp) = windowSizeDp()
+        val classifiedFormFactor =
+            classifyWorkspaceFormFactor(windowWidthDp, windowHeightDp)
+        if (controller.formFactorState.value != classifiedFormFactor) {
+            controller.onFormFactorChanged(classifiedFormFactor)
         }
-
-        fun applyBspIntent(intent: android.content.Intent?) {
-            if (!isDebuggable || intent == null) return
-            val controller = holder.bspController
-            // The controller boots at STANDARD_PORTRAIT and only adopts the real
-            // form factor on the first layout pass; debug intents must mutate the
-            // same tree the renderer will classify, not the startup placeholder.
-            val configuration = currentDbgConfiguration
-            val classifiedFormFactor =
-                classifyWorkspaceFormFactor(configuration.screenWidthDp, configuration.screenHeightDp)
-            if (controller.formFactorState.value != classifiedFormFactor) {
-                controller.onFormFactorChanged(classifiedFormFactor)
-            }
-            if (intent.getBooleanExtra("kinetix_bsp_reset", false)) {
-                controller.resetLayout()
-            }
-            intent.getStringExtra("kinetix_bsp_swap")?.let { spec ->
-                val parts = spec.split(":", limit = 2)
-                if (parts.size == 2) {
-                    val requestedType =
-                        if (parts[1] == "STAGE_3D_GLSL") {
-                            WorkspacePaneType.INSPECTOR_FX
-                        } else {
-                            WorkspacePaneType.entries.firstOrNull { it.name == parts[1] }
-                        }
-                    requestedType?.let { controller.swapPaneType(parts[0], it) }
-                }
-            }
-            intent.getStringExtra("kinetix_bsp_ratio")?.let { spec ->
-                val parts = spec.split(":", limit = 2)
-                val ratio = parts.getOrNull(1)?.toFloatOrNull()
-                if (parts.isNotEmpty() && ratio != null) {
-                    controller.updateLiveSashRatio(parts[0], ratio)
-                    controller.commitSashRatio(parts[0])
-                }
-            }
-            intent.getStringExtra("kinetix_bsp_preset_save")?.let { controller.saveCustomPreset(it) }
-            intent.getStringExtra("kinetix_bsp_preset_apply")?.let { controller.applyCustomPreset(it) }
-            intent.getStringExtra("kinetix_bsp_preset_delete")?.let { controller.deleteCustomPreset(it) }
-            if (intent.getBooleanExtra("kinetix_bsp_split", false)) {
-                controller.focusedPaneIdState.value?.let { controller.splitPane(it) }
-            }
-            if (intent.getBooleanExtra("kinetix_bsp_join", false)) {
-                controller.focusedPaneIdState.value?.let { controller.joinPane(it) }
-            }
-            if (intent.getBooleanExtra("kinetix_bsp_split_mode", false)) {
-                controller.enterSplitMode()
-            }
-            intent.getStringExtra("kinetix_debug_lower_deck")?.let { deck ->
-                val pane =
-                    when (deck.lowercase(java.util.Locale.US)) {
-                        "fx" -> WorkspacePaneType.INSPECTOR_FX
-                        "audio" -> WorkspacePaneType.AUDIO_MIXER
-                        "media" -> WorkspacePaneType.MEDIA_POOL
-                        "timeline" -> WorkspacePaneType.TIMELINE
-                        else -> null
+        if (intent.getBooleanExtra("kinetix_bsp_reset", false)) {
+            controller.resetLayout()
+        }
+        intent.getStringExtra("kinetix_bsp_swap")?.let { spec ->
+            val parts = spec.split(":", limit = 2)
+            if (parts.size == 2) {
+                val requestedType =
+                    if (parts[1] == "STAGE_3D_GLSL") {
+                        WorkspacePaneType.INSPECTOR_FX
+                    } else {
+                        WorkspacePaneType.entries.firstOrNull { it.name == parts[1] }
                     }
-                pane?.let { controller.setPortraitBottomPaneType(it) }
-            }
-            if (intent.getBooleanExtra("kinetix_debug_open_settings", false)) {
-                holder.showSettingsState.value = true
-            }
-            if (intent.getBooleanExtra("kinetix_debug_select_first_clip", false)) {
-                val firstClipId =
-                    holder.timeline.demoState
-                        .activeComposition()
-                        .clips.keys
-                        .firstOrNull()
-                        ?: run {
-                            TextClipFactory.appendTextClip(holder, holder.playheadUsState.longValue)
-                            holder.timeline.demoState
-                                .activeComposition()
-                                .clips.keys
-                                .firstOrNull()
-                        }
-                holder.selectedClipIdState.value = firstClipId
-            }
-            if (intent.getBooleanExtra("kinetix_debug_autoplay", false)) {
-                holder.playback.isPlayingState.value = true
+                requestedType?.let { controller.swapPaneType(parts[0], it) }
             }
         }
+        intent.getStringExtra("kinetix_bsp_ratio")?.let { spec ->
+            val parts = spec.split(":", limit = 2)
+            val ratio = parts.getOrNull(1)?.toFloatOrNull()
+            if (parts.isNotEmpty() && ratio != null) {
+                controller.updateLiveSashRatio(parts[0], ratio)
+                controller.commitSashRatio(parts[0])
+            }
+        }
+        intent.getStringExtra("kinetix_bsp_preset_save")?.let { controller.saveCustomPreset(it) }
+        intent.getStringExtra("kinetix_bsp_preset_apply")?.let { controller.applyCustomPreset(it) }
+        intent.getStringExtra("kinetix_bsp_preset_delete")?.let { controller.deleteCustomPreset(it) }
+        if (intent.getBooleanExtra("kinetix_bsp_split", false)) {
+            controller.focusedPaneIdState.value?.let { controller.splitPane(it) }
+        }
+        if (intent.getBooleanExtra("kinetix_bsp_join", false)) {
+            controller.focusedPaneIdState.value?.let { controller.joinPane(it) }
+        }
+        if (intent.getBooleanExtra("kinetix_bsp_split_mode", false)) {
+            controller.enterSplitMode()
+        }
+        intent.getStringExtra("kinetix_debug_lower_deck")?.let { deck ->
+            val pane =
+                when (deck.lowercase(java.util.Locale.US)) {
+                    "fx" -> WorkspacePaneType.INSPECTOR_FX
+                    "audio" -> WorkspacePaneType.AUDIO_MIXER
+                    "media" -> WorkspacePaneType.MEDIA_POOL
+                    "timeline" -> WorkspacePaneType.TIMELINE
+                    else -> null
+                }
+            pane?.let { controller.setPortraitBottomPaneType(it) }
+        }
+        if (intent.getBooleanExtra("kinetix_debug_open_settings", false)) {
+            holder.showSettingsState.value = true
+        }
+        if (intent.getBooleanExtra("kinetix_debug_select_first_clip", false)) {
+            val firstClipId =
+                holder.timeline.demoState
+                    .activeComposition()
+                    .clips.keys
+                    .firstOrNull()
+                    ?: run {
+                        TextClipFactory.appendTextClip(holder, holder.playheadUsState.longValue)
+                        holder.timeline.demoState
+                            .activeComposition()
+                            .clips.keys
+                            .firstOrNull()
+                    }
+            holder.selectedClipIdState.value = firstClipId
+        }
+        if (intent.getBooleanExtra("kinetix_debug_autoplay", false)) {
+            holder.playback.isPlayingState.value = true
+        }
+    }
+
+    // Cold start can report IntSize.Zero for one frame: wait for the real window
+    // box before applying debug BSP intents so 900x490 never misclassifies.
+    var initialBspIntentApplied by remember(dbgAutomationContext) { mutableStateOf(false) }
+    LaunchedEffect(dbgWindowSize) {
+        if (dbgWindowSize.width > 0 && dbgWindowSize.height > 0 && !initialBspIntentApplied) {
+            initialBspIntentApplied = true
+            applyBspIntent((dbgAutomationContext as? android.app.Activity)?.intent)
+        }
+    }
+    DisposableEffect(dbgAutomationContext) {
         val activity = dbgAutomationContext as? androidx.activity.ComponentActivity
         applyDebugTheme((dbgAutomationContext as? android.app.Activity)?.intent)
-        applyBspIntent((dbgAutomationContext as? android.app.Activity)?.intent)
         val listener =
             androidx.core.util.Consumer<android.content.Intent> { newIntent ->
                 applyDebugTheme(newIntent)

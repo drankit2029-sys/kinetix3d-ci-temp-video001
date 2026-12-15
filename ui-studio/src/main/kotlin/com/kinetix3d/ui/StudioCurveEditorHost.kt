@@ -40,9 +40,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -83,6 +85,7 @@ internal fun StudioCurveEditorHost(
     holder: StudioStateHolder,
     effectiveNodeGraph: NodeGraph,
     activeClipProvider: () -> ScheduledClip?,
+    reserveBottomNavInset: Boolean = true,
 ) {
     val mode = holder.graphEditorModeState.value
     val clipId = holder.selectedClipIdState.value ?: activeClipProvider()?.clipId ?: ""
@@ -333,12 +336,17 @@ internal fun StudioCurveEditorHost(
     }
 
     DualModeGraphEditor(
-        // Keep the plot and its bottom controls clear of the gesture/home bar and
-        // inset the editor from the side edges when docked in a short lower pane.
+        // Keep the plot and its bottom controls clear of the gesture/home bar only
+        // when this host is actually docked at the bottom edge; a non-bottom BSP
+        // pane must not reserve dead nav-bar space. The testTag must stay LAST so
+        // uiautomator reports the padded content bounds, not the outer node that
+        // still includes the reserved inset.
         modifier =
             modifier
-                .navigationBarsPadding()
-                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                .then(if (reserveBottomNavInset) Modifier.navigationBarsPadding() else Modifier)
+                .padding(horizontal = 12.dp)
+                .semantics { testTagsAsResourceId = true }
+                .testTag("studio_curve_editor_host"),
         mode = mode,
         onModeChange = { nextMode ->
             holder.graphEditorModeState.value = nextMode
