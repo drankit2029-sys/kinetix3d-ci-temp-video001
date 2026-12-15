@@ -17,6 +17,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -33,39 +34,128 @@ data class SphereCollider(
     }
 }
 
-/** Bounded ring buffer of particle-state snapshots. */
+/** Bounded ring of particle-state snapshots in reusable slots (zero per-push allocation once full). */
 class CheckpointRingBuffer(
     val maxBytes: Long,
     val snapshotFloats: Int,
 ) {
     private val bytesPerSnapshot = snapshotFloats.toLong() * Float.SIZE_BYTES.toLong()
     private val capacity = max(1, (maxBytes / max(1L, bytesPerSnapshot)).toInt())
-    private val ring = ArrayDeque<FloatArray>()
+    private val slots = arrayOfNulls<FloatArray>(capacity)
+    private val slotSteps = IntArray(capacity)
+    private val slotTimes = FloatArray(capacity)
+    private var head = 0 // index of the oldest live slot
+    private var count = 0
     private var totalPushes: Long = 0L
 
-    /** Current bytes in use (always <= [maxBytes]). */
-    val usedBytes: Long get() = ring.size.toLong() * bytesPerSnapshot
-
-    val size: Int get() = ring.size
-
+    /** Bytes in use (<= [maxBytes]); 0 after [clear] even with retained slots. */
+    val usedBytes: Long get() = count.toLong() * bytesPerSnapshot
+    val size: Int get() = count
     val capacitySnapshots: Int get() = capacity
-
     val totalPushesCount: Long get() = totalPushes
 
-    fun push(snapshot: FloatArray) {
+    /** Snapshot plus the simulation step/time it was captured at. */
+    data class TimestampedSnapshot(
+        val stepIndex: Int,
+        val timeSeconds: Float,
+        val state: FloatArray,
+    )
+
+    private fun slotAt(logicalIndex: Int): Int = (head + logicalIndex) % capacity
+
+    /** Claims the next slot index, reusing the oldest one when full. */
+    private fun acquireSlot(): Int {
+        if (count < capacity) {
+            count++
+            return slotAt(count - 1)
+        }
+        val idx = head
+        head = (head + 1) % capacity
+        return idx
+    }
+
+    fun push(
+        snapshot: FloatArray,
+        timeSeconds: Float = 0f,
+        stepIndex: Int = 0,
+    ) {
         require(snapshot.size == snapshotFloats) { "snapshot size mismatch" }
-        if (ring.size >= capacity) ring.removeFirst()
-        ring.addLast(snapshot.copyOf())
+        val idx = acquireSlot()
+        val dst = slots[idx] ?: FloatArray(snapshotFloats).also { slots[idx] = it }
+        System.arraycopy(snapshot, 0, dst, 0, snapshotFloats)
+        slotSteps[idx] = stepIndex
+        slotTimes[idx] = timeSeconds
         totalPushes++
     }
 
-    /** Snapshots oldest→newest. */
-    fun snapshots(): List<FloatArray> = ring.toList()
+    /** Acquires or reuses the next slot and lets [writer] fill it in place. */
+    internal fun pushInto(
+        stepIndex: Int,
+        timeSeconds: Float,
+        writer: (FloatArray) -> Unit,
+    ) {
+        val idx = acquireSlot()
+        val dst = slots[idx] ?: FloatArray(snapshotFloats).also { slots[idx] = it }
+        writer(dst)
+        slotSteps[idx] = stepIndex
+        slotTimes[idx] = timeSeconds
+        totalPushes++
+    }
 
-    fun latest(): FloatArray? = ring.lastOrNull()?.copyOf()
+    /** Snapshots oldest→newest (defensive copies). */
+    fun snapshots(): List<FloatArray> = List(count) { slots[slotAt(it)]!!.copyOf() }
 
+    fun latest(): FloatArray? = if (count == 0) null else slots[slotAt(count - 1)]!!.copyOf()
+
+    private fun nearest(matches: (Int) -> Boolean): TimestampedSnapshot? {
+        for (i in count - 1 downTo 0) {
+            val idx = slotAt(i)
+            if (matches(idx)) return TimestampedSnapshot(slotSteps[idx], slotTimes[idx], slots[idx]!!.copyOf())
+        }
+        return null
+    }
+
+    /** Newest checkpoint whose step index is <= [targetStep], as a defensive copy. */
+    fun findNearestAtOrBeforeStep(targetStep: Int): TimestampedSnapshot? = nearest { s -> slotSteps[s] <= targetStep }
+
+    /** Newest checkpoint whose time is <= [targetTimeSeconds] + [epsilon], as a defensive copy. */
+    fun findNearestAtOrBefore(
+        targetTimeSeconds: Float,
+        epsilon: Float = 1e-5f,
+    ): TimestampedSnapshot? = nearest { t -> slotTimes[t] <= targetTimeSeconds + epsilon }
+
+    /** Hands the newest checkpoint with step <= [targetStep] to [reader], zero-alloc. */
+    internal fun restoreNearestAtOrBeforeStep(
+        targetStep: Int,
+        reader: (stepIndex: Int, timeSeconds: Float, state: FloatArray) -> Unit,
+    ): Boolean {
+        for (i in count - 1 downTo 0) {
+            val idx = slotAt(i)
+            if (slotSteps[idx] <= targetStep) {
+                reader(slotSteps[idx], slotTimes[idx], slots[idx]!!)
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Drops the newest checkpoints whose step index exceeds [stepIndex]. */
+    fun truncateAfterStep(stepIndex: Int) {
+        while (count > 0 && slotSteps[slotAt(count - 1)] > stepIndex) count--
+    }
+
+    /** Drops the newest checkpoints whose time exceeds [timeSeconds] + [epsilon]. */
+    fun truncateAfter(
+        timeSeconds: Float,
+        epsilon: Float = 1e-5f,
+    ) {
+        while (count > 0 && slotTimes[slotAt(count - 1)] > timeSeconds + epsilon) count--
+    }
+
+    /** Resets the logical contents while retaining allocated slots for reuse. */
     fun clear() {
-        ring.clear()
+        head = 0
+        count = 0
     }
 }
 
@@ -106,6 +196,9 @@ class Particles3DSolver(
     var timeSeconds: Float = 0f
         private set
 
+    var stepIndex: Int = 0
+        private set
+
     /** Bounded checkpoint ring; snapshot = 6 floats/particle. */
     val checkpoints: CheckpointRingBuffer =
         CheckpointRingBuffer(
@@ -144,15 +237,23 @@ class Particles3DSolver(
             // Keep above floor.
             if (py[i] < config.floorY) py[i] = config.floorY
         }
+        stepIndex = 0
         timeSeconds = 0f
         checkpoints.clear()
-        snapshot()
+        recordCheckpointZeroAlloc()
     }
 
-    /** Advance by [dtSeconds] using semi-implicit Euler; deterministic. */
+    /** Advance by [dtSeconds]; kept for direct callers and does not touch [stepIndex]. */
     fun step(dtSeconds: Float) {
         val dt = dtSeconds.coerceAtLeast(0f)
         if (dt == 0f || count == 0) return
+        integrate(dt)
+        timeSeconds += dt
+        recordCheckpointZeroAlloc()
+    }
+
+    /** Semi-implicit Euler integration loop shared by [step] and [stepFixedOne]. */
+    private fun integrate(dt: Float) {
         val rest = config.restitution.coerceIn(0f, 1f)
         val turb = config.turbulence
         val freq = config.turbulenceFrequency
@@ -227,9 +328,87 @@ class Particles3DSolver(
                 if (vy[i] < 0f) vy[i] = -vy[i] * rest
             }
         }
+    }
 
-        timeSeconds += dt
-        snapshot()
+    /** One canonical 1/60 s step; timeSeconds derives from the step index (no drift). */
+    private fun stepFixedOne() {
+        timeSeconds = stepIndex / 60f
+        integrate(FIXED_STEP_SECONDS)
+        stepIndex++
+        timeSeconds = stepIndex / 60f
+        if (stepIndex % CHECKPOINT_STRIDE_STEPS == 0) {
+            recordCheckpointZeroAlloc()
+        }
+    }
+
+    private fun recordCheckpointZeroAlloc() {
+        checkpoints.pushInto(stepIndex, timeSeconds) { dst ->
+            for (i in 0 until count) {
+                val b = i * FLOATS_PER_PARTICLE
+                dst[b] = px[i]
+                dst[b + 1] = py[i]
+                dst[b + 2] = pz[i]
+                dst[b + 3] = vx[i]
+                dst[b + 4] = vy[i]
+                dst[b + 5] = vz[i]
+            }
+        }
+    }
+
+    internal fun restoreFromState(
+        restoredStepIndex: Int,
+        state: FloatArray,
+    ) {
+        for (i in 0 until count) {
+            val b = i * FLOATS_PER_PARTICLE
+            px[i] = state[b]
+            py[i] = state[b + 1]
+            pz[i] = state[b + 2]
+            vx[i] = state[b + 3]
+            vy[i] = state[b + 4]
+            vz[i] = state[b + 5]
+        }
+        stepIndex = restoredStepIndex
+        timeSeconds = restoredStepIndex / 60f
+        checkpoints.truncateAfterStep(restoredStepIndex)
+    }
+
+    /** Canonical deterministic seek: rewind to nearest checkpoint (or re-seed), replay fixed steps. */
+    fun seekTo(
+        targetTimeSeconds: Float,
+        maxSubsteps: Int = MAX_SEEK_SUBSTEPS,
+    ): Int {
+        if (!targetTimeSeconds.isFinite()) return 0
+        val target = targetTimeSeconds.coerceAtLeast(0f)
+        val scaledStep = target / FIXED_STEP_SECONDS
+        val targetStep = round(scaledStep).toInt()
+        val cap = maxSubsteps.coerceAtLeast(1)
+        if (targetStep < stepIndex) {
+            val restored =
+                checkpoints.restoreNearestAtOrBeforeStep(targetStep) { cpStep, _, state ->
+                    restoreFromState(cpStep, state)
+                }
+            if (!restored) {
+                reset()
+            }
+        }
+        var executed = 0
+        while (stepIndex < targetStep && executed < cap) {
+            stepFixedOne()
+            executed++
+        }
+        return executed
+    }
+
+    fun copyPositionsInto(dest: FloatArray): Int {
+        val needed = count * 3
+        require(dest.size >= needed) { "dest too small: ${dest.size} < $needed" }
+        for (i in 0 until count) {
+            dest[i * 3] = px[i]
+            dest[i * 3 + 1] = py[i]
+            dest[i * 3 + 2] = pz[i]
+        }
+        return needed
     }
 
     /** Advance [steps] fixed steps of [fixedDt]. */
@@ -250,30 +429,16 @@ class Particles3DSolver(
         step(dtSeconds)
     }
 
-    /** Capture current full state snapshot. */
+    /** Capture current full state snapshot (also records it as a checkpoint). */
     fun snapshot(): FloatArray {
-        val out = FloatArray(count * FLOATS_PER_PARTICLE)
-        for (i in 0 until count) {
-            val b = i * FLOATS_PER_PARTICLE
-            out[b] = px[i]
-            out[b + 1] = py[i]
-            out[b + 2] = pz[i]
-            out[b + 3] = vx[i]
-            out[b + 4] = vy[i]
-            out[b + 5] = vz[i]
-        }
-        checkpoints.push(out)
-        return out
+        recordCheckpointZeroAlloc()
+        return checkpoints.latest()!!.copyOf(count * FLOATS_PER_PARTICLE)
     }
 
     /** Current positions interleaved xyz. */
     fun positions(): FloatArray {
         val out = FloatArray(count * 3)
-        for (i in 0 until count) {
-            out[i * 3] = px[i]
-            out[i * 3 + 1] = py[i]
-            out[i * 3 + 2] = pz[i]
-        }
+        copyPositionsInto(out)
         return out
     }
 
@@ -288,6 +453,10 @@ class Particles3DSolver(
 
     companion object {
         const val FLOATS_PER_PARTICLE: Int = 6
+
+        const val FIXED_STEP_SECONDS: Float = 1f / 60f
+        const val CHECKPOINT_STRIDE_STEPS: Int = 30
+        const val MAX_SEEK_SUBSTEPS: Int = 600
 
         // Tier-3 checkpoint budget 4 MB; Tier-1/2 16 MB.
         const val TIER3_CHECKPOINT_MAX_BYTES: Long = 4L * 1024L * 1024L
