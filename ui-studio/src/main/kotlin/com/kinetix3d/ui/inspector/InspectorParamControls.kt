@@ -42,6 +42,7 @@ import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -151,6 +152,8 @@ internal fun InspectorParamSlider(
     showReset: Boolean = false,
     showPrecisionInput: Boolean = false,
     formatValue: (Float) -> String = { formatInspectorValue(it, isInt) },
+    onCancel: () -> Unit = {},
+    keyframeSlot: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalKinetixColors.current
     var draft by remember(pointerKey) { mutableFloatStateOf(currentValue) }
@@ -161,8 +164,10 @@ internal fun InspectorParamSlider(
     val livePreview by rememberUpdatedState(onPreview)
     val liveCommit by rememberUpdatedState(onCommit)
     val liveReset by rememberUpdatedState(onReset)
+    val liveCancel by rememberUpdatedState(onCancel)
     val liveActiveChange by rememberUpdatedState(onTextInputOrModalActiveChange)
     val displayText = inspectorSliderReadout(dragging, draft, valueText, formatValue)
+    val displayReset = showReset || (defaultValue != null && abs(currentValue - defaultValue) > 1e-4f)
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -187,6 +192,11 @@ internal fun InspectorParamSlider(
                     liveCommit(draft)
                 }
             },
+            onValueChangeCancelled = {
+                dragging = false
+                draft = normalizeSliderValue(currentValue, isInt, min, max)
+                liveCancel()
+            },
             modifier = Modifier.weight(1f).testTag("inspector_slider_$tagKey"),
         )
         if (showPrecisionInput) {
@@ -203,17 +213,20 @@ internal fun InspectorParamSlider(
                 },
             )
         }
-        if (showReset) {
+        if (displayReset) {
             ObsidianIconButton(
                 icon = StudioIcons.Reset,
                 contentDescription = "Reset $label",
                 onClick = { liveReset() },
                 minTouchTarget = 44.dp,
-                enabled = enabled,
+                enabled = enabled && !dragging,
                 tint = colors.inkSecondary,
+                modifier = Modifier.testTag("inspector_reset_$tagKey"),
             )
         }
-        if (showKeyframe) {
+        if (keyframeSlot != null) {
+            keyframeSlot()
+        } else if (showKeyframe) {
             val tint =
                 when (keyframeTint) {
                     INSPECTOR_KEYFRAME_TINT_CYAN -> colors.accentPrimary
@@ -248,9 +261,11 @@ internal fun VecComponentSlider(
     unit: UnitType? = null,
     isInt: Boolean = false,
     enabled: Boolean = true,
+    defaultValue: Float? = null,
     onPreview: (Float) -> Unit = {},
     onCommit: (Float) -> Unit = {},
     onReset: () -> Unit = {},
+    onCancel: () -> Unit = {},
     onTextInputOrModalActiveChange: (Boolean) -> Unit = {},
 ) {
     InspectorParamSlider(
@@ -263,10 +278,13 @@ internal fun VecComponentSlider(
         currentValue = value,
         isInt = isInt,
         enabled = enabled,
+        defaultValue = defaultValue,
         onPreview = onPreview,
         onCommit = onCommit,
         onReset = onReset,
+        onCancel = onCancel,
         onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+        formatValue = { OperatorInspectorModel.formatParamValue(it, unit, isInt) },
         modifier = modifier,
     )
 }

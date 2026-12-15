@@ -52,8 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.Color4f
 import com.kinetix3d.model.GraphNode
-import com.kinetix3d.model.KinetixOperatorCatalog
 import com.kinetix3d.model.KinetixOperatorSchema
+import com.kinetix3d.model.KinetixPluginRegistry
 import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.ParamChannel
 import com.kinetix3d.model.ParamSpec
@@ -90,13 +90,15 @@ fun OperatorInspectorPanel(
     onOpenGlslEditor: () -> Unit = {},
     onSplineAction: () -> Unit = {},
     onPreviewOverrides: (Map<OverrideKey, Float>) -> Unit = {},
+    onCancelPreviewOverrides: () -> Unit = {},
     onCommitChannels: (String, Map<String, ParamChannel>) -> Unit = { _, _ -> },
     onToggleKeyframe: (String, String, Float) -> Unit = { _, _, _ -> },
     onColorPickRequest: (Color4f, (Color4f) -> Unit, (Color4f) -> Unit) -> Unit = { _, _, _ -> },
     onTextInputOrModalActiveChange: (Boolean) -> Unit = {},
     showHeader: Boolean = true,
+    pluginRegistry: KinetixPluginRegistry = KinetixPluginRegistry.default,
 ) {
-    val schema = KinetixOperatorCatalog.byId(node.schemaId)
+    val schema = pluginRegistry.byId(node.schemaId)
     var menuOpen by remember(node.nodeId) { mutableStateOf(false) }
     Column(
         modifier.fillMaxWidth(),
@@ -261,6 +263,7 @@ fun OperatorInspectorPanel(
                 node = node,
                 onPreviewOverrides = onPreviewOverrides,
                 onCommitChannels = onCommitChannels,
+                onCancelPreviewOverrides = onCancelPreviewOverrides,
             )
         }
 
@@ -278,6 +281,7 @@ fun OperatorInspectorPanel(
                 onToggleKeyframe = onToggleKeyframe,
                 onColorPickRequest = onColorPickRequest,
                 onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+                onCancelPreviewOverrides = onCancelPreviewOverrides,
             )
         }
     }
@@ -291,13 +295,15 @@ internal fun VecComponentSlider(
     value: Float,
     unit: UnitType?,
     overrideKey: String = tagKey,
+    defaultValue: Float = 0f,
     onPreviewOverrides: (Map<OverrideKey, Float>) -> Unit,
     onCommitChannels: (String, Map<String, ParamChannel>) -> Unit,
     channelsFor: (Float) -> Map<String, ParamChannel>,
+    onCancel: () -> Unit = {},
     onTextInputOrModalActiveChange: (Boolean) -> Unit,
 ) {
     // Euler angles span the full -180..180 range; other vectors keep the local +/-1 window.
-    val eulerRange = eulerSliderRange(value, unit)
+    val eulerRange = eulerSliderRange(value, unit, defaultValue)
     val rangeMin = eulerRange.start
     val rangeMax = eulerRange.endInclusive
     com.kinetix3d.ui.inspector.VecComponentSlider(
@@ -308,9 +314,11 @@ internal fun VecComponentSlider(
         min = rangeMin,
         max = rangeMax,
         unit = unit,
+        defaultValue = defaultValue,
         onPreview = { v -> onPreviewOverrides(mapOf(OverrideKey(nodeId, overrideKey) to v)) },
         onCommit = { v -> onCommitChannels(nodeId, channelsFor(v)) },
-        onReset = { onCommitChannels(nodeId, channelsFor(value)) },
+        onReset = { onCommitChannels(nodeId, channelsFor(defaultValue)) },
+        onCancel = onCancel,
         onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
     )
 }
@@ -351,6 +359,7 @@ private fun ColorSuiteWheels(
     node: GraphNode,
     onPreviewOverrides: (Map<OverrideKey, Float>) -> Unit,
     onCommitChannels: (String, Map<String, ParamChannel>) -> Unit,
+    onCancelPreviewOverrides: () -> Unit = {},
 ) {
     com.kinetix3d.ui.inspector.ColorWheelsSection(
         nodeId = node.nodeId,
@@ -363,6 +372,7 @@ private fun ColorSuiteWheels(
         onCommit = { wheelKey, rgb ->
             onCommitChannels(node.nodeId, OperatorInspectorModel.colorChannels(wheelKey, rgb.r, rgb.g, rgb.b, rgb.a))
         },
+        onCancel = onCancelPreviewOverrides,
     )
 }
 
@@ -383,8 +393,48 @@ private fun colorWheelSpecsFor(node: GraphNode): List<com.kinetix3d.ui.inspector
         )
     }
 
-/** Explicit slider window: full -180..180 for Euler degrees, local +/-1 otherwise. */
+/** Explicit slider window: full -180..180 for Euler degrees, local +/-1 around value and default otherwise. */
 internal fun eulerSliderRange(
     value: Float,
     unit: UnitType?,
-): ClosedFloatingPointRange<Float> = if (unit == UnitType.DEGREES) -180f..180f else (value - 1f)..(value + 1f)
+    defaultValue: Float = value,
+): ClosedFloatingPointRange<Float> =
+    if (unit == UnitType.DEGREES) {
+        -180f..180f
+    } else {
+        (minOf(defaultValue, value) - 1f)..(maxOf(defaultValue, value) + 1f)
+    }
+
+/**
+ * Leaf keyframe diamond: isolates the playhead read (and its recomposition) to a
+ * single button so playback ticks never recompose the whole inspector panel.
+ */
+@Composable
+internal fun KeyframeDiamondButton(
+    node: GraphNode,
+    paramKey: String,
+    label: String,
+    playheadUsProvider: () -> Long,
+    onToggleKeyframe: () -> Unit,
+    enabled: Boolean = true,
+) {
+    val colors = LocalKinetixColors.current
+    val tint =
+        if (node.params[paramKey]?.curve?.isEmpty == false) {
+            when (keyframeTint(node, paramKey, playheadUsProvider)) {
+                KEYFRAME_TINT_CYAN -> colors.accentPrimary
+                KEYFRAME_TINT_AMBER -> colors.semanticWarn
+                else -> colors.inkSecondary
+            }
+        } else {
+            colors.inkSecondary
+        }
+    ObsidianIconButton(
+        icon = StudioIcons.KeyframeDiamond,
+        contentDescription = "Toggle keyframe for $label",
+        onClick = onToggleKeyframe,
+        minTouchTarget = 44.dp,
+        enabled = enabled,
+        tint = tint,
+    )
+}

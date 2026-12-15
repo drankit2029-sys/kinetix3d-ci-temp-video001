@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.media.ScheduledClip
-import com.kinetix3d.model.HardwareTier
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.platform.api.PlatformApi
 import com.kinetix3d.ui.StudioLayoutMode
@@ -125,6 +124,3 @@ internal fun InspectorHalfSheetMount(
         )
     }
 }
-
-/** Tier-3 capability flag helper shared by inspector mounts. */
-internal fun isTier3Profile(tier: HardwareTier?): Boolean = tier == HardwareTier.TIER_3

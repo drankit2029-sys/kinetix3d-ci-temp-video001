@@ -118,6 +118,7 @@ internal fun ColorWheelsSection(
     isLocked: Boolean = false,
     onPreview: (wheelKey: String, value: ColorWheelRgb) -> Unit = { _, _ -> },
     onCommit: (wheelKey: String, value: ColorWheelRgb) -> Unit = { _, _ -> },
+    onCancel: () -> Unit = {},
     onLockedAttempt: () -> Unit = {},
 ) {
     if (wheels.isEmpty()) return
@@ -136,6 +137,7 @@ internal fun ColorWheelsSection(
     val puckFy = if (dragging) dragFy else derivedPuck.second
     val previewState by rememberUpdatedState(onPreview)
     val commitState by rememberUpdatedState(onCommit)
+    val cancelState by rememberUpdatedState(onCancel)
     val lockedAttemptState by rememberUpdatedState(onLockedAttempt)
 
     // Master level resync: never fight the finger while the master slider is active.
@@ -183,6 +185,11 @@ internal fun ColorWheelsSection(
                 dragFx = Float.NaN
                 dragFy = Float.NaN
             },
+            onDragCancel = {
+                dragFx = Float.NaN
+                dragFy = Float.NaN
+                cancelState()
+            },
             onLockedAttempt = { lockedAttemptState() },
         )
         Row(
@@ -206,6 +213,7 @@ internal fun ColorWheelsSection(
             currentValue = current.g,
             isInt = false,
             enabled = !isLocked,
+            defaultValue = defaults.g,
             showReset = true,
             onPreview = { value ->
                 masterDragging = true
@@ -222,17 +230,16 @@ internal fun ColorWheelsSection(
             },
             onCommit = { value ->
                 val delta = value - masterStart.second
-                commitState(
-                    wheel.key,
-                    ColorWheelRgb(
-                        r = (masterStart.first + delta).coerceIn(0f, 2f),
-                        g = value.coerceIn(0f, 2f),
-                        b = (masterStart.third + delta).coerceIn(0f, 2f),
-                        a = current.a,
-                    ),
-                )
-                masterStart = Triple(current.r + delta, value, current.b + delta)
+                val nextR = (masterStart.first + delta).coerceIn(0f, 2f)
+                val nextG = value.coerceIn(0f, 2f)
+                val nextB = (masterStart.third + delta).coerceIn(0f, 2f)
+                commitState(wheel.key, ColorWheelRgb(r = nextR, g = nextG, b = nextB, a = current.a))
+                masterStart = Triple(nextR, nextG, nextB)
                 masterDragging = false
+            },
+            onCancel = {
+                masterDragging = false
+                cancelState()
             },
             onReset = {
                 masterDragging = false
@@ -282,11 +289,13 @@ private fun ColorWheelCanvas(
     modifier: Modifier = Modifier,
     onDrag: (Float, Float) -> Unit,
     onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit = {},
     onLockedAttempt: () -> Unit,
 ) {
     val colors = LocalKinetixColors.current
     val dragState by rememberUpdatedState(onDrag)
     val dragEndState by rememberUpdatedState(onDragEnd)
+    val dragCancelState by rememberUpdatedState(onDragCancel)
     val lockedState by rememberUpdatedState(onLockedAttempt)
     Box(
         modifier =
@@ -308,13 +317,18 @@ private fun ColorWheelCanvas(
                             dragState(fx, fy)
                         }
                         applyAt(down.position)
+                        var cancelled = false
                         while (true) {
                             val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.pressed } ?: break
+                            val change = event.changes.firstOrNull { it.pressed }
+                            if (change == null) {
+                                cancelled = event.changes.any { it.isConsumed }
+                                break
+                            }
                             applyAt(change.position)
                             change.consume()
                         }
-                        dragEndState()
+                        if (cancelled) dragCancelState() else dragEndState()
                     }
                 },
     ) {

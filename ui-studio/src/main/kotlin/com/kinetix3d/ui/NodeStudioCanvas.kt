@@ -82,7 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kinetix3d.model.KinetixOperatorCatalog
+import com.kinetix3d.model.KinetixPluginRegistry
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeInput
 import com.kinetix3d.model.NodeSchemaIds
@@ -257,6 +257,7 @@ fun NodeStudioCanvas(
     onOpenLiveGlsl: () -> Unit = {},
     hasSelectedClip: Boolean = true,
     onOpenAddFx: () -> Unit = {},
+    pluginRegistry: KinetixPluginRegistry = KinetixPluginRegistry.default,
 ) {
     val density = LocalDensity.current
     val densityPx = density.density
@@ -284,6 +285,7 @@ fun NodeStudioCanvas(
     val onSpliceAndMoveNodeState = rememberUpdatedState(onSpliceAndMoveNode)
     val onInspectNodeState = rememberUpdatedState(onInspectNode)
     val onOpenLiveGlslState = rememberUpdatedState(onOpenLiveGlsl)
+    val pluginRegistryState = rememberUpdatedState(pluginRegistry)
 
     val minTouchDp = nodeStudioMinTouchTargetDp(layoutMode)
     val spliceThresholdPx = with(density) { SPLICE_THRESHOLD_DP.dp.toPx() }
@@ -295,9 +297,9 @@ fun NodeStudioCanvas(
     // pan/zoom/drag frames never call measure again.
     val nodeColors = LocalKinetixColors.current
     val nodeGeoms =
-        remember(graph, densityPx, nodeWidthWorld, nodeColors) {
+        remember(graph, densityPx, nodeWidthWorld, nodeColors, pluginRegistry, pluginRegistry.revision) {
             graph.nodes.keys.mapNotNull { nodeId ->
-                drawNodeGeom(graph, nodeId, NodeDragState(), densityPx, nodeWidthWorld, nodeColors)
+                drawNodeGeom(graph, nodeId, NodeDragState(), densityPx, nodeWidthWorld, nodeColors, pluginRegistry)
             }
         }
     val textCache =
@@ -383,7 +385,7 @@ fun NodeStudioCanvas(
 
                         fun nodeGeom(nodeId: String): NodeGeom? {
                             val node = graphState.value.nodes[nodeId] ?: return null
-                            val schema = KinetixOperatorCatalog.byId(node.schemaId)
+                            val schema = pluginRegistryState.value.byId(node.schemaId)
                             val inputs = schema?.sockets.orEmpty().filter { it.direction == SocketDirection.INPUT }
                             val outputs = schema?.sockets.orEmpty().filter { it.direction == SocketDirection.OUTPUT }
                             val rows = max(inputs.size, outputs.size)
@@ -859,7 +861,7 @@ fun NodeStudioCanvas(
                 fun w2s(world: Vec2): Offset = Offset(world.x * z + pan.x, world.y * z + pan.y)
 
                 fun geomOf(nodeId: String): NodeGeom? =
-                    drawNodeGeom(graph, nodeId, drag, densityPx, nodeWidthWorld, canvasColors)
+                    drawNodeGeom(graph, nodeId, drag, densityPx, nodeWidthWorld, canvasColors, pluginRegistry)
 
                 // color-coded cubic-Bezier wires
                 for (wire in NodeStudioMath.wiresOf(graph)) {
@@ -1165,9 +1167,10 @@ private fun drawNodeGeom(
     densityPx: Float,
     nodeWidthWorld: Float,
     colors: StudioThemePalette,
+    pluginRegistry: KinetixPluginRegistry = KinetixPluginRegistry.default,
 ): NodeGeom? {
     val node = graph.nodes[nodeId] ?: return null
-    val schema = KinetixOperatorCatalog.byId(node.schemaId)
+    val schema = pluginRegistry.byId(node.schemaId)
     val inputs = schema?.sockets.orEmpty().filter { it.direction == SocketDirection.INPUT }
     val outputs = schema?.sockets.orEmpty().filter { it.direction == SocketDirection.OUTPUT }
     val rows = max(inputs.size, outputs.size)
