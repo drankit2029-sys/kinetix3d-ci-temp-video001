@@ -46,7 +46,7 @@ object BuiltinGlslRecipes {
 
                     // Original CRT scanline + vignette recipe. MIT.
                     void main() {
-                        vec2 uv = vUv;
+                        vec2 uv = clamp(vUv, 0.0, 1.0);
                         vec4 color = texture(uSource, uv);
                         float lines = max(uResolution.y, 1.0);
                         float scan = sin(uv.y * lines * 3.14159265);
@@ -70,14 +70,14 @@ object BuiltinGlslRecipes {
 
                     // Original chromatic aberration / channel split. MIT.
                     void main() {
-                        vec2 uv = vUv;
+                        vec2 uv = clamp(vUv, 0.0, 1.0);
                         vec2 px = vec2(1.0) / max(uResolution, vec2(1.0));
                         vec2 offset = vec2(2.0 * px.x, 0.0);
-                        float r = texture(uSource, uv + offset).r;
+                        float r = texture(uSource, clamp(uv + offset, 0.0, 1.0)).r;
                         float g = texture(uSource, uv).g;
-                        float b = texture(uSource, uv - offset).b;
+                        float b = texture(uSource, clamp(uv - offset, 0.0, 1.0)).b;
                         float a = texture(uSource, uv).a;
-                        fragColor = vec4(r, g, b, a);
+                        fragColor = vec4(clamp(vec3(r, g, b), 0.0, a), a);
                     }
                     """.trimIndent(),
             ),
@@ -92,7 +92,7 @@ object BuiltinGlslRecipes {
 
                     // Original vignette + film grain. MIT.
                     void main() {
-                        vec2 uv = vUv;
+                        vec2 uv = clamp(vUv, 0.0, 1.0);
                         vec4 color = texture(uSource, uv);
                         vec2 centered = uv - vec2(0.5);
                         float dist = length(centered) * 1.41421356;
@@ -100,6 +100,7 @@ object BuiltinGlslRecipes {
                         float grain = fract(sin(dot(uv, vec2(12.9898, 78.233))) * 43758.5453);
                         color.rgb *= vignette;
                         color.rgb += (grain - 0.5) * 0.04;
+                        color.rgb = clamp(color.rgb, 0.0, color.a);
                         fragColor = vec4(color.rgb, color.a);
                     }
                     """.trimIndent(),
@@ -116,20 +117,21 @@ object BuiltinGlslRecipes {
 
                     // Original luminance halftone dot screen. MIT.
                     void main() {
-                        vec2 uv = vUv;
+                        vec2 uv = clamp(vUv, 0.0, 1.0);
                         float cells = 48.0;
                         vec2 aspect = vec2(max(uResolution.x / max(uResolution.y, 1.0), 1.0), 1.0);
                         vec2 pixel = uv * cells * aspect;
                         vec2 cell = floor(pixel);
                         vec2 cellCenter = (cell + vec2(0.5)) / (cells * aspect);
-                        vec4 color = texture(uSource, cellCenter);
+                        vec4 color = texture(uSource, clamp(cellCenter, 0.0, 1.0));
                         float luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));
                         vec2 offset = pixel - cell - vec2(0.5);
                         float dist = length(offset);
-                        float radius = (1.0 - luma) * 0.5;
-                        float dotMask = 1.0 - smoothstep(radius - 0.05, radius + 0.05, dist);
+                        float radius = clamp((1.0 - luma) * 0.5, 0.0, 0.5);
+                        float dotMask = 1.0 - smoothstep(max(radius - 0.05, 0.0), radius + 1e-4, dist);
                         vec3 ink = mix(vec3(0.05), color.rgb, 0.15);
-                        fragColor = vec4(mix(vec3(0.95), ink, dotMask), color.a);
+                        vec3 rgb = clamp(mix(vec3(0.95), ink, dotMask), 0.0, color.a);
+                        fragColor = vec4(rgb, color.a);
                     }
                     """.trimIndent(),
             ),
@@ -146,19 +148,19 @@ object BuiltinGlslRecipes {
 
                     // Original VHS tracking jitter + chroma bleed + scanlines. MIT.
                     void main() {
-                        vec2 uv = vUv;
+                        vec2 uv = clamp(vUv, 0.0, 1.0);
                         float lines = max(uResolution.y, 1.0);
                         float row = floor(uv.y * lines);
                         float jitter = sin(uv.y * 40.0 + uTime * 12.0) * 0.002;
                         float noise = fract(sin(row * 0.5 + uTime * 30.0) * 43758.5453);
                         jitter += (noise - 0.5) * 0.004;
-                        vec2 tracked = uv + vec2(jitter, 0.0);
-                        float r = texture(uSource, tracked + vec2(0.0015, 0.0)).r;
+                        vec2 tracked = clamp(uv + vec2(jitter, 0.0), 0.0, 1.0);
+                        float r = texture(uSource, clamp(tracked + vec2(0.0015, 0.0), 0.0, 1.0)).r;
                         float g = texture(uSource, tracked).g;
-                        float b = texture(uSource, tracked - vec2(0.0015, 0.0)).b;
+                        float b = texture(uSource, clamp(tracked - vec2(0.0015, 0.0), 0.0, 1.0)).b;
                         float a = texture(uSource, tracked).a;
                         float scan = 0.92 + 0.08 * sin(uv.y * lines * 3.14159265);
-                        fragColor = vec4(vec3(r, g, b) * scan, a);
+                        fragColor = vec4(clamp(vec3(r, g, b) * scan, 0.0, a), a);
                     }
                     """.trimIndent(),
             ),
@@ -178,13 +180,13 @@ object BuiltinGlslRecipes {
                     void main() {
                         vec2 uv = vUv - vec2(0.5);
                         float radius = length(uv);
-                        float angle = atan(uv.y, uv.x);
+                        float angle = radius > 1e-5 ? atan(uv.y, uv.x) : 0.0;
                         float segments = 6.0;
                         float seg = 2.0 * PI / segments;
                         angle += uTime * 0.2;
                         angle = mod(angle, seg);
                         angle = abs(angle - seg * 0.5);
-                        vec2 mapped = vec2(cos(angle), sin(angle)) * radius + vec2(0.5);
+                        vec2 mapped = clamp(vec2(cos(angle), sin(angle)) * radius + vec2(0.5), 0.0, 1.0);
                         fragColor = texture(uSource, mapped);
                     }
                     """.trimIndent(),
@@ -201,18 +203,19 @@ object BuiltinGlslRecipes {
 
                     // Original neon edge glow (luma gradient). MIT.
                     void main() {
-                        vec2 uv = vUv;
+                        vec2 uv = clamp(vUv, 0.0, 1.0);
                         vec2 texel = 1.0 / max(uResolution, vec2(1.0));
                         vec3 w = vec3(0.299, 0.587, 0.114);
-                        float lumaC = dot(texture(uSource, uv).rgb, w);
-                        float lumaL = dot(texture(uSource, uv + vec2(-texel.x, 0.0)).rgb, w);
-                        float lumaR = dot(texture(uSource, uv + vec2(texel.x, 0.0)).rgb, w);
-                        float lumaU = dot(texture(uSource, uv + vec2(0.0, -texel.y)).rgb, w);
-                        float lumaD = dot(texture(uSource, uv + vec2(0.0, texel.y)).rgb, w);
+                        vec4 center = texture(uSource, uv);
+                        float lumaC = dot(center.rgb, w);
+                        float lumaL = dot(texture(uSource, clamp(uv + vec2(-texel.x, 0.0), 0.0, 1.0)).rgb, w);
+                        float lumaR = dot(texture(uSource, clamp(uv + vec2(texel.x, 0.0), 0.0, 1.0)).rgb, w);
+                        float lumaU = dot(texture(uSource, clamp(uv + vec2(0.0, -texel.y), 0.0, 1.0)).rgb, w);
+                        float lumaD = dot(texture(uSource, clamp(uv + vec2(0.0, texel.y), 0.0, 1.0)).rgb, w);
                         float edge = abs(lumaR - lumaL) + abs(lumaD - lumaU);
                         vec3 neon = vec3(0.1, 0.9, 1.0) * edge * 4.0;
-                        vec3 base = texture(uSource, uv).rgb * 0.25;
-                        fragColor = vec4(base + neon + lumaC * 0.02, 1.0);
+                        vec3 base = center.rgb * 0.25;
+                        fragColor = vec4(base + neon + lumaC * 0.02, center.a);
                     }
                     """.trimIndent(),
             ),
@@ -242,9 +245,10 @@ object BuiltinGlslRecipes {
                     }
 
                     void main() {
-                        vec4 color = texture(uSource, vUv);
+                        vec4 color = texture(uSource, clamp(vUv, 0.0, 1.0));
                         float luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));
-                        fragColor = vec4(thermalRamp(luma), color.a);
+                        vec3 rgb = clamp(thermalRamp(luma), 0.0, color.a);
+                        fragColor = vec4(rgb, color.a);
                     }
                     """.trimIndent(),
             ),
@@ -259,7 +263,7 @@ object BuiltinGlslRecipes {
 
                     // Original radial zoom blur; bounded for (int i = 0; i < 8; i++). MIT.
                     void main() {
-                        vec2 uv = vUv;
+                        vec2 uv = clamp(vUv, 0.0, 1.0);
                         vec2 center = vec2(0.5);
                         vec2 dir = uv - center;
                         vec4 acc = vec4(0.0);
@@ -267,7 +271,7 @@ object BuiltinGlslRecipes {
                         for (int i = 0; i < 8; i++) {
                             float t = float(i) / 7.0;
                             float scale = 1.0 - t * 0.08;
-                            vec2 sampleUv = center + dir * scale;
+                            vec2 sampleUv = clamp(center + dir * scale, 0.0, 1.0);
                             acc += texture(uSource, sampleUv);
                             total += 1.0;
                         }
@@ -289,8 +293,8 @@ object BuiltinGlslRecipes {
                     void main() {
                         vec2 res = max(uResolution, vec2(1.0));
                         float blockPx = 12.0;
-                        vec2 cell = floor(vUv * res / blockPx);
-                        vec2 snapped = (cell * blockPx + blockPx * 0.5) / res;
+                        vec2 cell = floor(clamp(vUv, 0.0, 1.0) * res / blockPx);
+                        vec2 snapped = clamp((cell * blockPx + blockPx * 0.5) / res, 0.0, 1.0);
                         fragColor = texture(uSource, snapped);
                     }
                     """.trimIndent(),
