@@ -60,7 +60,8 @@ class Task017Stage3DSimTextSmokeAndroidTest {
     @Test
     fun s1_wboit_particles3d_30_overlapping() {
         val wboit = WboitPass(eglCore, wboitProfile)
-        wboitUsedSeparatei = wboit.canUseSeparatei()
+        val separatei = wboit.canUseSeparatei()
+        wboitUsedSeparatei = separatei
         val size = 256
         val extensions = GLES20.glGetString(GLES20.GL_EXTENSIONS).orEmpty()
         val floatSupported = extensions.contains("EXT_color_buffer_float") || eglCore.isEs32
@@ -95,16 +96,20 @@ class Task017Stage3DSimTextSmokeAndroidTest {
             }
             wboit.clear(fbo[0], size, size)
             wboit.begin()
-            particles.render(fbo[0], size, size, instances, 30, identity(), identity(), 1f, true)
+            // Mirrors DagScenePassHandlers: WBOIT accumulation only with indexed blending.
+            particles.render(fbo[0], size, size, instances, 30, identity(), identity(), 1f, separatei)
             wboit.end()
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            GLES20.glClearColor(0f, 0f, 0f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             wboit.composite(accum, reveal, 0, size, size, quad)
             val pixels = readPixels(0, size, size)
             wboitNonzeroPixels = countPixels(pixels) { r, g, b -> r != 0 || g != 0 || b != 0 }
-            val nonSaturated = countPixels(pixels) { r, g, b -> r in 1..254 || g in 1..254 || b in 1..254 }
+            val matching = countPixels(pixels) { r, g, b -> r in 123..132 && g in 72..81 && b in 200..208 }
             wboitGlErrors = drainGlErrors()
             assertEquals("WBOIT GL errors", 0, wboitGlErrors)
             assertTrue("WBOIT produced zero pixels", wboitNonzeroPixels > 0)
-            if (floatSupported) assertTrue("WBOIT pixels saturated (NaN/Inf blow-up?)", nonSaturated > 0)
+            assertTrue("WBOIT color drift: $matching/${size * size}", matching > size * size / 2)
         } finally {
             quad.release()
             particles.release()
@@ -127,15 +132,8 @@ class Task017Stage3DSimTextSmokeAndroidTest {
             val pixels = readPixels(target.fbo, size, size)
             particles2dNonzeroPixels = countPixels(pixels) { r, g, b -> r != 0 || g != 0 || b != 0 }
             // GL rows >= 64 map to screen y < floorY (0.75) in Y-down space.
-            var aboveFloor = 0
-            for (y in size / 4 until size) {
-                for (x in 0 until size) {
-                    val o = (y * size + x) * 4
-                    if (pixels[o] != 0.toByte() || pixels[o + 1] != 0.toByte() || pixels[o + 2] != 0.toByte()) {
-                        aboveFloor++
-                    }
-                }
-            }
+            val upper = pixels.copyOfRange(size / 4 * size * 4, pixels.size)
+            val aboveFloor = countPixels(upper) { r, g, b -> r != 0 || g != 0 || b != 0 }
             assertEquals("Particles2D GL errors", 0, drainGlErrors())
             assertTrue("Particles2D produced zero pixels", particles2dNonzeroPixels > 0)
             assertTrue("Particles2D produced zero pixels above floorY", aboveFloor > 0)

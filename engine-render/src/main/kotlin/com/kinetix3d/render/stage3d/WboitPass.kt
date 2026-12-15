@@ -77,9 +77,10 @@ class WboitPass(
                 GLES20.GL_ONE_MINUS_SRC_ALPHA,
             )
         } else {
-            // Single-target fallback (sorted translucent blend).
+            // Single-target fallback: premultiplied translucent blend matching the
+            // non-WBOIT particle path. composite() then passes attachment 0 through.
             GLES20.glBlendFuncSeparate(
-                GLES20.GL_SRC_ALPHA,
+                GLES20.GL_ONE,
                 GLES20.GL_ONE_MINUS_SRC_ALPHA,
                 GLES20.GL_ONE,
                 GLES20.GL_ONE_MINUS_SRC_ALPHA,
@@ -97,17 +98,28 @@ class WboitPass(
         quad: CompositeQuad = CompositeQuad(),
     ) {
         if (width <= 0 || height <= 0) return
+        val separatei = canUseSeparatei()
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, outputFramebufferId)
         GLES20.glViewport(0, 0, width, height)
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
-        // Composite over the already-blitted background (SRC_ALPHA blend).
+        // Composite over the already-blitted background.
         GLES20.glEnable(GLES20.GL_BLEND)
-        GLES20.glBlendFuncSeparate(
-            GLES20.GL_SRC_ALPHA,
-            GLES20.GL_ONE_MINUS_SRC_ALPHA,
-            GLES20.GL_ONE,
-            GLES20.GL_ONE_MINUS_SRC_ALPHA,
-        )
+        if (separatei) {
+            GLES20.glBlendFuncSeparate(
+                GLES20.GL_SRC_ALPHA,
+                GLES20.GL_ONE_MINUS_SRC_ALPHA,
+                GLES20.GL_ONE,
+                GLES20.GL_ONE_MINUS_SRC_ALPHA,
+            )
+        } else {
+            // Attachment 0 already holds premultiplied color.
+            GLES20.glBlendFuncSeparate(
+                GLES20.GL_ONE,
+                GLES20.GL_ONE_MINUS_SRC_ALPHA,
+                GLES20.GL_ONE,
+                GLES20.GL_ONE_MINUS_SRC_ALPHA,
+            )
+        }
         if (quad.programId != 0) {
             GLES20.glUseProgram(quad.programId)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -116,6 +128,7 @@ class WboitPass(
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, revealageTextureId)
             GLES20.glUniform1i(quad.revealageLoc, 1)
+            GLES20.glUniform1i(quad.separateiLoc, if (separatei) 1 else 0)
             quad.draw()
         }
         // Restore the default texture state (unit 0 active, nothing bound).
@@ -173,6 +186,9 @@ class CompositeQuad {
     var revealageLoc: Int = -1
         private set
 
+    var separateiLoc: Int = -1
+        private set
+
     private var vao: Int = 0
 
     fun create(): Boolean {
@@ -200,6 +216,7 @@ class CompositeQuad {
         }
         accumLoc = GLES20.glGetUniformLocation(programId, "uAccum")
         revealageLoc = GLES20.glGetUniformLocation(programId, "uRevealage")
+        separateiLoc = GLES20.glGetUniformLocation(programId, "uSeparatei")
         val vaoArr = IntArray(1)
         GLES30.glGenVertexArrays(1, vaoArr, 0)
         vao = vaoArr[0]
@@ -221,6 +238,7 @@ class CompositeQuad {
         programId = 0
         accumLoc = -1
         revealageLoc = -1
+        separateiLoc = -1
     }
 
     private fun compile(
@@ -255,9 +273,14 @@ precision highp sampler2D;
 in vec2 vUv;
 uniform sampler2D uAccum;
 uniform sampler2D uRevealage;
+uniform int uSeparatei;
 out vec4 fragColor;
 void main() {
   vec4 accum = texture(uAccum, vUv);
+  if (uSeparatei == 0) {
+    fragColor = accum;
+    return;
+  }
   if (any(isinf(accum)) || any(isnan(accum))) {
     accum = vec4(0.0);
   }
