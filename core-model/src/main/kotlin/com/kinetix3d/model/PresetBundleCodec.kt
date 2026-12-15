@@ -81,9 +81,12 @@ object PresetBundleCodec {
      *  - node/param count bounds ([MAX_NODES]/[MAX_PARAMS_PER_NODE]/[MAX_INPUTS_PER_NODE]/[MAX_TOTAL_PARAMS]);
      *  - FULL-GRAPH DFS acyclicity (catches cycles in disconnected subgraphs [NodeGraph.topoSort] skips);
      *  - no dangling node references;
-     *  - every node.schemaId present in [KinetixOperatorCatalog.byId].
+     *  - every node.schemaId present in [registry].
      */
-    fun decode(bytes: ByteArray): Result<PresetBundle> =
+    fun decode(
+        bytes: ByteArray,
+        registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
+    ): Result<PresetBundle> =
         runCatching {
             require(bytes.size <= MAX_BUNDLE_BYTES) { "Preset bundle exceeds 4 MB (${bytes.size} bytes)" }
             require(bytes.size >= HEADER_BYTES) { "Preset bundle is truncated" }
@@ -110,7 +113,7 @@ object PresetBundleCodec {
             require(actualCrc == expectedCrc) { "Preset checksum mismatch" }
 
             val bundle = ProtoBuf.decodeFromByteArray(PresetBundle.serializer(), payload)
-            validate(bundle, envelopeVersion)
+            validate(bundle, envelopeVersion, registry)
             bundle
         }
 
@@ -118,6 +121,7 @@ object PresetBundleCodec {
     fun validate(
         bundle: PresetBundle,
         envelopeVersion: Int = bundle.schemaVersion,
+        registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
     ) {
         require(
             bundle.schemaVersion in 1..CURRENT_VERSION,
@@ -140,7 +144,7 @@ object PresetBundleCodec {
             totalParams += node.params.size
             require(totalParams <= MAX_TOTAL_PARAMS) { "Total param count exceeds $MAX_TOTAL_PARAMS" }
             require(
-                KinetixOperatorCatalog.byId(node.schemaId) != null,
+                registry.byId(node.schemaId) != null,
             ) { "Unknown operator schema id '${node.schemaId}'" }
         }
 
