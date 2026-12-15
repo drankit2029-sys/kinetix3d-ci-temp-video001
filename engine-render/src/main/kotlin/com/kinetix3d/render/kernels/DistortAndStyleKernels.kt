@@ -21,14 +21,24 @@ class DistortAndStyleKernels {
     private val cornerPinQuad = FullscreenQuadEs3()
     private val opticsQuad = FullscreenQuadEs3()
 
-    fun initialize(): Boolean =
-        tilesQuad.create(TILES_FRAG) &&
-            oscillateQuad.create(OSCILLATE_FRAG) &&
-            vectorifyQuad.create(VECTORIFY_FRAG) &&
-            copyBackgroundQuad.create(COPY_BACKGROUND_FRAG) &&
-            layerStyleQuad.create(LAYER_STYLE_FRAG) &&
-            cornerPinQuad.create(CORNER_PIN_FRAG) &&
-            opticsQuad.create(OPTICS_FRAG)
+    fun initialize(): Boolean {
+        val ok =
+            tilesQuad.create(TILES_FRAG) &&
+                oscillateQuad.create(OSCILLATE_FRAG) &&
+                vectorifyQuad.create(VECTORIFY_FRAG) &&
+                copyBackgroundQuad.create(COPY_BACKGROUND_FRAG) &&
+                layerStyleQuad.create(LAYER_STYLE_FRAG) &&
+                cornerPinQuad.create(CORNER_PIN_FRAG) &&
+                opticsQuad.create(OPTICS_FRAG)
+        if (!ok) release()
+        return ok
+    }
+
+    /** Non-finite floats become [fallback] so NaN never reaches a uniform. */
+    private fun finite(
+        v: Float,
+        fallback: Float = 0f,
+    ): Float = if (v.isFinite()) v else fallback
 
     // ===================== tiles =====================
     enum class TileMode { MIRROR, REPEAT, KALEIDOSCOPE, BRICK, HEX, REPEATER }
@@ -48,10 +58,17 @@ class DistortAndStyleKernels {
         bind(inputTexture, outputFramebuffer, width, height, tilesQuad)
         val p = tilesQuad.programId
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTexture"), 0)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uGrid"), gridX, gridY)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uAngle"), Math.toRadians(angleDegrees.toDouble()).toFloat())
+        GLES20.glUniform2f(
+            GLES20.glGetUniformLocation(p, "uGrid"),
+            finite(gridX, 1f).coerceAtLeast(1f),
+            finite(gridY, 1f).coerceAtLeast(1f),
+        )
+        GLES20.glUniform1f(
+            GLES20.glGetUniformLocation(p, "uAngle"),
+            Math.toRadians(finite(angleDegrees).toDouble()).toFloat(),
+        )
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uOffsetVertically"), if (offsetVertically) 1 else 0)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uPhase"), phase)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uPhase"), finite(phase))
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMode"), mode.ordinal)
         tilesQuad.draw()
         unbind()
@@ -72,16 +89,18 @@ class DistortAndStyleKernels {
         mode: OscillateMode,
         axisLock: Int = 0,
     ) {
-        bind(inputTexture, outputFramebuffer, width, height, oscillateQuad)
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
+        bind(inputTexture, outputFramebuffer, safeW, safeH, oscillateQuad)
         val p = oscillateQuad.programId
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTexture"), 0)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uAmplitude"), amplitude)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uFrequency"), frequency)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uSeed"), seed)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTime"), timeSeconds)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uAmplitude"), finite(amplitude))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uFrequency"), finite(frequency, 1f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uSeed"), finite(seed))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTime"), finite(timeSeconds))
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMode"), mode.ordinal)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uAxisLock"), axisLock)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / width, 1f / height)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / safeW, 1f / safeH)
         oscillateQuad.draw()
         unbind()
     }
@@ -100,15 +119,23 @@ class DistortAndStyleKernels {
         dotScale: Float = 0.01f,
         smoothRadiusPx: Float = 0f,
     ) {
-        bind(inputTexture, outputFramebuffer, width, height, vectorifyQuad)
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
+        bind(inputTexture, outputFramebuffer, safeW, safeH, vectorifyQuad)
         val p = vectorifyQuad.programId
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTexture"), 0)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uLevels"), levels.coerceIn(2, 32))
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMode"), mode.ordinal)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uEdgeThreshold"), edgeThreshold)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uDotScale"), dotScale)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uSmoothRadius"), smoothRadiusPx.coerceAtLeast(0f))
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / width, 1f / height)
+        GLES20.glUniform1f(
+            GLES20.glGetUniformLocation(p, "uEdgeThreshold"),
+            finite(edgeThreshold, 0.2f).coerceIn(0f, 1f),
+        )
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uDotScale"), finite(dotScale, 0.01f).coerceAtLeast(1e-4f))
+        GLES20.glUniform1f(
+            GLES20.glGetUniformLocation(p, "uSmoothRadius"),
+            finite(smoothRadiusPx).coerceAtLeast(0f),
+        )
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / safeW, 1f / safeH)
         vectorifyQuad.draw()
         unbind()
     }
@@ -146,8 +173,10 @@ class DistortAndStyleKernels {
         tileScaleX: Float = 1f,
         tileScaleY: Float = 1f,
     ) {
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, outputFramebuffer)
-        GLES20.glViewport(0, 0, width, height)
+        GLES20.glViewport(0, 0, safeW, safeH)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, currentTexture)
         val underlying = if (underlyingCompositeTextureId != 0) underlyingCompositeTextureId else currentTexture
@@ -159,22 +188,22 @@ class DistortAndStyleKernels {
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uUnderlying"), 1)
         GLES20.glUniform1f(
             GLES20.glGetUniformLocation(p, "uBlurRadius"),
-            if (blurRadius.isFinite()) blurRadius.coerceIn(0f, MAX_COPY_BACKGROUND_BLUR_RADIUS) else 0f,
+            finite(blurRadius).coerceIn(0f, MAX_COPY_BACKGROUND_BLUR_RADIUS),
         )
         GLES20.glUniform1f(
             GLES20.glGetUniformLocation(p, "uBlurRadiusPx"),
-            if (blurRadiusPx.isFinite()) blurRadiusPx.coerceIn(0f, MAX_COPY_BACKGROUND_BLUR_RADIUS_PX) else 0f,
+            finite(blurRadiusPx).coerceIn(0f, MAX_COPY_BACKGROUND_BLUR_RADIUS_PX),
         )
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTint"), tint)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTint"), finite(tint))
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMode"), mode.ordinal)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uIor"), ior)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uFresnel"), fresnel)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / width, 1f / height)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTileOffset"), tileOffsetX, tileOffsetY)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uIor"), finite(ior, 1.15f).coerceAtLeast(1f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uFresnel"), finite(fresnel, 0.35f).coerceIn(0f, 1f))
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / safeW, 1f / safeH)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTileOffset"), finite(tileOffsetX), finite(tileOffsetY))
         GLES20.glUniform2f(
             GLES20.glGetUniformLocation(p, "uTileScale"),
-            if (tileScaleX > 0f) tileScaleX else 1f,
-            if (tileScaleY > 0f) tileScaleY else 1f,
+            finite(tileScaleX, 1f).takeIf { it > 0f } ?: 1f,
+            finite(tileScaleY, 1f).takeIf { it > 0f } ?: 1f,
         )
         copyBackgroundQuad.draw()
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
@@ -202,16 +231,27 @@ class DistortAndStyleKernels {
         angleDegrees: Float,
         mode: LayerStyleMode,
     ) {
-        bind(inputTexture, outputFramebuffer, width, height, layerStyleQuad)
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
+        bind(inputTexture, outputFramebuffer, safeW, safeH, layerStyleQuad)
         val p = layerStyleQuad.programId
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTexture"), 0)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uWidth"), widthPx)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uSoftness"), softness)
-        GLES20.glUniform4f(GLES20.glGetUniformLocation(p, "uColor"), colorR, colorG, colorB, colorA)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uDashOffset"), dashOffset)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uAngle"), Math.toRadians(angleDegrees.toDouble()).toFloat())
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uWidth"), finite(widthPx).coerceAtLeast(0f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uSoftness"), finite(softness).coerceAtLeast(0f))
+        GLES20.glUniform4f(
+            GLES20.glGetUniformLocation(p, "uColor"),
+            finite(colorR),
+            finite(colorG),
+            finite(colorB),
+            finite(colorA, 1f),
+        )
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uDashOffset"), finite(dashOffset))
+        GLES20.glUniform1f(
+            GLES20.glGetUniformLocation(p, "uAngle"),
+            Math.toRadians(finite(angleDegrees).toDouble()).toFloat(),
+        )
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMode"), mode.ordinal)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / width, 1f / height)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / safeW, 1f / safeH)
         layerStyleQuad.draw()
         unbind()
     }
@@ -230,17 +270,18 @@ class DistortAndStyleKernels {
         foldAngleDegrees: Float,
         foldProgress: Float,
     ) {
+        if (inverseMatrix3x3.size < 9) return
         bind(inputTexture, outputFramebuffer, width, height, cornerPinQuad)
         val p = cornerPinQuad.programId
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTexture"), 0)
         GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(p, "uInvH"), 1, false, inverseMatrix3x3, 0)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMode"), mode.ordinal)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uPerspective"), perspective)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uPerspective"), finite(perspective, 1f))
         GLES20.glUniform1f(
             GLES20.glGetUniformLocation(p, "uFoldAngle"),
-            Math.toRadians(foldAngleDegrees.toDouble()).toFloat(),
+            Math.toRadians(finite(foldAngleDegrees).toDouble()).toFloat(),
         )
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uFoldProgress"), foldProgress)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uFoldProgress"), finite(foldProgress).coerceIn(0f, 1f))
         cornerPinQuad.draw()
         unbind()
     }
@@ -266,11 +307,20 @@ class DistortAndStyleKernels {
         bind(inputTexture, outputFramebuffer, width, height, opticsQuad)
         val p = opticsQuad.programId
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTexture"), 0)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uStrength"), strength)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uLength"), length)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uThreshold"), threshold)
-        GLES20.glUniform3f(GLES20.glGetUniformLocation(p, "uTint"), tintR, tintG, tintB)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uLightOrigin"), lightOriginX, lightOriginY)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uStrength"), finite(strength, 1f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uLength"), finite(length, 0.1f).coerceAtLeast(0f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uThreshold"), finite(threshold).coerceIn(0f, 1f))
+        GLES20.glUniform3f(
+            GLES20.glGetUniformLocation(p, "uTint"),
+            finite(tintR, 1f),
+            finite(tintG, 1f),
+            finite(tintB, 1f),
+        )
+        GLES20.glUniform2f(
+            GLES20.glGetUniformLocation(p, "uLightOrigin"),
+            finite(lightOriginX, 0.5f),
+            finite(lightOriginY, 0.5f),
+        )
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMode"), mode.ordinal)
         opticsQuad.draw()
         unbind()
@@ -285,7 +335,7 @@ class DistortAndStyleKernels {
         quad: FullscreenQuadEs3,
     ) {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, outputFramebuffer)
-        GLES20.glViewport(0, 0, width, height)
+        GLES20.glViewport(0, 0, width.coerceAtLeast(1), height.coerceAtLeast(1))
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, inputTexture)
         GLES20.glUseProgram(quad.programId)
@@ -369,8 +419,8 @@ void main(){
     outUv = f;
   } else if (uMode == 2) { // KALEIDOSCOPE
     float segs = max(g.x, 2.0);
-    float a = atan(f.y - 0.5, f.x - 0.5);
     float r = length(f - 0.5);
+    float a = r > 1e-5 ? atan(f.y - 0.5, f.x - 0.5) : 0.0;
     float seg = 6.2831853 / segs;
     a = mod(a + uPhase * 6.2831853, seg);
     a = abs(a - seg * 0.5);
@@ -423,7 +473,7 @@ void main(){
   } else if (m == 5) {     // Z_BOUNCE (scale emulate)
     float z = abs(sin(t + uSeed));
     vec2 centered = vUv - 0.5;
-    vec2 uv = centered / (1.0 + z * uAmplitude * 4.0) + 0.5;
+    vec2 uv = centered / max(1.0 + z * uAmplitude * 4.0, 1e-4) + 0.5;
     fragColor = texture(uTexture, clamp(uv, 0.0, 1.0));
     return;
   } else {                 // OSCILLATE / AUTO_SHAKE
@@ -476,10 +526,10 @@ void main(){
     float l = floor(luma(rgb) * float(levels) + 0.5) / float(levels);
     // edge darken
     float edge = 0.0;
-    edge += luma(unpremul(texture(uTexture, vUv + vec2(uTexel.x, 0.0))).rgb);
-    edge += luma(unpremul(texture(uTexture, vUv - vec2(uTexel.x, 0.0))).rgb);
-    edge += luma(unpremul(texture(uTexture, vUv + vec2(0.0, uTexel.y))).rgb);
-    edge += luma(unpremul(texture(uTexture, vUv - vec2(0.0, uTexel.y))).rgb);
+    edge += luma(unpremul(texture(uTexture, clamp(vUv + vec2(uTexel.x, 0.0), 0.0, 1.0))).rgb);
+    edge += luma(unpremul(texture(uTexture, clamp(vUv - vec2(uTexel.x, 0.0), 0.0, 1.0))).rgb);
+    edge += luma(unpremul(texture(uTexture, clamp(vUv + vec2(0.0, uTexel.y), 0.0, 1.0))).rgb);
+    edge += luma(unpremul(texture(uTexture, clamp(vUv - vec2(0.0, uTexel.y), 0.0, 1.0))).rgb);
     edge = abs(edge * 0.25 - luma(rgb));
     vec3 cel = rgb * (l / max(luma(rgb), 1e-4));
     if (edge > uEdgeThreshold) cel *= 0.0;
@@ -488,19 +538,19 @@ void main(){
   } else if (uMode == 1) { // HALFTONE
     vec2 cell = fract(vUv / max(uDotScale, 1e-4));
     float d = distance(cell, vec2(0.5));
-    float radius = (1.0 - luma(rgb)) * 0.5;
-    float dotv = smoothstep(radius, radius - 0.05, d);
+    float radius = clamp((1.0 - luma(rgb)) * 0.5, 0.0, 0.5);
+    float dotv = 1.0 - smoothstep(max(radius - 0.05, 0.0), radius + 1e-4, d);
     fragColor = premul(vec3(dotv), a);
     return;
   } else if (uMode == 2) { // SOBEL
-    float tl = luma(unpremul(texture(uTexture, vUv + vec2(-uTexel.x, -uTexel.y))).rgb);
-    float t  = luma(unpremul(texture(uTexture, vUv + vec2(0.0, -uTexel.y))).rgb);
-    float tr = luma(unpremul(texture(uTexture, vUv + vec2( uTexel.x, -uTexel.y))).rgb);
-    float l  = luma(unpremul(texture(uTexture, vUv + vec2(-uTexel.x, 0.0))).rgb);
-    float r  = luma(unpremul(texture(uTexture, vUv + vec2( uTexel.x, 0.0))).rgb);
-    float bl = luma(unpremul(texture(uTexture, vUv + vec2(-uTexel.x,  uTexel.y))).rgb);
-    float b  = luma(unpremul(texture(uTexture, vUv + vec2(0.0,  uTexel.y))).rgb);
-    float br = luma(unpremul(texture(uTexture, vUv + vec2( uTexel.x,  uTexel.y))).rgb);
+    float tl = luma(unpremul(texture(uTexture, clamp(vUv + vec2(-uTexel.x, -uTexel.y), 0.0, 1.0))).rgb);
+    float t  = luma(unpremul(texture(uTexture, clamp(vUv + vec2(0.0, -uTexel.y), 0.0, 1.0))).rgb);
+    float tr = luma(unpremul(texture(uTexture, clamp(vUv + vec2( uTexel.x, -uTexel.y), 0.0, 1.0))).rgb);
+    float l  = luma(unpremul(texture(uTexture, clamp(vUv + vec2(-uTexel.x, 0.0), 0.0, 1.0))).rgb);
+    float r  = luma(unpremul(texture(uTexture, clamp(vUv + vec2( uTexel.x, 0.0), 0.0, 1.0))).rgb);
+    float bl = luma(unpremul(texture(uTexture, clamp(vUv + vec2(-uTexel.x,  uTexel.y), 0.0, 1.0))).rgb);
+    float b  = luma(unpremul(texture(uTexture, clamp(vUv + vec2(0.0,  uTexel.y), 0.0, 1.0))).rgb);
+    float br = luma(unpremul(texture(uTexture, clamp(vUv + vec2( uTexel.x,  uTexel.y), 0.0, 1.0))).rgb);
     float gx = (tr + 2.0 * r + br) - (tl + 2.0 * l + bl);
     float gy = (bl + 2.0 * b + br) - (tl + 2.0 * t + tr);
     float e = length(vec2(gx, gy));
@@ -588,6 +638,7 @@ void main(){
     float grain = fract(sin(dot(vUv, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
     frosted += grain * 0.035;
     frosted += vec3(0.08 + uTint * 0.5);
+    frosted = clamp(frosted, 0.0, 1.0);
     vec3 outRgb = mix(frosted, cur.rgb, cur.a);
     float outA = cur.a;
     fragColor = vec4(outRgb * outA, outA);
@@ -627,7 +678,7 @@ void main(){
 """
 
         // ---- layer-style: trim, long_shadow (+ stroke/bevel/shadow) ----
-        private const val LAYER_STYLE_FRAG = """#version 300 es
+        internal const val LAYER_STYLE_FRAG = """#version 300 es
 $COMMON
 uniform sampler2D uTexture;
 uniform float uWidth;
@@ -643,10 +694,10 @@ void main(){
   float w = max(uWidth, 0.0);
   vec2 tx = uTexel * (w * 4.0 + 1.0);
   float edge = 0.0;
-  edge += texture(uTexture, vUv + vec2(tx.x, 0.0)).a;
-  edge += texture(uTexture, vUv - vec2(tx.x, 0.0)).a;
-  edge += texture(uTexture, vUv + vec2(0.0, tx.y)).a;
-  edge += texture(uTexture, vUv - vec2(0.0, tx.y)).a;
+  edge += texture(uTexture, clamp(vUv + vec2(tx.x, 0.0), 0.0, 1.0)).a;
+  edge += texture(uTexture, clamp(vUv - vec2(tx.x, 0.0), 0.0, 1.0)).a;
+  edge += texture(uTexture, clamp(vUv + vec2(0.0, tx.y), 0.0, 1.0)).a;
+  edge += texture(uTexture, clamp(vUv - vec2(0.0, tx.y), 0.0, 1.0)).a;
   edge *= 0.25;
   float outline = clamp(edge - a, 0.0, 1.0);
   float soft = max(uSoftness, 1e-4);
@@ -661,7 +712,7 @@ void main(){
     int steps = 16;
     for (int i = 1; i <= 16; i++){
       float t = float(i) / float(steps) * w * 16.0;
-      shadow = max(shadow, texture(uTexture, vUv - dir * uTexel * t).a * (1.0 - float(i) / float(steps)));
+      shadow = max(shadow, texture(uTexture, clamp(vUv - dir * uTexel * t, 0.0, 1.0)).a * (1.0 - float(i) / float(steps)));
     }
     vec3 outRgb = mix(c.rgb, uColor.rgb, shadow * uColor.a);
     float outA = clamp(a + shadow * uColor.a * (1.0 - a), 0.0, 1.0);
@@ -675,14 +726,25 @@ void main(){
     fragColor = vec4(outRgb * outA, outA);
     return;
   } else if (uMode == 1) { // BEVEL
-    float light = clamp(0.5 + (texture(uTexture, vUv + tx).a - texture(uTexture, vUv - tx).a) * 2.0, 0.0, 1.0);
+    float light = clamp(0.5 + (texture(uTexture, clamp(vUv + tx, 0.0, 1.0)).a - texture(uTexture, clamp(vUv - tx, 0.0, 1.0)).a) * 2.0, 0.0, 1.0);
     fragColor = premul(c.rgb * (0.7 + light * 0.6), a);
     return;
   }
-  // SHADOW
-  vec4 shadow = texture(uTexture, vUv - tx * 0.5);
-  vec3 outRgb = mix(c.rgb, uColor.rgb, shadow.a * uColor.a * (1.0 - a));
-  fragColor = vec4(outRgb * a, a);
+  // SHADOW: multi-tap offset shadow + premultiplied Porter-Duff source-over-shadow
+  vec2 sdir = -vec2(cos(uAngle), sin(uAngle)) * uTexel * (w * 4.0 + 1.0);
+  float shadowSample = 0.0;
+  float tapTotal = 0.0;
+  for (int i = 0; i < 8; i++){
+    float k = (float(i) + 0.5) / 8.0;
+    float tapW = exp(-k * k / max(soft * soft, 1e-4));
+    shadowSample += texture(uTexture, clamp(vUv + sdir * k, 0.0, 1.0)).a * tapW;
+    tapTotal += tapW;
+  }
+  shadowSample /= max(tapTotal, 1e-4);
+  float shadowA = clamp(shadowSample * uColor.a, 0.0, 1.0);
+  float outA = clamp(a + shadowA * (1.0 - a), 0.0, 1.0);
+  vec3 premulOut = c.rgb * a + uColor.rgb * shadowA * (1.0 - a);
+  fragColor = vec4(clamp(premulOut, 0.0, outA), outA);
 }
 """
 
@@ -717,6 +779,10 @@ void main(){
     srcUv = clamp(vec2(sx, sy) + 0.5, 0.0, 1.0);
   }
   vec3 p = uInvH * vec3(srcUv, 1.0);
+  if (p.z <= 1e-5) {
+    fragColor = vec4(0.0);
+    return;
+  }
   vec2 src = p.xy / max(p.z, 1e-5);
   if (src.x < 0.0 || src.x > 1.0 || src.y < 0.0 || src.y > 1.0) {
     fragColor = vec4(0.0, 0.0, 0.0, 0.0);
@@ -727,7 +793,7 @@ void main(){
 """
 
         // ---- optics ----
-        private const val OPTICS_FRAG = """#version 300 es
+        internal const val OPTICS_FRAG = """#version 300 es
 $COMMON
 uniform sampler2D uTexture;
 uniform float uStrength;
@@ -751,20 +817,24 @@ void main(){
     fragColor = texture(uTexture, clamp(uv, 0.0, 1.0));
     return;
   } else if (uMode == 5) { // SWEEP
-    float ang = atan(centered.y, centered.x);
-    float sweep = sin(ang * 4.0 + length(centered) * uStrength * 10.0);
+    float r = length(centered);
+    float ang = r > 1e-5 ? atan(centered.y, centered.x) : 0.0;
+    float sweep = sin(ang * 4.0 + r * uStrength * 10.0);
     vec2 uv = vUv + vec2(cos(ang), sin(ang)) * sweep * uLength * 0.1;
     fragColor = texture(uTexture, clamp(uv, 0.0, 1.0));
     return;
   }
   vec4 c = unpremul(texture(uTexture, vUv));
-  if (uMode == 2) { // CHROMATIC_ABERRATION
+  if (uMode == 2) { // CHROMATIC_ABERRATION: per-channel unpremul, premultiplied output
     vec2 dir = centered * uLength * 4.0;
-    float r = texture(uTexture, vUv + dir).r;
-    float g = texture(uTexture, vUv).g;
-    float b = texture(uTexture, vUv - dir).b;
-    float a = texture(uTexture, vUv).a;
-    fragColor = vec4(r * a, g * a, b * a, a);
+    vec4 tapR = texture(uTexture, clamp(vUv + dir, 0.0, 1.0));
+    vec4 tapG = texture(uTexture, clamp(vUv, 0.0, 1.0));
+    vec4 tapB = texture(uTexture, clamp(vUv - dir, 0.0, 1.0));
+    float a = tapG.a;
+    float r = tapR.a > 1e-4 ? tapR.r / max(tapR.a, 1e-4) : 0.0;
+    float g = tapG.a > 1e-4 ? tapG.g / max(tapG.a, 1e-4) : 0.0;
+    float b = tapB.a > 1e-4 ? tapB.b / max(tapB.a, 1e-4) : 0.0;
+    fragColor = vec4(vec3(r, g, b) * a, a);
     return;
   }
   // GOD_RAYS / ANAMORPHIC
@@ -772,12 +842,15 @@ void main(){
   vec2 toLight = uLightOrigin - vUv;
   for (int i = 0; i < 16; i++){
     float t = float(i) / float(steps) * uLength * 4.0;
-    vec4 s = texture(uTexture, vUv + toLight * t);
+    vec2 tapUv = vUv + toLight * t;
+    if (uMode == 1) tapUv = vUv + vec2(toLight.x, 0.0) * t; // ANAMORPHIC: horizontal flare only
+    vec4 s = texture(uTexture, clamp(tapUv, 0.0, 1.0));
     float luma = dot(s.rgb, vec3(0.2126, 0.7152, 0.0722));
     if (luma > uThreshold) sum += s.rgb * (1.0 - float(i) / float(steps));
   }
   sum /= float(steps);
-  vec3 outRgb = c.rgb + sum * uTint;
+  float gain = uMode == 1 ? max(uStrength, 0.0) : 1.0;
+  vec3 outRgb = c.rgb + sum * uTint * gain;
   fragColor = premul(outRgb, c.a);
 }
 """

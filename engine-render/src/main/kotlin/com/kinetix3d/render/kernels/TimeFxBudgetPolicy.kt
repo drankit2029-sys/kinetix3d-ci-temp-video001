@@ -33,10 +33,20 @@ object TimeFxBudgetPolicy {
             HardwareTier.TIER_1 -> SlotBudget(maxSlots = 12, maxWidth = 960, maxHeight = 540)
         }
 
+    /** Overflow-safe RGBA8 frame size; saturates at [Long.MAX_VALUE] for adversarial dimensions. */
     fun frameBytes(
         width: Int,
         height: Int,
-    ): Long = width.toLong().coerceAtLeast(1) * height.toLong().coerceAtLeast(1) * RGBA8_BYTES_PER_PIXEL
+    ): Long {
+        val w = width.toLong().coerceAtLeast(1L)
+        val h = height.toLong().coerceAtLeast(1L)
+        val pixels = if (w > Long.MAX_VALUE / h) Long.MAX_VALUE else w * h
+        return if (pixels > Long.MAX_VALUE / RGBA8_BYTES_PER_PIXEL) {
+            Long.MAX_VALUE
+        } else {
+            pixels * RGBA8_BYTES_PER_PIXEL
+        }
+    }
 
     /**
      * Number of temporal slots for [tier].
