@@ -534,18 +534,26 @@ object ProjectEditor {
         val target = composition.tracks.firstOrNull { it.trackId == trackId } ?: return state
         if (target.isLocked) return state
         val removedClipIds =
-            composition.clips.values.filter { it.trackId == trackId }.map { it.clipId }.toSet()
+            composition.clips.values
+                .filter { it.trackId == trackId }
+                .map { it.clipId }
+                .toSet()
         val updatedTracks =
-            composition.tracks.filterNot { it.trackId == trackId }.map { track ->
-                if (track.parentFolderId == trackId) track.copy(parentFolderId = null) else track
-            }.toPersistentList()
+            composition.tracks
+                .filterNot { it.trackId == trackId }
+                .map { track ->
+                    if (track.parentFolderId == trackId) track.copy(parentFolderId = null) else track
+                }.toPersistentList()
         var updatedClips = composition.clips
         for (clipId in removedClipIds) {
             updatedClips = updatedClips.remove(clipId)
         }
         if (removedClipIds.isNotEmpty()) {
             val remainingLinkCounts =
-                updatedClips.values.mapNotNull { it.linkGroupId }.groupingBy { it }.eachCount()
+                updatedClips.values
+                    .mapNotNull { it.linkGroupId }
+                    .groupingBy { it }
+                    .eachCount()
             for ((clipId, clip) in updatedClips) {
                 val clearParent = clip.parentClipId != null && clip.parentClipId in removedClipIds
                 val clearMatte = clip.matteSourceClipId != null && clip.matteSourceClipId in removedClipIds
@@ -1138,6 +1146,14 @@ object ProjectEditor {
         return state.copy(compositions = state.compositions.putting(composition.compositionId, updated))
     }
 
+    private fun isFiniteTransform(t: TransformBlock): Boolean =
+        t.position.x.isFinite() && t.position.y.isFinite() && t.position.z.isFinite() &&
+            t.anchor.x.isFinite() && t.anchor.y.isFinite() && t.anchor.z.isFinite() &&
+            t.rotation.x.isFinite() && t.rotation.y.isFinite() && t.rotation.z.isFinite() && t.rotation.w.isFinite() &&
+            t.scale.x.isFinite() && t.scale.y.isFinite() && t.scale.z.isFinite() &&
+            t.skewDegrees.x.isFinite() && t.skewDegrees.y.isFinite() &&
+            t.bend.isFinite() && t.opacity.isFinite() && t.opacity in 0f..1f
+
     fun updateClipTransform(
         state: ProjectState,
         clipId: String,
@@ -1145,7 +1161,14 @@ object ProjectEditor {
     ): ProjectState {
         val composition = state.activeComposition()
         val clip = composition.clips[clipId] ?: return state
-        val updatedClip = clip.copy(transform = transform(clip.transform))
+        val updatedTransform =
+            try {
+                transform(clip.transform)
+            } catch (_: IllegalArgumentException) {
+                return state
+            }
+        if (!isFiniteTransform(updatedTransform)) return state
+        val updatedClip = clip.copy(transform = updatedTransform)
         val updated = composition.copy(clips = composition.clips.putting(clipId, updatedClip))
         return state.copy(compositions = state.compositions.putting(composition.compositionId, updated))
     }
@@ -1157,6 +1180,7 @@ object ProjectEditor {
         paramKey: String,
         keyframe: Keyframe<Float>,
     ): ProjectState {
+        if (!keyframe.value.isFinite() || keyframe.timeUs < 0L) return state
         val composition = state.activeComposition()
         val clip = composition.clips[clipId] ?: return state
         val node = clip.nodeGraph.nodes[nodeId] ?: return state

@@ -33,6 +33,13 @@ class TransientOverrideMap private constructor(
 
     internal fun withoutValue(key: OverrideKey): TransientOverrideMap = TransientOverrideMap(values - key)
 
+    /** Removes every entry for [targetId]; returns this when nothing matched. */
+    internal fun withoutTarget(targetId: String): TransientOverrideMap {
+        if (values.keys.none { it.targetId == targetId }) return this
+        val remaining = values.filterKeys { it.targetId != targetId }
+        return if (remaining.isEmpty()) EMPTY else TransientOverrideMap(remaining)
+    }
+
     /** Applies all [updates] in one snapshot (atomic multi-axis overrides). */
     internal fun withValues(updates: Map<OverrideKey, Float>): TransientOverrideMap =
         if (updates.isEmpty()) this else TransientOverrideMap(values + updates)
@@ -48,9 +55,12 @@ class TransientOverrideMap private constructor(
     companion object {
         val EMPTY = TransientOverrideMap(emptyMap())
 
-        /** Builds a snapshot from [values]; returns [EMPTY] for an empty map. */
-        fun of(values: Map<OverrideKey, Float>): TransientOverrideMap =
-            if (values.isEmpty()) EMPTY else TransientOverrideMap(values.toMap())
+        /** Builds a snapshot from [values]; non-finite values are dropped. */
+        fun of(values: Map<OverrideKey, Float>): TransientOverrideMap {
+            if (values.isEmpty()) return EMPTY
+            val finite = values.filterValues { it.isFinite() }
+            return if (finite.isEmpty()) EMPTY else TransientOverrideMap(finite)
+        }
     }
 }
 
@@ -61,6 +71,7 @@ class TransientMutationManager {
         key: OverrideKey,
         value: Float,
     ) {
+        if (!value.isFinite()) return
         while (true) {
             val previous = current.get()
             if (current.compareAndSet(previous, previous.withValue(key, value))) return
@@ -79,10 +90,11 @@ class TransientMutationManager {
      * compensated position together).
      */
     fun setBatch(overrides: Map<OverrideKey, Float>) {
-        if (overrides.isEmpty()) return
+        val sanitized = overrides.filterValues { it.isFinite() }
+        if (sanitized.isEmpty()) return
         while (true) {
             val previous = current.get()
-            if (current.compareAndSet(previous, previous.withValues(overrides))) return
+            if (current.compareAndSet(previous, previous.withValues(sanitized))) return
         }
     }
 
@@ -90,6 +102,16 @@ class TransientMutationManager {
         while (true) {
             val previous = current.get()
             if (current.compareAndSet(previous, previous.withoutValue(key))) return
+        }
+    }
+
+    /** Atomically removes every override for [targetId]. */
+    fun clearTarget(targetId: String) {
+        while (true) {
+            val previous = current.get()
+            val next = previous.withoutTarget(targetId)
+            if (next === previous) return
+            if (current.compareAndSet(previous, next)) return
         }
     }
 

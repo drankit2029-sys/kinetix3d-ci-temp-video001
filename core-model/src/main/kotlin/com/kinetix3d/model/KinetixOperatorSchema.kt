@@ -84,7 +84,16 @@ sealed interface ParamSpec {
         val max: Float = 1f,
         val step: Float = 0.01f,
         val unit: UnitType? = null,
-    ) : ParamSpec
+    ) : ParamSpec {
+        init {
+            require(min.isFinite() && max.isFinite() && default.isFinite()) {
+                "FloatParam '$key' bounds must be finite (min=$min, max=$max, default=$default)"
+            }
+            require(min <= max) { "FloatParam '$key' min $min must be <= max $max" }
+            require(default in min..max) { "FloatParam '$key' default $default must be within [$min, $max]" }
+            require(step.isFinite() && step > 0f) { "FloatParam '$key' step must be finite and > 0: $step" }
+        }
+    }
 
     data class IntParam(
         override val key: String,
@@ -92,7 +101,12 @@ sealed interface ParamSpec {
         val default: Int,
         val min: Int = 0,
         val max: Int = Int.MAX_VALUE,
-    ) : ParamSpec
+    ) : ParamSpec {
+        init {
+            require(min <= max) { "IntParam '$key' min $min must be <= max $max" }
+            require(default in min..max) { "IntParam '$key' default $default must be within [$min, $max]" }
+        }
+    }
 
     data class BoolParam(
         override val key: String,
@@ -106,7 +120,13 @@ sealed interface ParamSpec {
         val defaultX: Float = 0f,
         val defaultY: Float = 0f,
         val unit: UnitType? = null,
-    ) : ParamSpec
+    ) : ParamSpec {
+        init {
+            require(defaultX.isFinite() && defaultY.isFinite()) {
+                "Vec2Param '$key' defaults must be finite (x=$defaultX, y=$defaultY)"
+            }
+        }
+    }
 
     data class Vec3Param(
         override val key: String,
@@ -115,7 +135,13 @@ sealed interface ParamSpec {
         val defaultY: Float = 0f,
         val defaultZ: Float = 0f,
         val unit: UnitType? = null,
-    ) : ParamSpec
+    ) : ParamSpec {
+        init {
+            require(defaultX.isFinite() && defaultY.isFinite() && defaultZ.isFinite()) {
+                "Vec3Param '$key' defaults must be finite (x=$defaultX, y=$defaultY, z=$defaultZ)"
+            }
+        }
+    }
 
     data class QuaternionParam(
         override val key: String,
@@ -130,7 +156,13 @@ sealed interface ParamSpec {
         val defaultG: Float = 0f,
         val defaultB: Float = 0f,
         val defaultA: Float = 1f,
-    ) : ParamSpec
+    ) : ParamSpec {
+        init {
+            require(defaultR.isFinite() && defaultG.isFinite() && defaultB.isFinite() && defaultA.isFinite()) {
+                "Color4fParam '$key' defaults must be finite (r=$defaultR, g=$defaultG, b=$defaultB, a=$defaultA)"
+            }
+        }
+    }
 
     data class SplineVerticesParam(
         override val key: String,
