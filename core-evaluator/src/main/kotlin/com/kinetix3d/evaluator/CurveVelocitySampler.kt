@@ -12,7 +12,8 @@ object CurveVelocitySampler {
     ): Float {
         val total = table.totalLength
         if (total <= 1e-6f || table.points.size < 2) return 0f
-        val d = (progress.coerceIn(0f, 1f)) * total
+        val safeProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+        val d = safeProgress * total
         val eps = (total * 0.01f).coerceAtLeast(0.001f)
         val a = PolygonEvaluator.sampleAtArcLength(table, (d - eps).coerceIn(0f, total))
         val b = PolygonEvaluator.sampleAtArcLength(table, (d + eps).coerceIn(0f, total))
@@ -49,21 +50,23 @@ object CurveVelocitySampler {
         if (keys.size < 2) return 0f
         if (activeSegmentEasing(curve, timeUs) == Easing.Hold) return 0f
 
-        val dt = dtSeconds.coerceAtLeast(1e-6f)
+        val dt = if (dtSeconds.isFinite()) dtSeconds.coerceAtLeast(1e-6f) else 1f / 240f
         val dtUs = (dt * 1_000_000f).toLong().coerceAtLeast(1L)
         val startUs = curve.startTimeUs
         val endUs = curve.endTimeUs
+        val tPlus = if (timeUs > Long.MAX_VALUE - dtUs) Long.MAX_VALUE else timeUs + dtUs
+        val tMinus = if (timeUs < Long.MIN_VALUE + dtUs) Long.MIN_VALUE else timeUs - dtUs
 
         fun v(t: Long): Float = KeyframeEvaluator.evaluateFloat(curve, t)
 
         return when {
-            timeUs <= startUs -> (v(timeUs + dtUs) - v(timeUs)) / dt
+            timeUs <= startUs -> (v(tPlus) - v(timeUs)) / dt
 
             // one-sided forward
-            timeUs >= endUs -> (v(timeUs) - v(timeUs - dtUs)) / dt
+            timeUs >= endUs -> (v(timeUs) - v(tMinus)) / dt
 
             // one-sided backward
-            else -> (v(timeUs + dtUs) - v(timeUs - dtUs)) / (2f * dt) // central
+            else -> (v(tPlus) - v(tMinus)) / (2f * dt) // central
         }
     }
 

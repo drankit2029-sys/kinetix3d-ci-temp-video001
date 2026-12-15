@@ -41,7 +41,7 @@ class SpeedRampIntegrator private constructor(
     private val integral = DoubleArray(sampleCount)
 
     private val startUs = curve.startTimeUs
-    private val spanUs = (curve.endTimeUs - curve.startTimeUs).coerceAtLeast(1L)
+    private val spanUs = (curve.endTimeUs.toDouble() - curve.startTimeUs.toDouble()).coerceAtLeast(1.0)
     private val spanSeconds = spanUs / 1_000_000.0
 
     private val constantVelocity: Float? = detectConstantVelocity()
@@ -188,8 +188,8 @@ class SpeedRampIntegrator private constructor(
         val segment = segmentIndexAt(timeUs)
         val from = keyframes[segment]
         val to = keyframes[segment + 1]
-        val segmentSpanUs = (to.timeUs - from.timeUs).coerceAtLeast(1L)
-        val x = ((timeUs - from.timeUs) / segmentSpanUs).coerceIn(0.0, 1.0)
+        val segmentSpanUs = (to.timeUs.toDouble() - from.timeUs.toDouble()).coerceAtLeast(1.0)
+        val x = ((timeUs - from.timeUs.toDouble()) / segmentSpanUs).coerceIn(0.0, 1.0)
         val v0 = sanitizeVelocity(from.value)
         val v1 = sanitizeVelocity(to.value)
 
@@ -224,7 +224,7 @@ class SpeedRampIntegrator private constructor(
                         timeSeconds = seconds.toFloat(),
                     ).toDouble()
             }
-        }.coerceAtLeast(0.0)
+        }.let { if (it.isFinite()) it.coerceAtLeast(0.0) else 0.0 }
     }
 
     private fun segmentIndexAt(timeUs: Double): Int {
@@ -242,10 +242,15 @@ class SpeedRampIntegrator private constructor(
         y2: Float,
         u: Float,
     ): Float {
-        val oneMinusU = 1f - u
-        return 3f * oneMinusU * oneMinusU * u * y1 +
-            3f * oneMinusU * u * u * y2 +
-            u * u * u
+        val cy1 = if (y1.isFinite()) y1.toDouble() else 0.0
+        val cy2 = if (y2.isFinite()) y2.toDouble() else 0.0
+        val ud = u.toDouble()
+        val oneMinusU = 1.0 - ud
+        val res =
+            3.0 * oneMinusU * oneMinusU * ud * cy1 +
+                3.0 * oneMinusU * ud * ud * cy2 +
+                ud * ud * ud
+        return if (res.isFinite()) res.toFloat() else 0f
     }
 
     private fun sanitizeVelocity(value: Float): Float = if (value.isFinite()) value.coerceAtLeast(0f) else 0f
