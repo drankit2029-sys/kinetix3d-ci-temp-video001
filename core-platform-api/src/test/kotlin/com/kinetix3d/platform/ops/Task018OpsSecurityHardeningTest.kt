@@ -42,12 +42,14 @@ class Task018OpsSecurityHardeningTest {
         expiresAtEpochSec: Long = Long.MAX_VALUE,
         maxHwDecodersOverride: Int? = null,
         includeExpires: Boolean = true,
+        minSupportedVersionCode: Int? = null,
     ): String =
         buildString {
             append("{")
             append("\"configVersion\":$configVersion")
             if (includeExpires) append(",\"expiresAtEpochSec\":$expiresAtEpochSec")
             if (maxHwDecodersOverride != null) append(",\"maxHwDecodersOverride\":$maxHwDecodersOverride")
+            if (minSupportedVersionCode != null) append(",\"minSupportedVersionCode\":$minSupportedVersionCode")
             append("}")
         }
 
@@ -189,10 +191,15 @@ class Task018OpsSecurityHardeningTest {
     }
 
     @Test
-    fun remoteConfigVerifierRejectsNonPositiveDecoderOverride() {
+    fun remoteConfigVerifierRejectsOutOfRangeNumericFields() {
         assertRejected(verifier.verify(envelope(payloadJson(maxHwDecodersOverride = 0)), 100), "maxHwDecodersOverride")
         assertRejected(verifier.verify(envelope(payloadJson(maxHwDecodersOverride = -5)), 100), "maxHwDecodersOverride")
         assertIs<VerifyResult.Valid>(verifier.verify(envelope(payloadJson(maxHwDecodersOverride = 1)), 100))
+        assertRejected(verifier.verify(envelope(payloadJson(configVersion = -1)), 100), "configVersion")
+        assertRejected(
+            verifier.verify(envelope(payloadJson(minSupportedVersionCode = 0)), 100),
+            "minSupportedVersionCode",
+        )
     }
 
     @Test

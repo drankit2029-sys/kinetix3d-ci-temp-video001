@@ -122,6 +122,9 @@ class OffscreenReaderCache {
         }
     }
 
+    /** True when [reader] is the live cached reader rather than a transient one. */
+    fun isCachedReader(reader: OffscreenDagFrameReader): Boolean = reader === this.reader
+
     /**
      * Terminates the dedicated export thread and releases its GL session.
      * Called from [KinetixApplication.onTerminate] so no thread outlives the app.

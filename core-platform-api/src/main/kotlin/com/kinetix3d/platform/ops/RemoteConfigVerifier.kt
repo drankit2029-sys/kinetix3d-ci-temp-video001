@@ -209,9 +209,17 @@ class RemoteConfigVerifier(
         if (maxHwDecodersOverride != null && maxHwDecodersOverride < 1) {
             throw IllegalArgumentException("field maxHwDecodersOverride must be >= 1")
         }
+        val configVersion = int("configVersion", 0)
+        if (configVersion < 0) {
+            throw IllegalArgumentException("field configVersion must be >= 0")
+        }
+        val minSupportedVersionCode = int("minSupportedVersionCode", 1)
+        if (minSupportedVersionCode < 1) {
+            throw IllegalArgumentException("field minSupportedVersionCode must be >= 1")
+        }
 
         return RemoteKillSwitchConfig(
-            configVersion = int("configVersion", 0),
+            configVersion = configVersion,
             expiresAtEpochSec = expiresAtEpochSec,
             disableFilament3d = bool("disableFilament3d", false),
             disableGlslSandbox = bool("disableGlslSandbox", false),
@@ -219,7 +227,7 @@ class RemoteConfigVerifier(
             disableHdrToneMap = bool("disableHdrToneMap", false),
             disableEgl15Sync = bool("disableEgl15Sync", false),
             maxHwDecodersOverride = maxHwDecodersOverride,
-            minSupportedVersionCode = int("minSupportedVersionCode", 1),
+            minSupportedVersionCode = minSupportedVersionCode,
         )
     }
 

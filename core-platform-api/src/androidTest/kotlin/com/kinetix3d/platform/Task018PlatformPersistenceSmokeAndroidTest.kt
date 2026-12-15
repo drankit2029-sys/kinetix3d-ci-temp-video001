@@ -2,6 +2,7 @@ package com.kinetix3d.platform
 
 import android.database.sqlite.SQLiteDatabase
 import android.os.Debug
+import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kinetix3d.model.AssetKind
@@ -85,15 +86,22 @@ class Task018PlatformPersistenceSmokeAndroidTest {
             )
         val json =
             fields.entries.joinToString(",\n", prefix = "{\n", postfix = "\n}") { (key, value) ->
-                val rendered =
-                    if (value is String) {
-                        "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
-                    } else {
-                        value.toString()
-                    }
+                val text = value.toString().replace("\\", "\\\\").replace("\"", "\\\"")
+                val rendered = if (value is String) "\"$text\"" else text
                 "  \"$key\": $rendered"
             }
         File(outDir, "task018_metrics.json").writeText(json + "\n")
+        val smoke =
+            linkedMapOf(
+                "wal_ok" to walJournalMode.equals("wal", ignoreCase = true),
+                "project_store_ok" to projectRoundtripOk,
+                "archive_ok" to archiveStreamRoundtripOk,
+                "remote_config_ok" to (remoteConfigVersion == 7 && remoteConfigExpiredReset),
+                "diagnostic_zip_ok" to (reportZipEntries == 5),
+                "peak_pss_kb" to peakPssKb,
+            )
+        val smokeJson = smoke.entries.joinToString(",", "{", "}") { "\"${it.key}\":${it.value}" }
+        Log.i("TASK018_SMOKE", "TASK018_SMOKE_METRICS $smokeJson")
     }
 
     @Test
@@ -266,9 +274,8 @@ class Task018PlatformPersistenceSmokeAndroidTest {
         assertTrue("e-mail leaked: $redacted", piiEmailRedacted)
         assertFalse("IPv4 leaked: $redacted", redacted.contains("10.1.2.3"))
         assertFalse("query secret leaked: $redacted", redacted.contains("supersecret"))
-        val out = File(context.filesDir, "task018_diag/kinetix-diag-smoke.zip")
-        out.parentFile?.mkdirs()
-        out.delete()
+        val diagDir = File(context.filesDir, "task018_diag").apply { mkdirs() }
+        val out = File(diagDir, "kinetix-diag-smoke.zip").apply { delete() }
         DiagnosticReportBuilder.buildZip(
             outputFile = out,
             profile = DeviceCapabilityProfile.tier2Default(),

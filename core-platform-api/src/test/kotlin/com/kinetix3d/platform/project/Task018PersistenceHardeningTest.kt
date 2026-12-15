@@ -256,6 +256,16 @@ class Task018PersistenceHardeningTest {
             }
             assertFailsWith<IllegalArgumentException> { ProjectCatalog(directory).create("../evil", state()) }
             assertFalse(File(directory.parentFile, "evil.kproj").exists(), "nothing written outside directory")
+            // A valid-looking id whose snapshot path is a symlink outside the directory.
+            val outside = File(directory.parentFile, "outside.kproj").apply { writeText("outside") }
+            try {
+                Files.createSymbolicLink(File(directory, "linked.kproj").toPath(), outside.toPath())
+                assertFailsWith<IllegalArgumentException> {
+                    ProjectStore(directory, InMemoryWalJournal(), "linked")
+                }
+            } finally {
+                outside.delete()
+            }
         }
 
     // --------------------------------------------------------------- PROJ-02/03

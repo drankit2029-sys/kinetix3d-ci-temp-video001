@@ -6,6 +6,7 @@ import com.kinetix3d.model.ClipNode
 import com.kinetix3d.model.ClipPayload
 import com.kinetix3d.model.CompSettings
 import com.kinetix3d.model.CompositionGraph
+import com.kinetix3d.model.DeviceCapabilityProfile
 import com.kinetix3d.model.MediaAssetDescriptor
 import com.kinetix3d.model.ProjectState
 import com.kinetix3d.model.TrackNode
@@ -19,6 +20,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -200,6 +202,21 @@ class Task018AppHardeningTest {
         assertTrue(shouldReplaceCachedReader(exportsInFlight = 0))
         assertTrue(shouldReplaceCachedReader(exportsInFlight = 1))
         assertFalse(shouldReplaceCachedReader(exportsInFlight = 2))
+        val cache = OffscreenReaderCache()
+        try {
+            val profile = DeviceCapabilityProfile.tier2Default()
+            val project = project(emptyList(), emptyList(), emptyList())
+            val cached = assertNotNull(cache.readerFor(project, profile, 64, 64))
+            assertTrue(cache.isCachedReader(cached))
+            cache.exportStarted()
+            cache.exportStarted()
+            val transient = assertNotNull(cache.readerFor(project.copy(projectId = "p2"), profile, 64, 64))
+            assertFalse(cache.isCachedReader(transient), "concurrent export must not tear down the active reader")
+            assertTrue(cache.isCachedReader(cached))
+            cache.readerFinished(transient)
+        } finally {
+            cache.shutdown()
+        }
     }
 
     // ---------------------------------------------------------------- APP-06

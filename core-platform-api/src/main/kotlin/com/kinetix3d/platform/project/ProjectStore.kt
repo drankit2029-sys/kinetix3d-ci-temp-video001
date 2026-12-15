@@ -58,6 +58,11 @@ class ProjectStore(
 
     init {
         validateProjectId(projectId)
+        // Defense-in-depth: a sanitized id must still resolve inside the project directory.
+        val projectRoot = directory.canonicalPath.trimEnd(File.separatorChar) + File.separator
+        require(File(directory, "$projectId.kproj").canonicalPath.startsWith(projectRoot)) {
+            "projectId resolves outside the project directory: $projectId"
+        }
     }
 
     private val projectFile = File(directory, "$projectId.kproj")

@@ -345,15 +345,17 @@ if [ "${SKIP_AVD:-0}" != "1" ]; then
   adb -s "$AVD_SERIAL" install -r -t "$TEST_APK"
   adb -s "$AVD_SERIAL" shell "run-as $TEST_PKG sh -c 'rm -rf files/task018_out && mkdir -p files/task018_out'"
 
+  adb -s "$AVD_SERIAL" logcat -c || true
   adb -s "$AVD_SERIAL" shell am instrument -w \
     -e class com.kinetix3d.platform.Task018PlatformPersistenceSmokeAndroidTest \
     "${TEST_PKG}/androidx.test.runner.AndroidJUnitRunner" \
     | tee "$OUT_DIR/avd_instrument.log"
   grep -qE "^OK \([1-9][0-9]* tests?\)" "$OUT_DIR/avd_instrument.log"
+  adb -s "$AVD_SERIAL" logcat -d > "$OUT_DIR/avd_logcat.txt" 2>/dev/null || true
 
   adb -s "$AVD_SERIAL" exec-out "run-as $TEST_PKG sh -c 'tar -cf - -C files/task018_out . 2>/dev/null'" | tar -xf - -C "$PULLED_DIR"
 
-  python3 - "$PULLED_DIR" "$OUT_DIR/avd_smoke_verify.json" <<'PY'
+  python3 - "$PULLED_DIR" "$OUT_DIR/avd_smoke_verify.json" "$OUT_DIR/avd_logcat.txt" <<'PY'
 import json
 import pathlib
 import sys
@@ -361,6 +363,7 @@ import sys
 
 out_dir = pathlib.Path(sys.argv[1])
 report_path = pathlib.Path(sys.argv[2])
+logcat_path = pathlib.Path(sys.argv[3])
 
 
 metrics = json.loads((out_dir / "task018_metrics.json").read_text(encoding="utf-8"))
@@ -378,7 +381,22 @@ assert int(metrics["report_zip_entries"]) == 5, f"Diagnostic zip entries mismatc
 assert int(metrics["peak_pss_kb"]) > 0, f"Missing/zero peak_pss_kb: {metrics}"
 
 
-report = {"status": "PASS", "metrics": metrics}
+smoke_lines = [
+    line.split("TASK018_SMOKE_METRICS ", 1)[1].strip()
+    for line in logcat_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    if "TASK018_SMOKE_METRICS " in line
+]
+assert smoke_lines, "TASK018_SMOKE_METRICS line missing from logcat"
+smoke = json.loads(smoke_lines[-1])
+smoke_keys = {"wal_ok", "project_store_ok", "archive_ok", "remote_config_ok", "diagnostic_zip_ok", "peak_pss_kb"}
+assert set(smoke) == smoke_keys, f"TASK018_SMOKE_METRICS keys mismatch: {smoke}"
+for key in sorted(smoke_keys - {"peak_pss_kb"}):
+    assert smoke[key] is True, f"TASK018_SMOKE_METRICS {key} not true: {smoke}"
+smoke_pss_kb = int(smoke["peak_pss_kb"])
+assert 0 < smoke_pss_kb < 389120, f"TASK018_SMOKE_METRICS PSS exceeded 380 MB budget: {smoke_pss_kb} KB"
+
+
+report = {"status": "PASS", "metrics": metrics, "smoke_metrics": smoke}
 report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report, indent=2))
 PY
