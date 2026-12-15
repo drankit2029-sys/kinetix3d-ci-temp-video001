@@ -19,6 +19,8 @@
 
 package com.kinetix3d.render.glsl
 
+import java.math.BigInteger
+
 /** Custom sandbox param kind parsed from `@slider` / `@color` / `@point2d` / `// @param`. */
 enum class GlslParamType {
     SLIDER,
@@ -141,6 +143,8 @@ object GlslSandboxValidator {
                     i++
                 }
                 i = (i + 2).coerceAtMost(n)
+                // P1-03: closing space keeps `int/*c*/x` -> `int x`, never `intx`.
+                sb.append(' ')
                 continue
             }
             // String literal: keep verbatim (GLSL has no string literals, but be safe)
@@ -158,6 +162,21 @@ object GlslSandboxValidator {
         source: String,
         userUniforms: String = "",
     ): GlslValidationResult {
+        // P1-01: oversized input is rejected before any annotation/comment/wrap work.
+        if (source.length > SafeGlslPreprocessor.MAX_SOURCE_BYTES ||
+            source.toByteArray(Charsets.UTF_8).size > SafeGlslPreprocessor.MAX_SOURCE_BYTES
+        ) {
+            return GlslValidationResult.Invalid(
+                errors =
+                    listOf(
+                        GlslError(
+                            0,
+                            "source size exceeds max ${SafeGlslPreprocessor.MAX_SOURCE_BYTES} bytes (32 KB)",
+                        ),
+                    ),
+                wrappedSource = null,
+            )
+        }
         val errors = ArrayList<GlslError>()
 
         // Annotations (incl. // @param) are parsed from the ORIGINAL
@@ -223,8 +242,8 @@ object GlslSandboxValidator {
         val loopIssues = analyzeLoops(noComments)
         errors.addAll(loopIssues)
 
-        // Parse params (merge raw-comment + stripped, dedupe by name+type).
-        val params = mergeParams(annotationsFromStripped + annotationsFromRaw + parseInlineUniformParams(noComments))
+        // Parse params (raw @param + stripped + inline, merged by name; @param wins).
+        val params = mergeParams(annotationsFromRaw + annotationsFromStripped + parseInlineUniformParams(noComments))
 
         // Build sanitized source: strip `#version`, `#extension`, `#define`, annotations.
         val sanitized = sanitizeBody(noComments)
@@ -287,7 +306,7 @@ object GlslSandboxValidator {
                     when (token.lowercase()) {
                         "true" -> 1f
                         "false" -> 0f
-                        else -> token.toFloatOrNull()
+                        else -> token.toFloatOrNull()?.takeIf { it.isFinite() }
                     }
                 }
 
@@ -402,22 +421,22 @@ object GlslSandboxValidator {
             val parsed =
                 when (kind) {
                     "slider" -> {
-                        val min = args.getOrNull(0)?.toFloatOrNull() ?: 0f
-                        val max = args.getOrNull(1)?.toFloatOrNull() ?: 1f
-                        val def = args.getOrNull(2)?.toFloatOrNull() ?: min
+                        val min = args.getOrNull(0)?.toFiniteFloatOrNull() ?: 0f
+                        val max = args.getOrNull(1)?.toFiniteFloatOrNull() ?: 1f
+                        val def = args.getOrNull(2)?.toFiniteFloatOrNull() ?: min
                         GlslParam(name, GlslParamType.SLIDER, "float", listOf(def), min, max)
                     }
 
                     "color" -> {
-                        val r = args.getOrNull(0)?.toFloatOrNull() ?: 1f
-                        val g = args.getOrNull(1)?.toFloatOrNull() ?: 1f
-                        val b = args.getOrNull(2)?.toFloatOrNull() ?: 1f
+                        val r = args.getOrNull(0)?.toFiniteFloatOrNull() ?: 1f
+                        val g = args.getOrNull(1)?.toFiniteFloatOrNull() ?: 1f
+                        val b = args.getOrNull(2)?.toFiniteFloatOrNull() ?: 1f
                         GlslParam(name, GlslParamType.COLOR, "vec3", listOf(r, g, b), 0f, 1f)
                     }
 
                     "point2d" -> {
-                        val x = args.getOrNull(0)?.toFloatOrNull() ?: 0.5f
-                        val y = args.getOrNull(1)?.toFloatOrNull() ?: 0.5f
+                        val x = args.getOrNull(0)?.toFiniteFloatOrNull() ?: 0.5f
+                        val y = args.getOrNull(1)?.toFiniteFloatOrNull() ?: 0.5f
                         GlslParam(name, GlslParamType.POINT2D, "vec2", listOf(x, y), 0f, 1f)
                     }
 
@@ -429,6 +448,8 @@ object GlslSandboxValidator {
         }
         return out
     }
+
+    private fun String.toFiniteFloatOrNull(): Float? = toFloatOrNull()?.takeIf { it.isFinite() }
 
     private fun findUniformName(
         source: String,
@@ -460,11 +481,17 @@ object GlslSandboxValidator {
     private fun mergeParams(params: List<GlslParam>): List<GlslParam> {
         val seen = LinkedHashMap<String, GlslParam>()
         for (p in params) {
-            val key = p.name + ":" + p.type.name
-            if (!seen.containsKey(key)) seen[key] = p
+            val existing = seen[p.name]
+            // P1-02: dedupe by name; a typed `// @param` wins over a legacy annotation.
+            if (existing == null || (existing.isLegacyAnnotation() && !p.isLegacyAnnotation())) {
+                seen[p.name] = p
+            }
         }
-        return seen.values.toList()
+        return seen.values.map { if (it.min <= it.max) it else it.copy(min = it.max, max = it.min) }
     }
+
+    private fun GlslParam.isLegacyAnnotation(): Boolean =
+        type == GlslParamType.SLIDER || type == GlslParamType.COLOR || type == GlslParamType.POINT2D
 
     // ------------------------------------------------------------------
     // Sanitizing
@@ -517,7 +544,9 @@ object GlslSandboxValidator {
         header.add(CONTRACT_INPUT)
         header.add(CONTRACT_OUTPUT)
         // Injected custom uniforms, skipping any the user already declared.
+        val emitted = HashSet<String>()
         for (p in params) {
+            if (!emitted.add(p.name)) continue
             val declared =
                 Regex(
                     """\buniform\s+(?:highp\s+|mediump\s+|lowp\s+)?""" +
@@ -589,30 +618,75 @@ object GlslSandboxValidator {
     // Loop analysis
     // ------------------------------------------------------------------
 
-    /** Rejects unbounded while/do; caps nested-for product <= 256 & depth <= 2. */
+    private val whileRegex = Regex("""\bwhile\b""")
+    private val doRegex = Regex("""\bdo\b""")
+    private val forHeaderRegex = Regex("""\bfor\s*\(""")
+    private val statementKeywordRegex = Regex("""(for|if|while|switch|do|else)\b""")
+    private val inoutRegex = Regex("""\binout\b""")
+    private val outQualifierRegex = Regex("""\bout\b""")
+    private val outParamTailRegex =
+        Regex("""^out\b\s+(?:(?:highp|mediump|lowp|in|out|inout)\s+)*\w+\s+\w+\s*[,)]""")
+    private val forInitRegex =
+        Regex("""^(?:(?:highp|mediump|lowp)\s+)?int\s+([A-Za-z_]\w*)\s*=\s*(-?\d+)$""")
+    private val forCondRegex = Regex("""^([A-Za-z_]\w*)\s*(<=|>=|<|>)\s*(-?\d+)$""")
+    private val forPostIncrRegex = Regex("""^([A-Za-z_]\w*)\s*(\+\+|--)$""")
+    private val forPreIncrRegex = Regex("""^(\+\+|--)\s*([A-Za-z_]\w*)$""")
+    private val forCompoundRegex = Regex("""^([A-Za-z_]\w*)\s*([+\-])=\s*(\d+)$""")
+    private val forAssignStepRegex = Regex("""^([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)\s*([+\-])\s*(\d+)$""")
+    private val intMin: BigInteger = BigInteger.valueOf(Int.MIN_VALUE.toLong())
+    private val intMax: BigInteger = BigInteger.valueOf(Int.MAX_VALUE.toLong())
+
+    /** Rejects unbounded while/do, mutated counters and inout/out params; caps nesting work & depth. */
     fun analyzeLoops(noComments: String): List<GlslError> {
         val errors = ArrayList<GlslError>()
-        val lines = noComments.lines()
 
-        // Reject unbounded loops.
-        scanLines(noComments) { lineNo, line ->
-            // `while (...) {` as a loop (not do-while tail we also reject anyway)
-            if (Regex("""\bwhile\s*\(""").containsMatchIn(line)) {
-                errors.add(GlslError(lineNo, "unbounded `while` loops are rejected in the GLSL sandbox", line.trim()))
-            }
-            if (Regex("""\bdo\b""").containsMatchIn(line) &&
-                !Regex("""\bwhile\b""").containsMatchIn(line.substringAfter("do"))
-            ) {
-                // `do { ... } while` -> caught by while too; flag `do`.
-                errors.add(GlslError(lineNo, "unbounded `do` loops are rejected in the GLSL sandbox", line.trim()))
-            } else if (Regex("""\bdo\s*\{""").containsMatchIn(line)) {
-                errors.add(GlslError(lineNo, "unbounded `do` loops are rejected in the GLSL sandbox", line.trim()))
-            }
+        // P0-02: full-text scans so multi-line `while\n(true)` / `do ... while\n(true)` cannot hide.
+        for (m in whileRegex.findAll(noComments)) {
+            val lineNo = lineOf(noComments, m.range.first)
+            errors.add(
+                GlslError(
+                    lineNo,
+                    "unbounded `while` loops are rejected in the GLSL sandbox",
+                    lineText(noComments, lineNo),
+                ),
+            )
+        }
+        for (m in doRegex.findAll(noComments)) {
+            val lineNo = lineOf(noComments, m.range.first)
+            errors.add(
+                GlslError(
+                    lineNo,
+                    "unbounded `do` loops are rejected in the GLSL sandbox",
+                    lineText(noComments, lineNo),
+                ),
+            )
         }
 
-        // Find `for` headers and estimate iteration counts + nesting.
-        val forMatches = Regex("""\bfor\s*\(""").findAll(noComments).toList()
+        // P0-01.3: inout/out pass parameters allow mutating a counter by reference.
+        for (m in inoutRegex.findAll(noComments)) {
+            val lineNo = lineOf(noComments, m.range.first)
+            errors.add(
+                GlslError(lineNo, "`inout` parameters are rejected in the GLSL sandbox", lineText(noComments, lineNo)),
+            )
+        }
+        val mainImageRanges = ArrayList<IntRange>()
+        for (m in Regex("""\bvoid\s+mainImage\s*\(""").findAll(noComments)) {
+            val open = noComments.indexOf('(', m.range.first)
+            val close = findMatchingParen(noComments, open)
+            if (close > open) mainImageRanges.add(open..close)
+        }
+        for (m in outQualifierRegex.findAll(noComments)) {
+            val index = m.range.first
+            if (mainImageRanges.any { index in it }) continue
+            val tail = noComments.substring(index, minOf(noComments.length, index + 80))
+            if (!outParamTailRegex.containsMatchIn(tail)) continue
+            val lineNo = lineOf(noComments, index)
+            errors.add(
+                GlslError(lineNo, "`out` parameters are rejected in the GLSL sandbox", lineText(noComments, lineNo)),
+            )
+        }
 
+        // P0-01: parse each `for` header, find its whole body, then build the nesting tree.
         data class ForInfo(
             val line: Int,
             val count: Long?,
@@ -621,64 +695,80 @@ object GlslSandboxValidator {
         )
 
         val infos = ArrayList<ForInfo>()
-        for (m in forMatches) {
+        for (m in forHeaderRegex.findAll(noComments)) {
             val openParen = noComments.indexOf('(', m.range.first)
             val closeParen = findMatchingParen(noComments, openParen)
+            val lineNo = lineOf(noComments, m.range.first)
             if (closeParen < 0) {
                 errors.add(
                     GlslError(
-                        lineOf(noComments, m.range.first),
+                        lineNo,
                         "malformed `for` header",
-                        noComments.substring(
-                            m.range.first,
-                            minOf(
-                                noComments.length,
-                                m.range.first + 40,
-                            ),
-                        ),
+                        noComments.substring(m.range.first, minOf(noComments.length, m.range.first + 40)),
                     ),
                 )
                 continue
             }
             val header = noComments.substring(openParen + 1, closeParen)
-            val lineNo = lineOf(noComments, m.range.first)
-            val count = estimateForCount(header)
-            if (count == null) {
+            val estimate = parseForHeader(header)
+            if (estimate == null) {
                 errors.add(
                     GlslError(lineNo, "unbounded `for` loop; require integer literal bound + step", header.trim()),
                 )
+                continue
             }
-            // Find body braces to compute nesting + product.
-            val bodyStart = skipWhitespace(noComments, closeParen + 1)
-            val bodyEnd =
-                if (bodyStart < noComments.length && noComments[bodyStart] == '{') {
-                    findMatchingBrace(noComments, bodyStart)
-                } else {
-                    // single-statement body
-                    findStatementEnd(noComments, bodyStart)
-                }
-            infos.add(ForInfo(lineNo, count, m.range.first, if (bodyEnd < 0) noComments.length else bodyEnd))
+            // Whole body (recursing through brace-less nested control flow) for nesting + mutation.
+            val bodyEnd = findStatementEnd(noComments, skipWhitespace(noComments, closeParen + 1))
+            val end = if (bodyEnd < 0) noComments.length else bodyEnd
+            val body = noComments.substring(closeParen + 1, (end + 1).coerceAtMost(noComments.length))
+            if (mutatesCounter(body, estimate.varName)) {
+                errors.add(GlslError(lineNo, "loop counter `${estimate.varName}` is mutated inside the loop body", ""))
+            }
+            infos.add(ForInfo(lineNo, estimate.count, m.range.first, end))
         }
 
-        // Nesting depth + product. Simple interval nesting.
-        for (info in infos) {
-            var depth = 1
-            var product = info.count ?: 1L
-            for (other in infos) {
-                if (other === info) continue
-                if (other.startIndex > info.startIndex && other.startIndex < info.endIndex) {
-                    depth++
-                    product *= (other.count ?: 1L)
-                }
+        // P0-01.5: true nesting tree (parent = smallest enclosing interval).
+        val parent = IntArray(infos.size) { -1 }
+        for (i in infos.indices) {
+            var best = -1
+            for (j in infos.indices) {
+                if (i == j) continue
+                val inner = infos[i]
+                val outer = infos[j]
+                val contains = inner.startIndex > outer.startIndex && inner.endIndex <= outer.endIndex
+                val tighter =
+                    best < 0 || outer.startIndex > infos[best].startIndex ||
+                        (outer.startIndex == infos[best].startIndex && outer.endIndex < infos[best].endIndex)
+                if (contains && tighter) best = j
             }
-            if (depth > MAX_LOOP_DEPTH) {
-                errors.add(GlslError(info.line, "nested `for` depth $depth exceeds max $MAX_LOOP_DEPTH", ""))
+            parent[i] = best
+        }
+        val children = List(infos.size) { ArrayList<Int>() }
+        for (i in infos.indices) {
+            if (parent[i] >= 0) children[parent[i]].add(i)
+        }
+        val depth = IntArray(infos.size)
+        val work = LongArray(infos.size)
+        // Children always start after their parent, so descending start order is post-order.
+        for (i in infos.indices.sortedByDescending { infos[it].startIndex }) {
+            var d = 1
+            var childSum = 0L
+            for (c in children[i]) {
+                d = maxOf(d, depth[c] + 1)
+                childSum = minOf(childSum + work[c], MAX_LOOP_ITERATION_PRODUCT + 1)
             }
-            if (info.count != null && product > MAX_LOOP_ITERATION_PRODUCT) {
+            depth[i] = d
+            work[i] = saturatingMul(infos[i].count ?: 1L, maxOf(1L, childSum))
+        }
+        for (i in infos.indices) {
+            if (depth[i] > MAX_LOOP_DEPTH) {
+                errors.add(GlslError(infos[i].line, "nested `for` depth ${depth[i]} exceeds max $MAX_LOOP_DEPTH", ""))
+            }
+            if (work[i] > MAX_LOOP_ITERATION_PRODUCT) {
                 errors.add(
                     GlslError(
-                        info.line,
-                        "nested `for` iteration product $product exceeds max $MAX_LOOP_ITERATION_PRODUCT",
+                        infos[i].line,
+                        "nested `for` iteration product ${work[i]} exceeds max $MAX_LOOP_ITERATION_PRODUCT",
                         "",
                     ),
                 )
@@ -690,89 +780,102 @@ object GlslSandboxValidator {
     }
 
     /** Estimate integer iteration count for a `for` header, or null if unbounded. */
-    fun estimateForCount(header: String): Long? {
+    fun estimateForCount(header: String): Long? = parseForHeader(header)?.count
+
+    private data class ForEstimate(
+        val varName: String,
+        val count: Long,
+    )
+
+    /**
+     * Exact anchored `for` header parse: loop-local `int` init, literal comparison
+     * bound on the same variable, and one of the four allowed step forms.
+     */
+    private fun parseForHeader(header: String): ForEstimate? {
         val parts = splitTopLevel(header, ';')
-        if (parts.size < 3) return null
-        val init = parts[0].trim()
-        val cond = parts[1].trim()
+        if (parts.size != 3) return null
+        val init = forInitRegex.find(parts[0].trim()) ?: return null
+        val varName = init.groupValues[1]
+        val start = init.groupValues[2].toBigIntegerOrNull() ?: return null
+        if (start < intMin || start > intMax) return null
+        val cond = forCondRegex.find(parts[1].trim()) ?: return null
+        if (cond.groupValues[1] != varName) return null
+        val op = cond.groupValues[2]
+        val bound = cond.groupValues[3].toBigIntegerOrNull() ?: return null
+        if (bound < intMin || bound > intMax) return null
         val incr = parts[2].trim()
+        val step: BigInteger =
+            when {
+                forPostIncrRegex.matches(incr) -> {
+                    val m = forPostIncrRegex.find(incr)!!
+                    if (m.groupValues[1] != varName) return null
+                    if (m.groupValues[2] == "++") BigInteger.ONE else BigInteger.ONE.negate()
+                }
 
-        // init: `int i = X` or `i = X`
-        val initMatch = Regex("""(?:int|uint|long)?\s*\w+\s*=\s*(-?\d+)""").find(init)
-        val start = initMatch?.groupValues?.getOrNull(1)?.toLongOrNull() ?: return null
-        val varName =
-            Regex("""\w+\s*=\s*-?\d+""").find(init)?.value?.substringBefore('=')?.trim()?.takeLastWhile {
-                it.isLetterOrDigit() ||
-                    it == '_'
+                forPreIncrRegex.matches(incr) -> {
+                    val m = forPreIncrRegex.find(incr)!!
+                    if (m.groupValues[2] != varName) return null
+                    if (m.groupValues[1] == "++") BigInteger.ONE else BigInteger.ONE.negate()
+                }
+
+                forCompoundRegex.matches(incr) -> {
+                    val m = forCompoundRegex.find(incr)!!
+                    val magnitude = m.groupValues[3].toBigIntegerOrNull() ?: return null
+                    if (m.groupValues[1] != varName || magnitude.signum() == 0) return null
+                    if (m.groupValues[2] == "-") magnitude.negate() else magnitude
+                }
+
+                forAssignStepRegex.matches(incr) -> {
+                    val m = forAssignStepRegex.find(incr)!!
+                    val magnitude = m.groupValues[4].toBigIntegerOrNull() ?: return null
+                    val sameVar = m.groupValues[1] == varName && m.groupValues[2] == varName
+                    if (!sameVar || magnitude.signum() == 0) return null
+                    if (m.groupValues[3] == "-") magnitude.negate() else magnitude
+                }
+
+                else -> {
+                    return null
+                }
             }
-                ?: Regex("""\b(\w+)\s*=""").find(init)?.groupValues?.getOrNull(1)
-                ?: return null
-
-        // cond: `i < N`, `i <= N`, `i > N`, `i >= N`
-        val condMatch = Regex("""(\w+)\s*(<=|>=|<|>)\s*(-?\d+)""").find(cond) ?: return null
-        if (condMatch.groupValues[1] != varName) return null
-        val op = condMatch.groupValues[2]
-        val bound = condMatch.groupValues[3].toLongOrNull() ?: return null
-
-        // incr: `i++`, `++i`, `i--`, `--i`, `i += k`, `i -= k`, `i = i + k`
-        val step: Long
-        val stepMatch = Regex("""(\w+)\s*([+\-])=\s*(\d+)""").find(incr)
-        when {
-            incr.contains("++") -> {
-                step = 1
+        // Overflow-safe iteration math in BigInteger; reject a counter that leaves Int range.
+        val stepAbs = step.abs()
+        val dist =
+            when (op) {
+                "<" -> if (step.signum() <= 0) return null else bound - start
+                "<=" -> if (step.signum() <= 0) return null else bound - start + BigInteger.ONE
+                ">" -> if (step.signum() >= 0) return null else start - bound
+                else -> if (step.signum() >= 0) return null else start - bound + BigInteger.ONE
             }
-
-            incr.contains("--") -> {
-                step = -1
+        val count =
+            if (dist.signum() <= 0) {
+                BigInteger.ZERO
+            } else {
+                (dist + stepAbs - BigInteger.ONE).divide(stepAbs)
             }
-
-            stepMatch != null -> {
-                step =
-                    stepMatch.groupValues[3].toLongOrNull()?.let { if (stepMatch.groupValues[2] == "-") -it else it }
-                        ?: return null
-            }
-
-            Regex("""\w+\s*=\s*\w+\s*\+\s*(\d+)""").find(incr) != null -> {
-                step =
-                    Regex("""\w+\s*=\s*\w+\s*\+\s*(\d+)""").find(incr)!!.groupValues[1].toLongOrNull() ?: return null
-            }
-
-            else -> {
-                return null
-            }
+        if (count.signum() > 0) {
+            val post = if (step.signum() > 0) start + count * stepAbs else start - count * stepAbs
+            if (post < intMin || post > intMax) return null
         }
-        if (step == 0L) return null
+        return ForEstimate(varName, count.toLong())
+    }
 
-        // Iteration count.
-        return when (op) {
-            "<" -> {
-                if (step <= 0) return null
-                val dist = bound - start
-                if (dist <= 0) 0L else ((dist + step - 1) / step)
-            }
+    /** True when the loop body directly mutates [varName] (incl. parenthesized l-values). */
+    private fun mutatesCounter(
+        body: String,
+        varName: String,
+    ): Boolean {
+        val v = Regex.escape(varName)
+        val direct = Regex("""\b$v(?:\s*\))*\s*(?:\+\+|--|(?:<<|>>|[+\-*/%&|^])?=(?!=))""")
+        val prefix = Regex("""(?:\+\+|--)\s*(?:\(\s*)*$v\b""")
+        return direct.containsMatchIn(body) || prefix.containsMatchIn(body)
+    }
 
-            "<=" -> {
-                if (step <= 0) return null
-                val dist = bound - start + 1
-                if (dist <= 0) 0L else ((dist + step - 1) / step)
-            }
-
-            ">" -> {
-                if (step >= 0) return null
-                val dist = start - bound
-                if (dist <= 0) 0L else ((dist + (-step) - 1) / (-step))
-            }
-
-            ">=" -> {
-                if (step >= 0) return null
-                val dist = start - bound + 1
-                if (dist <= 0) 0L else ((dist + (-step) - 1) / (-step))
-            }
-
-            else -> {
-                null
-            }
-        }
+    private fun saturatingMul(
+        a: Long,
+        b: Long,
+    ): Long {
+        if (a <= 0L || b <= 0L) return 0L
+        return if (a > MAX_LOOP_ITERATION_PRODUCT / b) MAX_LOOP_ITERATION_PRODUCT + 1L else a * b
     }
 
     // ------------------------------------------------------------------
@@ -801,6 +904,11 @@ object GlslSandboxValidator {
         }
         return line
     }
+
+    private fun lineText(
+        text: String,
+        lineNo: Int,
+    ): String = text.lines().getOrNull(lineNo - 1)?.trim() ?: ""
 
     private fun findMatchingParen(
         text: String,
@@ -848,13 +956,46 @@ object GlslSandboxValidator {
         return -1
     }
 
+    /**
+     * End index of the statement starting at [start], recursing through brace-less
+     * nested `for`/`if`/`else`/`{ ... }` so an outer loop owns the whole inner chain.
+     */
     private fun findStatementEnd(
         text: String,
         start: Int,
     ): Int {
-        var i = start
-        while (i < text.length && text[i] != ';' && text[i] != '}') i++
-        return if (i < text.length) i else text.length
+        val i = skipWhitespace(text, start)
+        if (i >= text.length) return text.length
+        if (text[i] == '{') {
+            val close = findMatchingBrace(text, i)
+            return if (close < 0) text.length else close
+        }
+        if (text[i] == ';') return i
+        val keyword =
+            statementKeywordRegex
+                .find(text, i)
+                ?.takeIf { it.range.first == i }
+                ?.groupValues
+                ?.get(1)
+        if (keyword == null) {
+            var k = i
+            while (k < text.length && text[k] != ';' && text[k] != '}') k++
+            return k
+        }
+        val j = skipWhitespace(text, i + keyword.length)
+        if (j >= text.length || text[j] != '(') return findStatementEnd(text, j)
+        val close = findMatchingParen(text, j)
+        if (close < 0) return text.length
+        var end = findStatementEnd(text, close + 1)
+        if (keyword == "if") {
+            val afterBranch = if (end < text.length && (text[end] == ';' || text[end] == '}')) end + 1 else end
+            val next = skipWhitespace(text, afterBranch)
+            val isElse =
+                next + 4 <= text.length && text.regionMatches(next, "else", 0, 4) &&
+                    (next + 4 == text.length || !(text[next + 4].isLetterOrDigit() || text[next + 4] == '_'))
+            if (isElse) end = findStatementEnd(text, next + 4)
+        }
+        return end
     }
 
     private fun skipWhitespace(

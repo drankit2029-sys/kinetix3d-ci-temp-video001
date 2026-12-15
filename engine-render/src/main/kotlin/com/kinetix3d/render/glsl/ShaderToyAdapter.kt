@@ -168,14 +168,13 @@ object ShaderToyAdapter {
             prefix.append(UNIFORM_AUDIO_RMS).append('\n')
         }
 
-        // 5. Append fullscreen-quad main. trimEnd (not trim) preserves leading
-        // blank/comment lines so editor lines stay 1-to-1 with adapted lines.
+        // 5. Append fullscreen-quad main unless the shader already defines one.
+        // trimEnd (not trim) preserves leading blank/comment lines so editor lines stay 1-to-1.
+        val hasMain = Regex("""\bvoid\s+main\s*\(""").containsMatchIn(body)
         val adapted =
             prefix.toString() +
                 body.trimEnd() +
-                "\n\n" +
-                APPENDED_MAIN +
-                "\n"
+                (if (hasMain) "\n" else "\n\n" + APPENDED_MAIN + "\n")
 
         return ShaderToyAdaptResult.Ok(
             source = adapted,
@@ -215,7 +214,9 @@ object ShaderToyAdapter {
         text: String,
         index: Int,
     ): String {
-        val i = index.coerceIn(0, text.length)
+        var i = index.coerceIn(0, text.length)
+        // P1-05: an index landing exactly on '\n' belongs to the line before it.
+        if (i > 0 && i < text.length && text[i] == '\n') i--
         val start = text.lastIndexOf('\n', i).let { if (it < 0) 0 else it + 1 }
         val end = text.indexOf('\n', i).let { if (it < 0) text.length else it }
         return text.substring(start, end).trim()
