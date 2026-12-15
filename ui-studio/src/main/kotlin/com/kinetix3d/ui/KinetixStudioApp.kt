@@ -852,6 +852,7 @@ fun KinetixStudioApp(
                 restoredClipId?.let { comp.clips[it] }
                     ?: comp.clips.values.firstOrNull { comp.trackById(it.trackId)?.type == TrackType.VIDEO }
             syncNodeGraphFromClip(nodeGraph, restoredClip?.nodeGraph)
+            holder.resyncSelectionAndTransientState(nodeGraph.nodeStudioGraphState.value)
             nodeGraph.compositeBlendModeState.intValue =
                 restoredClip?.blendMode?.let(BlendModeMapper::toShaderMode) ?: BlendModeMapper.MODE_NORMAL
             resyncGlbAndAiState(restoredClip?.nodeGraph, clearStatusMessages = true)
@@ -1157,17 +1158,26 @@ fun KinetixStudioApp(
     LaunchedEffect(holder.selectedClipIdState.value) {
         val selectedId = holder.selectedClipIdState.value
         if (selectedId == null) {
+            syncNodeGraphFromClip(nodeGraph, null)
+            holder.resyncSelectionAndTransientState(null, clearAllSelections = true)
             resyncGlbAndAiState(null, clearStatusMessages = true)
             return@LaunchedEffect
         }
         val selectedClip = timeline.demoState.activeComposition().clips[selectedId]
         if (selectedClip == null) {
+            syncNodeGraphFromClip(nodeGraph, null)
+            holder.resyncSelectionAndTransientState(null, clearAllSelections = true)
             resyncGlbAndAiState(null, clearStatusMessages = true)
             return@LaunchedEffect
         }
         resyncGlbAndAiState(selectedClip.nodeGraph, clearStatusMessages = true)
-        if (selectedClip.payload is AudioClipPayload) return@LaunchedEffect
+        if (selectedClip.payload is AudioClipPayload) {
+            syncNodeGraphFromClip(nodeGraph, null)
+            holder.resyncSelectionAndTransientState(null, clearAllSelections = true)
+            return@LaunchedEffect
+        }
         syncNodeGraphFromClip(nodeGraph, selectedClip.nodeGraph)
+        holder.resyncSelectionAndTransientState(nodeGraph.nodeStudioGraphState.value, clearAllSelections = true)
         nodeGraph.compositeBlendModeState.intValue = BlendModeMapper.toShaderMode(selectedClip.blendMode)
         runCatching {
             Log.i(
@@ -1197,7 +1207,7 @@ fun KinetixStudioApp(
             block()
         }
     }
-    var portraitInspectorNodeId by remember { mutableStateOf<String?>(null) }
+    var portraitInspectorNodeId by holder.portraitInspectorNodeIdState
     val previewRectHolder = remember { mutableStateOf<IntArray?>(null) }
 
     // P0-C deep-link preset import: warm onNewIntent emissions always collect
@@ -1669,6 +1679,7 @@ fun KinetixStudioApp(
                                                 selectedNodeId = selectedNodeStudioId,
                                                 layoutMode = studioLayoutMode,
                                                 pipPreview = null,
+                                                pluginRegistry = nodeGraph.pluginRegistry,
                                                 onRequestAddNode = { _worldPos ->
                                                     holder.showOperatorSearchState.value = true
                                                 },
@@ -1715,6 +1726,9 @@ fun KinetixStudioApp(
                                                 onDeleteNode = { id ->
                                                     guardNodeStudioMutation {
                                                         nodeGraph.deleteNodeRewiring(effectiveNodeGraph, id)
+                                                        holder.resyncSelectionAndTransientState(
+                                                            nodeGraph.nodeStudioGraphState.value,
+                                                        )
                                                         if (portraitInspectorNodeId == id) {
                                                             portraitInspectorNodeId = null
                                                         }

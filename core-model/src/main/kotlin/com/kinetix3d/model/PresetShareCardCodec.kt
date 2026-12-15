@@ -281,6 +281,7 @@ object NodeBreakdownFormatter {
         title: String = "",
         creatorHandle: String? = null,
         remixedFrom: String? = null,
+        registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
     ): String {
         val lines = mutableListOf<String>()
         val safeTitle = title.trim().ifEmpty { "Untitled" }
@@ -311,7 +312,7 @@ object NodeBreakdownFormatter {
 
         if (nodes.isNotEmpty()) lines += ""
         nodes.forEachIndexed { index, node ->
-            val displayName = KinetixOperatorCatalog.byId(node.schemaId)?.displayName ?: node.schemaId
+            val displayName = registry.byId(node.schemaId)?.displayName ?: node.schemaId
             lines += "${index + 1}. $displayName"
             node.params.toSortedMap().forEach { (key, value) ->
                 lines += "   $key=${formatFloatUs(value)}"

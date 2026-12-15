@@ -29,6 +29,7 @@ import com.kinetix3d.model.CopiedCurve
 import com.kinetix3d.model.CopiedFxStack
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.ProjectState
+import com.kinetix3d.model.TransientOverrideMap
 import com.kinetix3d.render.KinetixRenderView
 import com.kinetix3d.render.RenderStats
 import com.kinetix3d.ui.AxisLock
@@ -106,6 +107,9 @@ class StudioStateHolder(
     val showTrackpadSheetState = mutableStateOf(false)
     val graphEditorModeState = mutableStateOf(GraphEditorMode.VALUE)
     val selectedCurveParamState = mutableStateOf<CurveParamTarget?>(null)
+
+    /** Portrait inspector sheet target node (owned here so clip switches can prune it). */
+    val portraitInspectorNodeIdState = mutableStateOf<String?>(null)
 
     // ---- Modals / focus flags ----
     val showSettingsState = mutableStateOf(false)
@@ -282,6 +286,34 @@ class StudioStateHolder(
             timeline.updateClipNodeGraph(clipId, updated, label)
         }
         return updated
+    }
+
+    /**
+     * Clears transient drag overrides and prunes dangling node/compare/curve/pen/
+     * portrait-inspector selections whenever the active clip changes, is deselected, or
+     * is restored by Undo/Redo.
+     */
+    fun resyncSelectionAndTransientState(
+        activeGraph: NodeGraph?,
+        clearAllSelections: Boolean = false,
+    ) {
+        nodeGraph.transientMutationManager.clearAll()
+        renderViewState.value?.setTransientOverrides(TransientOverrideMap.EMPTY)
+        nodeGraph.glslCompileErrorState.value = null
+        val validNodeIds = if (clearAllSelections) emptySet() else activeGraph?.nodes?.keys.orEmpty()
+        if (clearAllSelections || nodeGraph.selectedNodeStudioIdState.value !in validNodeIds) {
+            nodeGraph.selectedNodeStudioIdState.value = null
+        }
+        if (clearAllSelections || compareNodeIdState.value !in validNodeIds) {
+            compareNodeIdState.value = null
+        }
+        if (clearAllSelections || selectedCurveParamState.value?.nodeId !in validNodeIds) {
+            selectedCurveParamState.value = null
+        }
+        if (clearAllSelections || portraitInspectorNodeIdState.value !in validNodeIds) {
+            portraitInspectorNodeIdState.value = null
+        }
+        selectedPenVertexIndexState.value = null
     }
 
     fun launchBeatDetection(

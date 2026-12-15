@@ -27,6 +27,7 @@ import com.kinetix3d.ui.GlslRecipeUi
 import com.kinetix3d.ui.GlslValidationUi
 import com.kinetix3d.ui.LiveGlslEditorSheet
 import com.kinetix3d.ui.StudioLayoutMode
+import com.kinetix3d.ui.clipLocalTimeUsFor
 import com.kinetix3d.ui.resolveFxTargetClipId
 import com.kinetix3d.ui.state.NodeGraphCoordinator
 import com.kinetix3d.ui.state.StudioStateHolder
@@ -83,11 +84,16 @@ internal fun upsertGlslParamChannels(
     source: String,
     name: String,
     values: FloatArray,
+    playheadUs: Long? = null,
 ): NodeGraph {
     val withNode = upsertGlslSandbox(graph, source)
     val node = withNode.nodes.values.firstOrNull { it.schemaId == Stage3DAndSimSchemas.GLSL_SANDBOX_ID } ?: return graph
-    var params = node.params
-    glslParamChannels(name, values).forEach { (key, channel) -> params = params.putting(key, channel) }
+    val params =
+        NodeGraphCoordinator.mergeParamsPreservingAutomation(
+            currentParams = node.params,
+            params = glslParamChannels(name, values),
+            playheadUs = playheadUs,
+        )
     return withNode.copy(nodes = withNode.nodes.putting(node.nodeId, node.copy(params = params)))
 }
 
@@ -184,7 +190,13 @@ internal fun GlslEditorHost(
                     holder.postStatusBanner("Fix GLSL errors before applying")
                 } else {
                     holder.commitClipNodeGraph(targetClipId, effectiveNodeGraph, "GLSL param updated") { base ->
-                        upsertGlslParamChannels(base, nodeGraph.glslDraftState.value, name, values)
+                        upsertGlslParamChannels(
+                            graph = base,
+                            source = nodeGraph.glslDraftState.value,
+                            name = name,
+                            values = values,
+                            playheadUs = clipLocalTimeUsFor(holder, targetClipId.orEmpty()),
+                        )
                     }
                     nodeGraph.transientMutationManager.clearAll()
                     holder.renderViewState.value?.setTransientOverrides(TransientOverrideMap.EMPTY)

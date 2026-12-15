@@ -108,8 +108,9 @@ object NodeGraphTopologyHelper {
         newNodeId: String,
         anchorNodeId: String? = null,
         densityPx: Float = DEFAULT_WORLD_DENSITY_PX,
+        registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
     ): NodeGraph {
-        val schema = KinetixOperatorCatalog.byId(schemaId) ?: return graph
+        val schema = registry.byId(schemaId) ?: return graph
         if (newNodeId in graph.nodes) return graph
         val resolvedMode = modeId ?: schema.modes.firstOrNull()?.modeId
         val primaryIn = primaryInSocket(schema)
@@ -143,7 +144,7 @@ object NodeGraphTopologyHelper {
                 downstream = WireEnd(d.nodeId, socket)
             } else if (NodeSchemaIds.GROUP_OUTPUT in graph.nodes) {
                 val anchorOut =
-                    primaryOutSocket(KinetixOperatorCatalog.byId(graph.nodes.getValue(anchorNodeId).schemaId))
+                    primaryOutSocket(registry.byId(graph.nodes.getValue(anchorNodeId).schemaId))
                 upstream = WireEnd(anchorNodeId, anchorOut)
                 downstream = WireEnd(NodeSchemaIds.GROUP_OUTPUT, "clipSource")
             }
@@ -240,13 +241,14 @@ object NodeGraphTopologyHelper {
         toSocket: String,
         nodeId: String,
         newPosition: Vec2? = null,
+        registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
     ): NodeGraph {
         val target = graph.nodes[toNodeId] ?: return graph
         val spliced = graph.nodes[nodeId] ?: return graph
         if (nodeId == toNodeId || nodeId == NodeSchemaIds.GROUP_INPUT || nodeId == NodeSchemaIds.GROUP_OUTPUT) {
             return graph
         }
-        val schema = KinetixOperatorCatalog.byId(spliced.schemaId)
+        val schema = registry.byId(spliced.schemaId)
         val primaryIn = primaryInSocket(schema)
         val existingUpstream = target.inputs[toSocket]
         var splicedInputs = spliced.inputs
@@ -321,6 +323,7 @@ object NodeGraphTopologyHelper {
         graph: NodeGraph,
         nodeId: String,
         delta: Int,
+        registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
     ): NodeGraph {
         if (delta != 1 && delta != -1) return graph
         val chain = orderedEffectChain(graph)
@@ -334,7 +337,7 @@ object NodeGraphTopologyHelper {
         // Both must sit on the primary linear clipSource chain: second consumes first.
         val link = second.inputs["clipSource"] as? NodeInput.FromNode ?: return graph
         if (link.nodeId != first.nodeId) return graph
-        val firstSchema = KinetixOperatorCatalog.byId(first.schemaId)
+        val firstSchema = registry.byId(first.schemaId)
         val prevInput = first.inputs["clipSource"]
         var nodes = graph.nodes
         // second takes first's old upstream (or loses the wire)

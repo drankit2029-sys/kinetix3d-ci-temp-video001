@@ -9,6 +9,7 @@ package com.kinetix3d.render
 
 import com.kinetix3d.evaluator.DagExpressionContext
 import com.kinetix3d.model.DeviceCapabilityProfile
+import com.kinetix3d.model.KinetixPluginRegistry
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeSchemaIds
 import com.kinetix3d.model.PolygonShape
@@ -113,6 +114,9 @@ class NodePassContext {
     var audioHigh: Float = 0f
     var audioRms: Float = 0f
 
+    /** Registry used for schema-aware parameter defaults; overridden by the executor. */
+    var pluginRegistry: KinetixPluginRegistry = KinetixPluginRegistry.default
+
     /** Single reusable expression context; audio bands are synced in [param]/[paramY]. */
     val expressionContext: DagExpressionContext = DagExpressionContext()
     var clipTransform: TransformBlock = TransformBlock()
@@ -145,6 +149,8 @@ class NodePassContext {
             clipLocalPtsUs,
             overrides,
             expressionContext,
+            registry = pluginRegistry,
+            clampToSchema = true,
         )
     }
 
@@ -163,6 +169,8 @@ class NodePassContext {
             clipLocalPtsUs,
             overrides,
             expressionContext,
+            registry = pluginRegistry,
+            clampToSchema = true,
         )
     }
 
@@ -187,6 +195,10 @@ class NodePassRegistry(
 
     /** Every registered schema ID. */
     val schemaIds: Set<String> get() = dispatch.keys
+
+    /** Returns a new immutable [NodePassRegistry] combining existing handlers with [extra]. */
+    fun withHandlers(extra: Map<String, NodePassHandler>): NodePassRegistry =
+        if (extra.isEmpty()) this else NodePassRegistry(dispatch + extra)
 
     fun handlerFor(schemaId: String): NodePassHandler? = dispatch[schemaId]
 

@@ -553,13 +553,17 @@ internal class DagFxPassHandlers(
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
         val tfMode = ctx.pass.modeId ?: "echo"
         if (tfMode == "datamosh") {
+            // Legacy compatibility shim: datamosh is canonically owned by kinetix.glitch
+            // in the catalog; old kinetix.time-fx documents keep rendering through the
+            // same kernel with bounded parameters.
+            val (intensity, seed) = resolveLegacyDatamoshParams(ctx)
             colorAndTime.renderDatamosh(
                 inputTexture = ctx.currentTexture,
                 outputFramebuffer = out.framebufferId,
                 width = ctx.roiWidth,
                 height = ctx.roiHeight,
-                intensity = ctx.param(ctx.pass.nodeId, "intensity", 0.5f),
-                seed = ctx.param(ctx.pass.nodeId, "seed", 0f),
+                intensity = intensity,
+                seed = seed,
             )
         } else {
             colorAndTime.renderTimeFx(
@@ -681,6 +685,13 @@ internal class DagFxPassHandlers(
 
     companion object {
         internal val IDENTITY_MAT3 = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+
+        /** Bounded legacy datamosh params shared by kinetix.time-fx documents. */
+        internal fun resolveLegacyDatamoshParams(ctx: NodePassContext): Pair<Float, Float> {
+            val intensity = ctx.param(ctx.pass.nodeId, "intensity", 0.5f).coerceIn(0f, 1f)
+            val seed = ctx.param(ctx.pass.nodeId, "seed", 0f).coerceIn(0f, 9999f)
+            return intensity to seed
+        }
 
         internal fun glowMode(modeId: String?): BlurAndGlowKernels.GlowMode =
             when (modeId) {

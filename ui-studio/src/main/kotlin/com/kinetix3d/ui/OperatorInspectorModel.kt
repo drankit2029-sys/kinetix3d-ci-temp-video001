@@ -119,36 +119,38 @@ object OperatorInspectorModel {
         value: Float,
         unit: UnitType?,
         isInt: Boolean = false,
-    ): String =
-        when (unit) {
+    ): String {
+        val safe = if (value.isFinite()) value else 0f
+        return when (unit) {
             UnitType.COMP_HEIGHT_NORM -> {
-                String.format(Locale.US, "%.1f%%", value * 100f)
+                String.format(Locale.US, "%.1f%%", safe * 100f)
             }
 
             UnitType.DEGREES -> {
-                String.format(Locale.US, "%.1f°", value)
+                String.format(Locale.US, "%.1f°", safe)
             }
 
             UnitType.SECONDS -> {
-                String.format(Locale.US, "%.2fs", value)
+                String.format(Locale.US, "%.2fs", safe)
             }
 
             UnitType.HERTZ -> {
-                String.format(Locale.US, "%.1fHz", value)
+                String.format(Locale.US, "%.1fHz", safe)
             }
 
             UnitType.STOPS -> {
-                String.format(Locale.US, "%+.2fEV", value)
+                String.format(Locale.US, "%+.2fEV", safe)
             }
 
             null -> {
                 if (isInt) {
-                    "${value.roundToInt()}"
+                    "${safe.roundToInt()}"
                 } else {
-                    String.format(Locale.US, "%.2f", value)
+                    String.format(Locale.US, "%.2f", safe)
                 }
             }
         }
+    }
 
     /** Human labels for enum-backed IntParams; null when the param is a plain slider. */
     fun discreteValueLabelsFor(
@@ -288,8 +290,8 @@ object OperatorInspectorModel {
             is ParamSpec.FloatParam -> spec.min
             is ParamSpec.IntParam -> spec.min.toFloat()
             is ParamSpec.BoolParam -> 0f
-            is ParamSpec.Vec2Param -> spec.defaultX
-            is ParamSpec.Vec3Param -> spec.defaultX
+            is ParamSpec.Vec2Param -> minOf(spec.defaultX, spec.defaultY) - 1f
+            is ParamSpec.Vec3Param -> minOf(spec.defaultX, spec.defaultY, spec.defaultZ) - 1f
             is ParamSpec.Color4fParam -> 0f
             is ParamSpec.QuaternionParam -> -180f
             is ParamSpec.SplineVerticesParam -> 0f
@@ -300,8 +302,8 @@ object OperatorInspectorModel {
             is ParamSpec.FloatParam -> spec.max
             is ParamSpec.IntParam -> spec.max.toFloat()
             is ParamSpec.BoolParam -> 1f
-            is ParamSpec.Vec2Param -> spec.defaultY
-            is ParamSpec.Vec3Param -> spec.defaultY
+            is ParamSpec.Vec2Param -> maxOf(spec.defaultX, spec.defaultY) + 1f
+            is ParamSpec.Vec3Param -> maxOf(spec.defaultX, spec.defaultY, spec.defaultZ) + 1f
             is ParamSpec.Color4fParam -> 1f
             is ParamSpec.QuaternionParam -> 180f
             is ParamSpec.SplineVerticesParam -> 1f
