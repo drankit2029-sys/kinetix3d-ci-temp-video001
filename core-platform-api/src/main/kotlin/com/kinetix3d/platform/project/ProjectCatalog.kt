@@ -45,6 +45,7 @@ class ProjectCatalog(
         projectId: String,
         state: ProjectState,
     ): ProjectSummary {
+        validateProjectId(projectId)
         directory.mkdirs()
         val file = File(directory, "$projectId.kproj")
         val tmp = File(directory, "$projectId.kproj.tmp")
@@ -79,14 +80,7 @@ class ProjectCatalog(
                 StandardCopyOption.REPLACE_EXISTING,
             )
         } catch (_: AtomicMoveNotSupportedException) {
-            try {
-                Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: Throwable) {
-                if (target.exists() && !target.delete()) {
-                    error("Failed to replace ${target.name}")
-                }
-                check(source.renameTo(target)) { "Failed to publish ${target.name}" }
-            }
+            replaceWithBackup(source, target)
         }
     }
 }

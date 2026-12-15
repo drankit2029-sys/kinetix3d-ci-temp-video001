@@ -18,6 +18,8 @@
 package com.kinetix3d.platform.ops
 
 import com.kinetix3d.model.RemoteKillSwitchConfig
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.security.KeyFactory
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
@@ -79,7 +81,7 @@ class RemoteConfigVerifier(
             return VerifyResult.Rejected("config exceeds $MAX_CONFIG_BYTES bytes")
         }
         val text =
-            runCatching { rawBytes.toString(Charsets.UTF_8) }.getOrNull()
+            decodeStrictUtf8(rawBytes)
                 ?: return VerifyResult.Rejected("config is not valid UTF-8")
         val envelope =
             runCatching { StrictJson.parseObject(text) }.getOrNull()
@@ -112,10 +114,12 @@ class RemoteConfigVerifier(
             }.getOrDefault(false)
         if (!signatureOk) return VerifyResult.Rejected("signature mismatch")
 
-        val payloadText =
-            runCatching { Base64.getDecoder().decode(payloadB64).toString(Charsets.UTF_8) }
-                .getOrNull()
+        val payloadBytes =
+            runCatching { Base64.getDecoder().decode(payloadB64) }.getOrNull()
                 ?: return VerifyResult.Rejected("payloadB64 is not valid Base64")
+        val payloadText =
+            decodeStrictUtf8(payloadBytes)
+                ?: return VerifyResult.Rejected("payload is not valid UTF-8")
         val payload =
             runCatching { StrictJson.parseObject(payloadText) }.getOrNull()
                 ?: return VerifyResult.Rejected("invalid payload JSON")
@@ -181,13 +185,10 @@ class RemoteConfigVerifier(
                 }
             }
 
-        fun long(
-            key: String,
-            default: Long,
-        ): Long =
+        fun long(key: String): Long =
             when (val value = payload[key]) {
                 null -> {
-                    default
+                    throw IllegalArgumentException("field $key is required")
                 }
 
                 is StrictJson.JsonNumber -> {
@@ -200,18 +201,49 @@ class RemoteConfigVerifier(
                 }
             }
 
+        val expiresAtEpochSec = long("expiresAtEpochSec")
+        if (expiresAtEpochSec <= 0L) {
+            throw IllegalArgumentException("field expiresAtEpochSec must be positive")
+        }
+        val maxHwDecodersOverride = nullableInt("maxHwDecodersOverride")
+        if (maxHwDecodersOverride != null && maxHwDecodersOverride < 1) {
+            throw IllegalArgumentException("field maxHwDecodersOverride must be >= 1")
+        }
+        val configVersion = int("configVersion", 0)
+        if (configVersion < 0) {
+            throw IllegalArgumentException("field configVersion must be >= 0")
+        }
+        val minSupportedVersionCode = int("minSupportedVersionCode", 1)
+        if (minSupportedVersionCode < 1) {
+            throw IllegalArgumentException("field minSupportedVersionCode must be >= 1")
+        }
+
         return RemoteKillSwitchConfig(
-            configVersion = int("configVersion", 0),
-            expiresAtEpochSec = long("expiresAtEpochSec", Long.MAX_VALUE),
+            configVersion = configVersion,
+            expiresAtEpochSec = expiresAtEpochSec,
             disableFilament3d = bool("disableFilament3d", false),
             disableGlslSandbox = bool("disableGlslSandbox", false),
             disableProxyWorker = bool("disableProxyWorker", false),
             disableHdrToneMap = bool("disableHdrToneMap", false),
             disableEgl15Sync = bool("disableEgl15Sync", false),
-            maxHwDecodersOverride = nullableInt("maxHwDecodersOverride"),
-            minSupportedVersionCode = int("minSupportedVersionCode", 1),
+            maxHwDecodersOverride = maxHwDecodersOverride,
+            minSupportedVersionCode = minSupportedVersionCode,
         )
     }
+
+    /**
+     * Strict UTF-8 decode: malformed/unmappable byte sequences are rejected
+     * instead of being silently replaced with U+FFFD.
+     */
+    private fun decodeStrictUtf8(bytes: ByteArray): String? =
+        runCatching {
+            Charsets.UTF_8
+                .newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString()
+        }.getOrNull()
 
     private companion object {
         val ENVELOPE_KEYS = setOf("keyId", "signatureB64", "payloadB64")

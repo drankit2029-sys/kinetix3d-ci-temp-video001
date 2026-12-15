@@ -37,52 +37,73 @@ object ExportUriHelper {
     fun isFileUri(uriString: String): Boolean = uriString.trim().startsWith("file:", ignoreCase = true)
 
     /**
+     * Pure share-URI decision used by [resolveShareableUri]: non-file URIs pass
+     * through unchanged, file:// URIs must be wrapped by [wrapFile] and yield
+     * null when wrapping fails — a raw file:// URI is never shareable on API 24+.
+     */
+    fun resolveShareableUriString(
+        rawUri: String,
+        wrapFile: (File) -> String?,
+    ): String? {
+        if (!isFileUri(rawUri)) return rawUri
+        val path = rawUri.trim().substringAfter(':', "").removePrefix("//")
+        if (path.isBlank()) return null
+        return wrapFile(File(path))
+    }
+
+    /**
      * Passes content:// URIs through unchanged and wraps file:// URIs with the
-     * app FileProvider, falling back to the raw URI when wrapping is impossible.
+     * app FileProvider. Returns null when wrapping is impossible so callers can
+     * never expose a raw file:// URI (FileUriExposedException on API 24+).
      */
     fun resolveShareableUri(
         context: Context,
         rawUri: String,
-    ): Uri {
-        val uri = Uri.parse(rawUri)
-        if (!isFileUri(rawUri)) return uri
-        val file = uri.path?.takeIf { it.isNotBlank() }?.let(::File) ?: return uri
-        return runCatching {
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        }.getOrDefault(uri)
-    }
+    ): Uri? =
+        resolveShareableUriString(rawUri) { file ->
+            runCatching {
+                FileProvider
+                    .getUriForFile(context, "${context.packageName}.fileprovider", file)
+                    .toString()
+            }.getOrNull()
+        }?.let(Uri::parse)
 
     /**
-     * Resolve the real MIME type: ContentResolver.getType first (extensionless
-     * MediaStore URIs), falling back to path inference (TASK-P0D §3.5).
+     * Resolve the real MIME type: ContentResolver.getType on the resolved
+     * content:// URI first (extensionless MediaStore URIs), falling back to
+     * path inference (TASK-P0D §3.5).
      */
     fun resolveMimeType(
         context: Context,
         rawUri: String,
+        resolvedUri: Uri? = null,
     ): String {
+        val queryUri = resolvedUri ?: runCatching { Uri.parse(rawUri) }.getOrNull()
         val resolved =
-            runCatching { context.contentResolver.getType(Uri.parse(rawUri)) }.getOrNull()
-        return resolved?.takeIf { it.isNotBlank() } ?: inferMimeType(rawUri)
+            queryUri?.let { uri -> runCatching { context.contentResolver.getType(uri) }.getOrNull() }
+        return resolved?.takeIf { it.isNotBlank() } ?: inferMimeType(resolvedUri?.toString() ?: rawUri)
     }
 
-    /** ACTION_VIEW intent with an explicit MIME type and read grant. */
+    /** ACTION_VIEW intent with an explicit MIME type and read grant; null when the URI is unshareable. */
     fun buildViewIntent(
         context: Context,
         rawUri: String,
-    ): Intent =
-        Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(resolveShareableUri(context, rawUri), resolveMimeType(context, rawUri))
+    ): Intent? {
+        val uri = resolveShareableUri(context, rawUri) ?: return null
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, resolveMimeType(context, rawUri, uri))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+    }
 
     /** ACTION_SEND intent with an explicit MIME type, stream extra, ClipData and read grant. */
     fun buildShareIntent(
         context: Context,
         rawUri: String,
-    ): Intent {
-        val uri = resolveShareableUri(context, rawUri)
+    ): Intent? {
+        val uri = resolveShareableUri(context, rawUri) ?: return null
         return Intent(Intent.ACTION_SEND).apply {
-            type = resolveMimeType(context, rawUri)
+            type = resolveMimeType(context, rawUri, uri)
             putExtra(Intent.EXTRA_STREAM, uri)
             clipData = ClipData.newRawUri(null, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
