@@ -6,7 +6,7 @@
  * weight w_i in [0, 1] per unit from selectorStart / selectorEnd / selectorOffset,
  * ramp/ease, and staggerMode:
  *   0 = FORWARD  (reading-order stagger)
- *   1 = RANDOM   (deterministic seeded hash stagger)
+ *   1 = RANDOM   (deterministic seeded hash stagger, O(N log N) rank precompute)
  *   2 = INDEX    (raw index stagger)
  */
 
@@ -102,7 +102,8 @@ object TextRangeSelector {
 
     /**
      * Weight w_i in [0,1] for unit [index] of [count].
-     * Empty/single-unit inputs are safe (single unit is fully weighted when inside range).
+     * Non-finite selector inputs are sanitized; a single unit is evaluated at
+     * position 0.5 against [selectorStart, selectorEnd] (+ ramp).
      */
     fun weight(
         index: Int,
@@ -115,49 +116,70 @@ object TextRangeSelector {
         rampWidth: Float = 0f,
     ): Float {
         if (count <= 0) return 1f
-        if (count == 1) {
-            // single unit: inside range -> 1 else 0; range always spans it when start<=end typical
-            return 1f
-        }
-        val n = count.toFloat()
-        val pos =
-            when (staggerMode) {
-                STAGGER_RANDOM -> seededStaggerPosition(index, count, seed)
-                STAGGER_INDEX -> index.toFloat() / n
-                else -> index.toFloat() / (n - 1f) // FORWARD reading order
-            }.coerceIn(0f, 1f)
+        val ranks = if (staggerMode == STAGGER_RANDOM) randomRanks(count, seed) else null
+        return weightAt(
+            index = index,
+            count = count,
+            selectorStart = finiteOr(selectorStart, 0f),
+            selectorEnd = finiteOr(selectorEnd, 1f),
+            selectorOffset = finiteOr(selectorOffset, 0f),
+            staggerMode = staggerMode,
+            rampWidth = finiteOr(rampWidth, 0f),
+            ranks = ranks,
+        )
+    }
 
+    private fun weightAt(
+        index: Int,
+        count: Int,
+        selectorStart: Float,
+        selectorEnd: Float,
+        selectorOffset: Float,
+        staggerMode: Int,
+        rampWidth: Float,
+        ranks: IntArray?,
+    ): Float {
         val s = selectorStart + selectorOffset
         val e = selectorEnd + selectorOffset
         val lo = min(s, e)
         val hi = max(s, e)
-        val width = hi - lo
         val rw = max(rampWidth, 1e-6f)
+        if (count == 1) {
+            // Single unit: evaluate its midpoint against the shifted range.
+            return rangeWeight(0.5f, lo, hi, rw)
+        }
+        val n = count.toFloat()
+        val pos =
+            when (staggerMode) {
+                STAGGER_RANDOM -> (ranks?.getOrNull(index) ?: 0).toFloat() / (n - 1f)
+                STAGGER_INDEX -> index.toFloat() / n
+                else -> index.toFloat() / (n - 1f) // FORWARD reading order
+            }.coerceIn(0f, 1f)
+        return rangeWeight(pos, lo, hi, rw)
+    }
 
+    /** Smooth ramp weight for a normalized [pos] inside/outside [lo, hi] with ramp [rw]. */
+    private fun rangeWeight(
+        pos: Float,
+        lo: Float,
+        hi: Float,
+        rw: Float,
+    ): Float {
+        val width = hi - lo
         if (width <= 1e-6f) {
             // hard step at a single point
             return if (pos >= lo - 1e-6f && pos <= hi + 1e-6f) 1f else 0f
         }
-
         // ramp/ease: smoothstep inside [lo-rw, hi+rw]
         val t =
             when {
                 pos <= lo - rw -> 0f
-
                 pos >= hi + rw -> 0f
-
                 pos < lo -> (pos - (lo - rw)) / rw
-
-                // rising edge
                 pos > hi -> ((hi + rw) - pos) / rw
-
-                // falling edge
                 else -> 1f
             }.coerceIn(0f, 1f)
-        // smoothstep easing on edges
-        val eased = smoothstep(t)
-        // interior fully weighted; scale by normalized inside range when range < 1
-        return eased.coerceIn(0f, 1f)
+        return smoothstep(t)
     }
 
     /** Per-unit weights for [text] split by [mode]. */
@@ -174,8 +196,13 @@ object TextRangeSelector {
         val units = splitUnits(text, mode)
         if (units.isEmpty()) return emptyList()
         val n = units.size
+        val ranks = if (staggerMode == STAGGER_RANDOM) randomRanks(n, seed) else null
+        val s = finiteOr(selectorStart, 0f)
+        val e = finiteOr(selectorEnd, 1f)
+        val off = finiteOr(selectorOffset, 0f)
+        val rw = finiteOr(rampWidth, 0f)
         return units.indices.map { i ->
-            weight(i, n, selectorStart, selectorEnd, selectorOffset, staggerMode, seed, rampWidth)
+            weightAt(i, n, s, e, off, staggerMode, rw, ranks)
         }
     }
 
@@ -230,12 +257,18 @@ object TextRangeSelector {
         val units = splitUnits(text, mode)
         val n = units.size
         if (n == 0) return emptyList()
+        val ranks = if (staggerMode == STAGGER_RANDOM) randomRanks(n, seed) else null
+        val s = finiteOr(selectorStart, 0f)
+        val e = finiteOr(selectorEnd, 1f)
+        val off = finiteOr(selectorOffset, 0f)
+        val rw = finiteOr(rampWidth, 0f)
         val unitWeights =
             units.indices.map { i ->
-                weight(i, n, selectorStart, selectorEnd, selectorOffset, staggerMode, seed, rampWidth)
+                weightAt(i, n, s, e, off, staggerMode, rw, ranks)
             }
-        // map each character index to its unit's weight
-        val perChar = FloatArray(text.length) { 1f }
+        // Map each character index to its unit's weight; characters outside any
+        // unit (e.g. spaces in WORD mode) stay at 0.
+        val perChar = FloatArray(text.length) { 0f }
         for ((ui, u) in units.withIndex()) {
             val w = unitWeights[ui]
             for (c in u.start until u.end) perChar[c] = w
@@ -268,6 +301,21 @@ object TextRangeSelector {
 
     // ---- deterministic seeded hash stagger ----
 
+    /**
+     * Inverse permutation of the deterministic hash order: `ranks[i]` is the
+     * position of unit [i] in the shuffle. Computed once in O(N log N).
+     */
+    internal fun randomRanks(
+        count: Int,
+        seed: Int,
+    ): IntArray {
+        if (count <= 0) return IntArray(0)
+        val order = IntArray(count) { it }.sortedBy { hash01(seed, it) }
+        val inv = IntArray(count)
+        order.forEachIndexed { rank, idx -> inv[idx] = rank }
+        return inv
+    }
+
     /** Stagger position in [0,1] for [index], deterministically shuffled by [seed]. */
     fun seededStaggerPosition(
         index: Int,
@@ -275,11 +323,8 @@ object TextRangeSelector {
         seed: Int,
     ): Float {
         if (count <= 1) return 0.5f
-        // rank by deterministic hash -> reproducible permutation
-        val ranks = IntArray(count) { it }
-        // stable sort by hash(seed, i)
-        val order = ranks.sortedBy { hash01(seed, it) }
-        val rank = order.indexOf(index)
+        val ranks = randomRanks(count, seed)
+        val rank = ranks.getOrElse(index.coerceIn(0, count - 1)) { 0 }
         return rank.toFloat() / (count - 1f)
     }
 
@@ -297,6 +342,11 @@ object TextRangeSelector {
         // map to [0,1)
         return ((h.toLong() and 0xFFFFFFFFL).toFloat() / 4294967296.0f).coerceIn(0f, 0.9999999f)
     }
+
+    private fun finiteOr(
+        value: Float,
+        fallback: Float,
+    ): Float = if (value.isFinite()) value else fallback
 
     private fun smoothstep(t: Float): Float {
         val x = t.coerceIn(0f, 1f)

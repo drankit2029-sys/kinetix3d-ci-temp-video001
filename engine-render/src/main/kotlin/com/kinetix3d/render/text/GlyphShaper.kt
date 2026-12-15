@@ -6,6 +6,7 @@
  *   android.graphics.text.TextRunShaper.shapeTextRun(...) and Canvas.drawGlyphs(...)
  *   are isolated inside @RequiresApi(Build.VERSION_CODES.S) helper methods, only
  *   reached when `if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)`.
+ *   Mixed-script runs are drawn as contiguous per-font runs (Latin + emoji + CJK).
  *
  * API 26-30 fallback:
  *   segment grapheme clusters with java.text.BreakIterator.getCharacterInstance()
@@ -38,6 +39,30 @@ data class GraphemeCluster(
     val start: Int,
     val end: Int,
 )
+
+/**
+ * Split `0 until count` into contiguous runs of equal `fontAt(i)` values.
+ * Pure JVM: used by drawGlyphsApi31 to batch per-font drawGlyphs calls.
+ */
+internal fun <T> groupFontRuns(
+    count: Int,
+    fontAt: (Int) -> T,
+): List<IntRange> {
+    if (count <= 0) return emptyList()
+    val runs = ArrayList<IntRange>()
+    var start = 0
+    var currentFont = fontAt(0)
+    for (i in 1 until count) {
+        val f = fontAt(i)
+        if (f != currentFont) {
+            runs += start until i
+            start = i
+            currentFont = f
+        }
+    }
+    runs += start until count
+    return runs
+}
 
 /** Shapes text runs into glyphs/clusters and rasterizes clusters into a Canvas. */
 interface GlyphShaper {
@@ -89,11 +114,16 @@ class AndroidGlyphShaper(
     ): Boolean {
         if (text.isEmpty()) return false
         val effectiveTypeface = typeface
+        val prevTypeface = paint.typeface
         if (effectiveTypeface != null) paint.typeface = effectiveTypeface
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            rasterizeApi31(canvas, text, paint, x, y, isRtl)
-        } else {
-            rasterizeFallback(canvas, text, paint, x, y, isRtl)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                rasterizeApi31(canvas, text, paint, x, y, isRtl)
+            } else {
+                rasterizeFallback(canvas, text, paint, x, y, isRtl)
+            }
+        } finally {
+            if (effectiveTypeface != null) paint.typeface = prevTypeface
         }
     }
 
@@ -148,17 +178,18 @@ class AndroidGlyphShaper(
             positions[i * 2] = shaped.getGlyphX(i)
             positions[i * 2 + 1] = shaped.getGlyphY(i)
         }
-        // All glyphs in a run from TextRunShaper share the resolved font of glyph 0.
-        val font = shaped.getFont(0)
-        canvas.drawGlyphs(
-            glyphIds,
-            0,
-            positions,
-            0,
-            count,
-            font,
-            paint,
-        )
+        // A run may mix Latin + emoji/CJK fallback fonts: draw one call per font run.
+        for (range in groupFontRuns(count) { shaped.getFont(it) }) {
+            canvas.drawGlyphs(
+                glyphIds,
+                range.first,
+                positions,
+                range.first * 2,
+                range.last - range.first + 1,
+                shaped.getFont(range.first),
+                paint,
+            )
+        }
     }
 
     // ---- API 26-30 fallback (grapheme clusters + drawTextRun, API 23+) ----
