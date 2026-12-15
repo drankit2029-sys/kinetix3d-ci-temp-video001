@@ -55,7 +55,9 @@ object GraphEditorMath {
         val duration = clipDurationUs.coerceAtLeast(MIN_KEYFRAME_GAP_US)
         val t = timeUs.coerceIn(0L, duration)
         val v = if (value.isFinite()) value else 0f
-        val existingIdx = curve.keyframes.indexOfFirst { abs(it.timeUs - t) <= PLAYHEAD_KEY_SNAP_US }
+        val exactIdx = curve.keyframes.indexOfFirst { it.timeUs == t }
+        val existingIdx =
+            if (exactIdx >= 0) exactIdx else curve.keyframes.indexOfFirst { abs(it.timeUs - t) <= PLAYHEAD_KEY_SNAP_US }
         if (existingIdx >= 0) {
             val keys = curve.keyframes.toMutableList()
             keys[existingIdx] = keys[existingIdx].copy(value = v)
@@ -87,6 +89,25 @@ object GraphEditorMath {
         if (tt < 0L) tt = 0L
         // Recompute insert index based on final tt if needed
         insertAt = keys.indexOfFirst { it.timeUs > tt }.let { if (it < 0) keys.size else it }
+        val gapPrev = keys.getOrNull(insertAt - 1)
+        val gapNext = keys.getOrNull(insertAt)
+        val noSlot =
+            (gapPrev != null && tt <= gapPrev.timeUs) ||
+                (gapNext != null && tt >= gapNext.timeUs) ||
+                (gapPrev != null && gapNext != null && gapNext.timeUs - gapPrev.timeUs < 2L)
+        if (noSlot) {
+            // No legal slot: update the nearer neighbour in place instead of
+            // violating KeyframeCurve's strictly-increasing invariant.
+            val target =
+                when {
+                    gapPrev == null -> insertAt
+                    gapNext == null -> insertAt - 1
+                    tt - gapPrev.timeUs <= gapNext.timeUs - tt -> insertAt - 1
+                    else -> insertAt
+                }.coerceIn(0, keys.lastIndex)
+            keys[target] = keys[target].copy(value = v)
+            return curve.copy(keyframes = keys)
+        }
         keys.add(insertAt, Keyframe(tt, v, Easing.Linear))
         return curve.copy(keyframes = keys)
     }
@@ -110,18 +131,19 @@ object GraphEditorMath {
     ): KeyframeCurve<Float> {
         if (index !in curve.keyframes.indices) return curve
         val duration = clipDurationUs.coerceAtLeast(MIN_KEYFRAME_GAP_US)
-        val prevUs = if (index > 0) curve.keyframes[index - 1].timeUs + MIN_KEYFRAME_GAP_US else 0L
-        val nextUs =
-            if (index <
-                curve.keyframes.lastIndex
-            ) {
-                curve.keyframes[index + 1].timeUs - MIN_KEYFRAME_GAP_US
-            } else {
-                duration
+        val prevTime = if (index > 0) curve.keyframes[index - 1].timeUs else null
+        val nextTime = if (index < curve.keyframes.lastIndex) curve.keyframes[index + 1].timeUs else null
+        // Strict open interval: a retimed key must stay strictly between neighbours.
+        val strictLo = prevTime?.plus(1L) ?: 0L
+        val strictHi = nextTime?.minus(1L) ?: maxOf(duration, curve.keyframes[index].timeUs)
+        val paddedLo = maxOf(strictLo, prevTime?.plus(MIN_KEYFRAME_GAP_US) ?: strictLo)
+        val paddedHi = minOf(strictHi, nextTime?.minus(MIN_KEYFRAME_GAP_US) ?: strictHi)
+        val t =
+            when {
+                strictLo > strictHi -> curve.keyframes[index].timeUs
+                paddedLo <= paddedHi -> newTimeUs.coerceIn(paddedLo, paddedHi)
+                else -> ((strictLo + strictHi) / 2L).coerceIn(strictLo, strictHi)
             }
-        val lo = minOf(prevUs, nextUs)
-        val hi = maxOf(prevUs, nextUs)
-        val t = newTimeUs.coerceIn(lo, hi.coerceAtLeast(lo))
         val v = if (newValue.isFinite()) newValue else curve.keyframes[index].value
         val keys = curve.keyframes.toMutableList()
         keys[index] = keys[index].copy(timeUs = t, value = v)
@@ -190,14 +212,14 @@ object GraphEditorMath {
         current: Easing.CubicBezier,
         canvasHeightPx: Float,
     ): Pair<Easing.CubicBezier, Boolean> {
-        val segDx = (x1 - x0).coerceAtLeast(1f)
+        val segDx = (x1 - x0).let { if (it.isFinite()) it.coerceAtLeast(1f) else 1f }
         val rawDy = y1 - y0
-        val segDy = if (abs(rawDy) < 12f) -canvasHeightPx * 0.25f else rawDy
-        val safeSegDy = if (abs(segDy) < 1e-4f) 1f else segDy
-        val gx = if (isOutHandle) touchX else touchX
-        val gy = touchY
-        var nx = ((gx - x0) / segDx).coerceIn(0f, 1f)
-        var ny = ((gy - y0) / safeSegDy).coerceIn(-1.5f, 2.5f)
+        val segDy = if (rawDy.isFinite() && abs(rawDy) < 12f) -canvasHeightPx * 0.25f else rawDy
+        val safeSegDy = if (!segDy.isFinite() || abs(segDy) < 1e-4f) 1f else segDy
+        var nx = ((touchX - x0) / segDx)
+        nx = if (nx.isFinite()) nx.coerceIn(0f, 1f) else 0.5f
+        var ny = ((touchY - y0) / safeSegDy)
+        ny = if (ny.isFinite()) ny.coerceIn(-1.5f, 2.5f) else 0f
         var snapped = false
         for (target in SNAP_VALUES) {
             if (abs(nx - target) <= 0.05f) {
@@ -224,9 +246,26 @@ object GraphEditorMath {
         mode: GraphEditorMode,
     ): Pair<Float, Float> {
         if (mode == GraphEditorMode.VELOCITY) {
-            val maxVal = curve.keyframes.maxOfOrNull { abs(it.value) } ?: 0f
-            // velocity sampling is approximated by keyframe values for range purposes; also sample if available
-            return 0f to maxOf(4f, maxVal * 1.1f)
+            var minV = 0f
+            var maxV = 0f
+            val rangeUs = curve.endTimeUs - curve.startTimeUs
+            if (rangeUs > 0L) {
+                for (i in 0..24) {
+                    val v = sampleVelocityCurve(curve, curve.startTimeUs + rangeUs * i / 24)
+                    if (v.isFinite()) {
+                        minV = minOf(minV, v)
+                        maxV = maxOf(maxV, v)
+                    }
+                }
+            }
+            if (curve.keyframes.size < 2) {
+                for (k in curve.keyframes) {
+                    if (!k.value.isFinite()) continue
+                    if (k.value < minV) minV = k.value
+                    if (k.value > maxV) maxV = k.value
+                }
+            }
+            return (minOf(0f, minV * 1.1f)) to maxOf(4f, maxV * 1.1f)
         }
         var minV = bounds.min
         var maxV = bounds.max
@@ -285,6 +324,31 @@ object GraphEditorMath {
         curve: KeyframeCurve<Float>,
         timeUs: Long,
     ): Easing? = CurveVelocitySampler.activeSegmentEasing(curve, timeUs)
+
+    /** Curve the easing commit shapes for [mode]: the matching draft wins over the resolved curve. */
+    fun segmentEasingBaseCurve(
+        mode: GraphEditorMode,
+        draftSpeedCurve: KeyframeCurve<Float>?,
+        resolvedSpeedCurve: KeyframeCurve<Float>,
+        draftValueCurve: KeyframeCurve<Float>?,
+        resolvedValueCurve: KeyframeCurve<Float>,
+    ): KeyframeCurve<Float> =
+        if (mode == GraphEditorMode.VELOCITY) {
+            draftSpeedCurve ?: resolvedSpeedCurve
+        } else {
+            draftValueCurve ?: resolvedValueCurve
+        }
+
+    /** Easing shown/edited for [segmentIndex]; Linear when the curve has no segment. */
+    fun easingForEditor(
+        curve: KeyframeCurve<Float>,
+        segmentIndex: Int,
+    ): Easing =
+        if (curve.keyframes.size >= 2) {
+            curve.segmentEasing(segmentIndex.coerceIn(0, curve.keyframes.size - 2))
+        } else {
+            Easing.Linear
+        }
 
     /**
      * Retained skeleton API: finite-difference velocity from sampled values.
@@ -368,7 +432,11 @@ object GraphEditorMath {
         value: Float,
         min: Float,
         max: Float,
-    ): Float = value.coerceIn(min, max)
+    ): Float {
+        val lo = if (min.isFinite()) min else 0f
+        val hi = if (max.isFinite()) max else lo
+        return if (value.isFinite()) value.coerceIn(lo, hi) else lo
+    }
 
     /** X -> stiffness 50..1200. */
     fun springStiffnessFromX(xNormalized: Float): Float =
@@ -382,18 +450,23 @@ object GraphEditorMath {
     fun dampingRatioToDamping(
         dampingRatio: Float,
         stiffness: Float,
-    ): Float =
-        2f * dampingRatio.coerceIn(SPRING_DAMPING_RATIO_MIN, SPRING_DAMPING_RATIO_MAX) *
-            sqrt(stiffness.coerceAtLeast(0f))
+    ): Float {
+        val zeta =
+            (if (dampingRatio.isFinite()) dampingRatio else SPRING_DAMPING_RATIO_MIN)
+                .coerceIn(SPRING_DAMPING_RATIO_MIN, SPRING_DAMPING_RATIO_MAX)
+        val k = if (stiffness.isFinite()) stiffness.coerceAtLeast(0f) else 0f
+        return 2f * zeta * sqrt(k)
+    }
 
     /** inverse of [dampingRatioToDamping]: zeta = damping / (2 * sqrt(stiffness)). */
     fun dampingToDampingRatio(
         damping: Float,
         stiffness: Float,
     ): Float {
-        val omega = sqrt(stiffness.coerceAtLeast(1e-4f))
+        val omega = sqrt(if (stiffness.isFinite()) stiffness.coerceAtLeast(1e-4f) else 1e-4f)
         if (omega <= 0f) return SPRING_DAMPING_RATIO_MIN
-        return (damping / (2f * omega)).coerceIn(SPRING_DAMPING_RATIO_MIN, SPRING_DAMPING_RATIO_MAX)
+        val c = if (damping.isFinite()) damping else 0f
+        return (c / (2f * omega)).coerceIn(SPRING_DAMPING_RATIO_MIN, SPRING_DAMPING_RATIO_MAX)
     }
 
     /** Spring XY pad -> [SpringConfig]. X -> stiffness 50..1200, Y -> zeta 0.1..1.5. */
@@ -427,7 +500,7 @@ object GraphEditorMath {
         timeSeconds: Float,
     ): Float = AnalyticalSpringSolver.solve(config, fromValue, toValue, initialVelocity, timeSeconds)
 
-    private fun clamp01(v: Float): Float = v.coerceIn(0f, 1f)
+    private fun clamp01(v: Float): Float = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
 
     private fun lerp(
         a: Float,

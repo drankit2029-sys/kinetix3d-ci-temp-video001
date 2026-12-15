@@ -26,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -203,7 +204,11 @@ internal fun StudioCurveEditorHost(
                 KeyframeCurve(
                     listOf(
                         Keyframe(0L, 0f, com.kinetix3d.model.Easing.Linear),
-                        Keyframe(clipDurationUs.coerceAtLeast(1_000_000L), 0f, com.kinetix3d.model.Easing.Linear),
+                        Keyframe(
+                            clipDurationUs.coerceAtLeast(GraphEditorMath.MIN_KEYFRAME_GAP_US),
+                            0f,
+                            com.kinetix3d.model.Easing.Linear,
+                        ),
                     ),
                 )
             }
@@ -235,6 +240,14 @@ internal fun StudioCurveEditorHost(
     val previewCurve =
         draftEasing?.let { CurveGraphBinding.applyEasingToSegment(displayCurve, clampedSegmentIndex, it) }
             ?: displayCurve
+    // CG-05: drop leaked transient overrides when the pane closes, the param
+    // switches, or the editor mode changes.
+    DisposableEffect(clip?.clipId, selectedParamIdentity, mode) {
+        onDispose {
+            holder.nodeGraph.transientMutationManager.clearAll()
+            holder.renderViewState.value?.setTransientOverrides(TransientOverrideMap.EMPTY)
+        }
+    }
     val canCopyCurve =
         clip != null && (mode == GraphEditorMode.VELOCITY || (effectiveSelectedParam != null && !isFilteredEmpty))
     val canPasteCurve = holder.copiedCurveState.value?.kind == currentKind && canCopyCurve
@@ -386,14 +399,7 @@ internal fun StudioCurveEditorHost(
             }
             draftEasing = null
         },
-        easing =
-            if (displayCurve.keyframes.size >=
-                2
-            ) {
-                displayCurve.segmentEasing(clampedSegmentIndex)
-            } else {
-                com.kinetix3d.model.Easing.Linear
-            },
+        easing = GraphEditorMath.easingForEditor(previewCurve, clampedSegmentIndex),
         onEasingChanged = { easing ->
             // Live preview only (e.g. spring XY drags): shape the displayed
             // curve via draftEasing; never touch the graph or undo stack here.
@@ -410,7 +416,13 @@ internal fun StudioCurveEditorHost(
         onSegmentEasingCommit = { segIdx, easing ->
             if (isFilteredEmpty) return@DualModeGraphEditor
             val baseCurve =
-                draftValueCurve ?: (if (mode == GraphEditorMode.VELOCITY) resolvedSpeedCurve else resolvedValueCurve)
+                GraphEditorMath.segmentEasingBaseCurve(
+                    mode,
+                    draftSpeedCurve,
+                    resolvedSpeedCurve,
+                    draftValueCurve,
+                    resolvedValueCurve,
+                )
             val finalCurve = CurveGraphBinding.applyEasingToSegment(baseCurve, segIdx, easing)
             if (mode == GraphEditorMode.VELOCITY) {
                 clip?.let { target ->

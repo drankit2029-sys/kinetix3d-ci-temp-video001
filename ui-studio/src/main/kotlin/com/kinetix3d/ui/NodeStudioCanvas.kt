@@ -44,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +63,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -82,8 +84,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kinetix3d.model.GraphNode
 import com.kinetix3d.model.KinetixPluginRegistry
 import com.kinetix3d.model.NodeGraph
+import com.kinetix3d.model.NodeGraphTopologyHelper
 import com.kinetix3d.model.NodeInput
 import com.kinetix3d.model.NodeSchemaIds
 import com.kinetix3d.model.OperatorCategory
@@ -96,6 +100,7 @@ import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.StudioThemePalette
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -199,6 +204,7 @@ private data class NodeGeom(
     val accent: Color,
     val enabled: Boolean,
     val connectedInputs: Set<String>,
+    val isIoBoundary: Boolean = false,
 )
 
 /**
@@ -258,6 +264,7 @@ fun NodeStudioCanvas(
     hasSelectedClip: Boolean = true,
     onOpenAddFx: () -> Unit = {},
     pluginRegistry: KinetixPluginRegistry = KinetixPluginRegistry.default,
+    clipId: String? = null,
 ) {
     val density = LocalDensity.current
     val densityPx = density.density
@@ -271,6 +278,9 @@ fun NodeStudioCanvas(
     val canvasSizeState = remember { mutableStateOf(IntSize.Zero) }
 
     var pipVisible by remember { mutableStateOf(true) }
+
+    // NS-05: a clip switch must never leave a stale drag (node delta / socket wire) on screen.
+    LaunchedEffect(clipId) { dragState.value = NodeDragState() }
 
     val graphState = rememberUpdatedState(graph)
     val selectedNodeIdState = rememberUpdatedState(selectedNodeId)
@@ -291,6 +301,12 @@ fun NodeStudioCanvas(
     val spliceThresholdPx = with(density) { SPLICE_THRESHOLD_DP.dp.toPx() }
     val controlPx = with(density) { max(minTouchDp, CONTROL_DRAW_DP).dp.toPx() }
     val nodeWidthWorld = NODE_WIDTH_DP * densityPx
+    // NS-05: pointerInput(Unit) captures these once; read the latest values via state.
+    val densityPxState = rememberUpdatedState(densityPx)
+    val touchSlopPxState = rememberUpdatedState(touchSlopPx)
+    val spliceThresholdPxState = rememberUpdatedState(spliceThresholdPx)
+    val controlPxState = rememberUpdatedState(controlPx)
+    val nodeWidthWorldState = rememberUpdatedState(nodeWidthWorld)
 
     // Pre-measure every Canvas text layout outside the draw phase (TASK-007I-B
     // §1.5): the drag-free geometries supply display names + socket specs, so
@@ -357,6 +373,7 @@ fun NodeStudioCanvas(
     BoxWithConstraints(modifier = modifier.testTag("node_studio_canvas")) {
         val canvasWidthDp = maxWidth
         val nodeGeomColors = LocalKinetixColors.current
+        val nodeGeomColorsState = rememberUpdatedState(nodeGeomColors)
         Box(
             modifier =
                 Modifier
@@ -394,22 +411,25 @@ fun NodeStudioCanvas(
                                     NODE_MIN_HEIGHT_DP,
                                     NODE_HEADER_DP + 2f * NODE_PADDING_DP + rows * NODE_SOCKET_ROW_DP,
                                 ) *
-                                    densityPx
+                                    densityPxState.value
                             return NodeGeom(
                                 nodeId = nodeId,
                                 topLeftWorld = nodePosWorld(nodeId),
-                                widthWorld = nodeWidthWorld,
+                                widthWorld = nodeWidthWorldState.value,
                                 heightWorld = heightWorld,
                                 inputs = inputs,
                                 outputs = outputs,
                                 displayName = schema?.displayName ?: node.schemaId,
-                                accent = schema?.let { categoryAccent(it.category) } ?: nodeGeomColors.inkSecondary,
+                                accent =
+                                    schema?.let { categoryAccent(it.category) }
+                                        ?: nodeGeomColorsState.value.inkSecondary,
                                 enabled = node.enabled,
                                 connectedInputs =
                                     node.inputs.entries
                                         .filter { it.value is NodeInput.FromNode }
                                         .map { it.key }
                                         .toSet(),
+                                isIoBoundary = isIoBoundaryNode(node),
                             )
                         }
 
@@ -420,7 +440,8 @@ fun NodeStudioCanvas(
                         ): Vec2 {
                             val y =
                                 geom.topLeftWorld.y +
-                                    (NODE_HEADER_DP + NODE_PADDING_DP + (index + 0.5f) * NODE_SOCKET_ROW_DP) * densityPx
+                                    (NODE_HEADER_DP + NODE_PADDING_DP + (index + 0.5f) * NODE_SOCKET_ROW_DP) *
+                                    densityPxState.value
                             val x = if (isOutput) geom.topLeftWorld.x + geom.widthWorld else geom.topLeftWorld.x
                             return Vec2(x, y)
                         }
@@ -452,29 +473,26 @@ fun NodeStudioCanvas(
 
                         fun hitSocket(screen: Vec2): SocketHit? =
                             allSockets()
-                                .filter { NodeStudioMath.isSocketHit(screen, it.centerScreenPx, densityPx) }
+                                .filter { NodeStudioMath.isSocketHit(screen, it.centerScreenPx, densityPxState.value) }
                                 .minByOrNull { distance(screen, it.centerScreenPx) }
 
                         fun controlRects(geom: NodeGeom): Pair<Rect, Rect> {
                             val topLeft = worldToScreenPx(geom.topLeftWorld)
-                            val z = zoom()
-                            val headerRight = topLeft.x + geom.widthWorld * z
-                            val controlY = topLeft.y + 2f * densityPx * z
-                            val deleteRect =
-                                Rect(
-                                    headerRight - controlPx - 4f,
-                                    controlY,
-                                    headerRight - 4f,
-                                    controlY + controlPx,
+                            val rects =
+                                NodeStudioMath.computeHeaderControlHitRects(
+                                    nodeTopLeftScreen = topLeft,
+                                    nodeWidthWorld = geom.widthWorld,
+                                    zoom = zoom(),
+                                    densityPx = densityPxState.value,
+                                    controlDrawDp = CONTROL_DRAW_DP,
+                                    minTouchPx = controlPxState.value,
                                 )
-                            val bypassRect =
-                                Rect(
-                                    deleteRect.left - controlPx - 4f,
-                                    controlY,
-                                    deleteRect.left - 4f,
-                                    controlY + controlPx,
-                                )
-                            return bypassRect to deleteRect
+                            return Rect(
+                                rects.bypassLeft,
+                                rects.bypassTop,
+                                rects.bypassRight,
+                                rects.bypassBottom,
+                            ) to Rect(rects.deleteLeft, rects.deleteTop, rects.deleteRight, rects.deleteBottom)
                         }
 
                         fun hitControl(screen: Vec2): ControlHit? {
@@ -482,6 +500,7 @@ fun NodeStudioCanvas(
                                 .sorted()
                                 .reversed()) {
                                 val geom = nodeGeom(nodeId) ?: continue
+                                if (geom.isIoBoundary) continue
                                 val (bypass, delete) = controlRects(geom)
                                 if (delete.contains(
                                         Offset(screen.x, screen.y),
@@ -497,6 +516,27 @@ fun NodeStudioCanvas(
                                 }
                             }
                             return null
+                        }
+
+                        fun isCompatibleSnap(
+                            cand: SocketRef,
+                            start: SocketRef,
+                        ): Boolean {
+                            if (cand == start || cand.isOutput == start.isOutput) return false
+                            val from = if (start.isOutput) start else cand
+                            val to = if (start.isOutput) cand else start
+                            if (!NodeGraphTopologyHelper.areSocketsCompatible(
+                                    graphState.value,
+                                    from.nodeId,
+                                    from.socketName,
+                                    to.nodeId,
+                                    to.socketName,
+                                    pluginRegistryState.value,
+                                )
+                            ) {
+                                return false
+                            }
+                            return !NodeStudioMath.wouldCreateCycle(graphState.value, from.nodeId, to.nodeId)
                         }
 
                         fun nodeScreenRect(geom: NodeGeom): Rect {
@@ -588,6 +628,9 @@ fun NodeStudioCanvas(
                             var socketStart: SocketHit? = null
                             var nodeStart: NodeGeom? = null
                             var controlStart: ControlHit? = null
+                            // NS-02: an occupied input is only disconnected on release after a
+                            // real drag to empty space - never on the initial press.
+                            var rewireFromOccupiedInput = false
 
                             // 1-pointer priority: socket drag/snap -> node drag + splice -> empty canvas pan.
                             val socketHit = hitSocket(downScreen)
@@ -598,9 +641,8 @@ fun NodeStudioCanvas(
                                     socketStart = socketHit
                                     if (!socketHit.ref.isOutput) {
                                         val node = graphState.value.nodes[socketHit.ref.nodeId]
-                                        if (node?.inputs?.get(socketHit.ref.socketName) is NodeInput.FromNode) {
-                                            onDisconnectEdgeState.value(socketHit.ref.nodeId, socketHit.ref.socketName)
-                                        }
+                                        rewireFromOccupiedInput =
+                                            node?.inputs?.get(socketHit.ref.socketName) is NodeInput.FromNode
                                     }
                                 }
 
@@ -684,15 +726,20 @@ fun NodeStudioCanvas(
                                         continue
                                     }
                                     val deltaScreen = Vec2(screen.x - prev.x, screen.y - prev.y)
-                                    if (distance(downScreen, screen) >= touchSlopPx) moved = true
+                                    if (distance(downScreen, screen) >= touchSlopPxState.value) moved = true
 
                                     when (mode) {
                                         NodeDragMode.SOCKET -> {
                                             val snap = hitSocket(screen)
+                                            val startRef = socketStart?.ref
+                                            val compatibleSnap =
+                                                snap?.ref?.takeIf { cand ->
+                                                    startRef != null && isCompatibleSnap(cand, startRef)
+                                                }
                                             dragState.value =
                                                 dragState.value.copy(
                                                     socketCurrentScreenPx = screen,
-                                                    snapSocket = snap?.ref?.takeIf { it != socketStart?.ref },
+                                                    snapSocket = compatibleSnap,
                                                     lastScreenPx = screen,
                                                 )
                                         }
@@ -717,7 +764,7 @@ fun NodeStudioCanvas(
                                                         NodeStudioMath.findSpliceWire(
                                                             centerScreen,
                                                             screenWires(excludeNodeId = id),
-                                                            spliceThresholdPx,
+                                                            spliceThresholdPxState.value,
                                                         )
                                                     }
                                                 dragState.value =
@@ -757,26 +804,29 @@ fun NodeStudioCanvas(
                                                                 ref
                                                         }
                                                     }
-                                            if (start != null && snap != null && snap.ref != start.ref) {
-                                                val (fromRef, toRef) =
-                                                    if (start.ref.isOutput) {
-                                                        start.ref to snap.ref
-                                                    } else {
-                                                        snap.ref to
-                                                            start.ref
-                                                    }
-                                                if (fromRef.isOutput && !toRef.isOutput &&
-                                                    !NodeStudioMath.wouldCreateCycle(
-                                                        graphState.value,
-                                                        fromRef.nodeId,
-                                                        toRef.nodeId,
-                                                    )
-                                                ) {
+                                            when {
+                                                !multi && start != null && snap != null &&
+                                                    isCompatibleSnap(snap.ref, start.ref) -> {
+                                                    val (fromRef, toRef) =
+                                                        if (start.ref.isOutput) {
+                                                            start.ref to snap.ref
+                                                        } else {
+                                                            snap.ref to
+                                                                start.ref
+                                                        }
                                                     onConnectNodesState.value(
                                                         fromRef.nodeId,
                                                         fromRef.socketName,
                                                         toRef.nodeId,
                                                         toRef.socketName,
+                                                    )
+                                                }
+
+                                                rewireFromOccupiedInput && moved && !multi && start != null &&
+                                                    snap == null -> {
+                                                    onDisconnectEdgeState.value(
+                                                        start.ref.nodeId,
+                                                        start.ref.socketName,
                                                     )
                                                 }
                                             }
@@ -1198,8 +1248,15 @@ private fun drawNodeGeom(
                 .filter { it.value is NodeInput.FromNode }
                 .map { it.key }
                 .toSet(),
+        isIoBoundary = isIoBoundaryNode(node),
     )
 }
+
+private fun isIoBoundaryNode(node: GraphNode): Boolean =
+    node.nodeId == NodeSchemaIds.GROUP_INPUT ||
+        node.nodeId == NodeSchemaIds.GROUP_OUTPUT ||
+        node.schemaId == NodeSchemaIds.GROUP_INPUT ||
+        node.schemaId == NodeSchemaIds.GROUP_OUTPUT
 
 private fun drawSocketWorld(
     geom: NodeGeom,
@@ -1312,10 +1369,7 @@ private fun DrawScope.drawNode(
             right = titleLeft + max(0f, w - 96f * densityPx * z),
             bottom = titleTop + headerH,
         ) {
-            drawText(
-                textLayoutResult = titleLayout,
-                topLeft = Offset(titleLeft, titleTop),
-            )
+            drawZoomScaledText(titleLayout, Offset(titleLeft, titleTop), z)
         }
     }
     // bypass + delete controls (Obsidian-drawn; >=24.dp floor hit targets in gesture layer)
@@ -1323,16 +1377,19 @@ private fun DrawScope.drawNode(
     val controlTop = topLeft.y + 4f * densityPx * z
     val deleteLeft = topLeft.x + w - controlDraw - 4f * densityPx * z
     val bypassLeft = deleteLeft - controlDraw - 4f * densityPx * z
-    drawDeleteGlyph(deleteLeft, controlTop, controlDraw, densityPx, colors.semanticDanger, colors)
-    drawBypassGlyph(
-        bypassLeft,
-        controlTop,
-        controlDraw,
-        densityPx,
-        if (geom.enabled) colors.accentPrimary else colors.inkMuted,
-        if (geom.enabled) textCache.fxEnabled else textCache.fxDisabled,
-        colors,
-    )
+    if (!geom.isIoBoundary) {
+        drawDeleteGlyph(deleteLeft, controlTop, controlDraw, densityPx, colors.semanticDanger, colors)
+        drawBypassGlyph(
+            bypassLeft,
+            controlTop,
+            controlDraw,
+            densityPx,
+            if (geom.enabled) colors.accentPrimary else colors.inkMuted,
+            if (geom.enabled) textCache.fxEnabled else textCache.fxDisabled,
+            colors,
+            z,
+        )
+    }
     // sockets + accessible single-letter badges
     geom.inputs.forEachIndexed {
         index,
@@ -1396,6 +1453,7 @@ private fun DrawScope.drawBypassGlyph(
     color: Color,
     textLayoutResult: TextLayoutResult,
     colors: StudioThemePalette,
+    z: Float,
 ) {
     drawRoundRect(
         color = colors.surfaceChrome,
@@ -1412,10 +1470,27 @@ private fun DrawScope.drawBypassGlyph(
             CornerRadius(6f * densityPx, 6f * densityPx),
         style = Stroke(width = 1.5f * densityPx),
     )
-    drawText(
-        textLayoutResult = textLayoutResult,
-        topLeft = Offset(left + size * 0.14f, top + size * 0.12f),
+    drawZoomScaledText(
+        textLayoutResult,
+        Offset(left + size * 0.14f, top + size * 0.12f),
+        z,
     )
+}
+
+/** Draws pre-measured text scaled around its own top-left; exact identity at z == 1.0f. */
+private fun DrawScope.drawZoomScaledText(
+    textLayoutResult: TextLayoutResult,
+    topLeft: Offset,
+    z: Float,
+) {
+    val textScale = z.coerceIn(0.45f, 1.5f)
+    if (abs(textScale - 1f) < 1e-3f) {
+        drawText(textLayoutResult = textLayoutResult, topLeft = topLeft)
+    } else {
+        withTransform({ scale(textScale, textScale, pivot = topLeft) }) {
+            drawText(textLayoutResult = textLayoutResult, topLeft = topLeft)
+        }
+    }
 }
 
 @Suppress("LongParameterList")
@@ -1454,23 +1529,22 @@ private fun DrawScope.drawSocket(
         cornerRadius = CornerRadius(3f * densityPx, 3f * densityPx),
     )
     textCache.socketBadges[badge.letter to badge.argb]?.let { badgeLayout ->
-        drawText(
-            textLayoutResult = badgeLayout,
-            topLeft = Offset(badgeOffset.x + badgeSize * 0.18f, badgeOffset.y + badgeSize * 0.05f),
+        drawZoomScaledText(
+            badgeLayout,
+            Offset(badgeOffset.x + badgeSize * 0.18f, badgeOffset.y + badgeSize * 0.05f),
+            z,
         )
     }
     // socket name (accessibility + clarity)
+    val textScale = z.coerceIn(0.45f, 1.5f)
     val nameOffset =
         if (isOutput) {
-            Offset(screenCenter.x + radius + badgeSize + 4f, screenCenter.y - 5f * densityPx)
+            Offset(screenCenter.x + radius + badgeSize + 4f, screenCenter.y - 5f * densityPx * textScale)
         } else {
-            Offset(screenCenter.x + radius + 4f, screenCenter.y - 5f * densityPx)
+            Offset(screenCenter.x + radius + 4f, screenCenter.y - 5f * densityPx * textScale)
         }
     textCache.socketNames[spec.name]?.let { nameLayout ->
-        drawText(
-            textLayoutResult = nameLayout,
-            topLeft = nameOffset,
-        )
+        drawZoomScaledText(nameLayout, nameOffset, z)
     }
     if (!isOutput && geom.connectedInputs.contains(spec.name)) {
         drawCircle(

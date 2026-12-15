@@ -97,25 +97,38 @@ object CurveGraphBinding {
     /** One catalog ParamSpec expanded into its keyframable float channels. */
     private fun catalogChannelFields(spec: ParamSpec): List<Pair<String, CurveValueBounds>> =
         when (spec) {
-            is ParamSpec.FloatParam -> listOf(spec.key to CurveValueBounds(spec.min, spec.max))
-            is ParamSpec.IntParam ->
+            is ParamSpec.FloatParam -> {
+                listOf(spec.key to CurveValueBounds(spec.min, spec.max))
+            }
+
+            is ParamSpec.IntParam -> {
                 listOf(spec.key to CurveValueBounds(spec.min.toFloat(), spec.max.toFloat()))
-            is ParamSpec.Vec2Param ->
+            }
+
+            is ParamSpec.Vec2Param -> {
                 listOf("${spec.key}.x" to CurveValueBounds(-2f, 2f), "${spec.key}.y" to CurveValueBounds(-2f, 2f))
-            is ParamSpec.Vec3Param ->
+            }
+
+            is ParamSpec.Vec3Param -> {
                 listOf(
                     "${spec.key}.x" to CurveValueBounds(-10f, 10f),
                     "${spec.key}.y" to CurveValueBounds(-10f, 10f),
                     "${spec.key}.z" to CurveValueBounds(-10f, 10f),
                 )
-            is ParamSpec.Color4fParam ->
+            }
+
+            is ParamSpec.Color4fParam -> {
                 listOf(
                     "${spec.key}.r" to CurveValueBounds(0f, 1f),
                     "${spec.key}.g" to CurveValueBounds(0f, 1f),
                     "${spec.key}.b" to CurveValueBounds(0f, 1f),
                     "${spec.key}.a" to CurveValueBounds(0f, 1f),
                 )
-            else -> emptyList()
+            }
+
+            else -> {
+                emptyList()
+            }
         }
 
     private fun catalogBoundsFor(
@@ -129,7 +142,7 @@ object CurveGraphBinding {
     }
 
     /**
-     * The authored curve for [target] when it has at least two keyframes,
+     * The authored curve for [target] when it has at least one keyframe,
      * otherwise a flat two-keyframe curve seeded from the channel's static
      * value (or its catalog default, else 0).
      */
@@ -142,7 +155,7 @@ object CurveGraphBinding {
         val node = graph.nodes[target.nodeId]
         val channel = node?.params?.get(target.paramKey)
         val curve = channel?.curve
-        if (curve != null && curve.keyframes.size >= 2) return curve
+        if (curve != null && curve.keyframes.isNotEmpty()) return curve
         val staticVal = channel?.value ?: catalogFloatDefault(node?.schemaId, target.paramKey, registry) ?: 0f
         return flatCurve(staticVal, clipDurationUs)
     }
@@ -154,7 +167,7 @@ object CurveGraphBinding {
     fun resolveSpeedCurve(clip: ClipNode): KeyframeCurve<Float> =
         when (val remap = clip.timeRemap) {
             is TimeRemapSpec.VelocityBezierCurve -> {
-                if (remap.curve.keyframes.size >= 2) {
+                if (remap.curve.keyframes.isNotEmpty()) {
                     remap.curve
                 } else {
                     val rate =
@@ -211,7 +224,10 @@ object CurveGraphBinding {
                 label = "Audio · Volume",
                 kind = CurveTargetKind.AUDIO_CHANNEL,
                 bounds = CurveValueBounds(-96f, 12f, "dB"),
-                keyframeCount = clip.audio.volumeCurve?.keyframes?.size ?: 0,
+                keyframeCount =
+                    clip.audio.volumeCurve
+                        ?.keyframes
+                        ?.size ?: 0,
             ),
             CurveParamTarget(
                 nodeId = clip.clipId,
@@ -219,7 +235,10 @@ object CurveGraphBinding {
                 label = "Audio · Pan",
                 kind = CurveTargetKind.AUDIO_CHANNEL,
                 bounds = CurveValueBounds(-1f, 1f),
-                keyframeCount = clip.audio.panCurve?.keyframes?.size ?: 0,
+                keyframeCount =
+                    clip.audio.panCurve
+                        ?.keyframes
+                        ?.size ?: 0,
             ),
         )
 
@@ -309,7 +328,7 @@ object CurveGraphBinding {
         clipDurationUs: Long,
     ): KeyframeCurve<Float> {
         val existing = transform.curves[channelKey]
-        if (existing != null && existing.keyframes.size >= 2) return existing
+        if (existing != null && existing.keyframes.isNotEmpty()) return existing
         val staticVal =
             when (channelKey) {
                 TransformCurveKeys.POS_X -> transform.position.x
@@ -349,7 +368,7 @@ object CurveGraphBinding {
                 staticVal = 0f
             }
         }
-        if (curve != null && curve.keyframes.size >= 2) return curve
+        if (curve != null && curve.keyframes.isNotEmpty()) return curve
         return flatCurve(staticVal, clipDurationUs)
     }
 
@@ -441,7 +460,7 @@ object CurveGraphBinding {
         durationUs: Long,
     ): KeyframeCurve<Float> {
         val safe = if (value.isFinite()) value else 0f
-        val endUs = durationUs.coerceAtLeast(1_000_000L)
+        val endUs = durationUs.coerceAtLeast(GraphEditorMath.MIN_KEYFRAME_GAP_US)
         return KeyframeCurve(
             listOf(
                 Keyframe(0L, safe, Easing.Linear),
@@ -467,23 +486,38 @@ object CurveGraphBinding {
         val subKey = paramKey.substringAfter('.', missingDelimiterValue = "")
         val spec = schema.params.firstOrNull { it.key == paramKey || it.key == baseKey } ?: return null
         return when (spec) {
-            is ParamSpec.FloatParam -> spec.default
-            is ParamSpec.IntParam -> spec.default.toFloat()
-            is ParamSpec.Vec2Param -> if (subKey == "y") spec.defaultY else spec.defaultX
-            is ParamSpec.Vec3Param ->
+            is ParamSpec.FloatParam -> {
+                spec.default
+            }
+
+            is ParamSpec.IntParam -> {
+                spec.default.toFloat()
+            }
+
+            is ParamSpec.Vec2Param -> {
+                if (subKey == "y") spec.defaultY else spec.defaultX
+            }
+
+            is ParamSpec.Vec3Param -> {
                 when (subKey) {
                     "y" -> spec.defaultY
                     "z" -> spec.defaultZ
                     else -> spec.defaultX
                 }
-            is ParamSpec.Color4fParam ->
+            }
+
+            is ParamSpec.Color4fParam -> {
                 when (subKey) {
                     "g" -> spec.defaultG
                     "b" -> spec.defaultB
                     "a" -> spec.defaultA
                     else -> spec.defaultR
                 }
-            else -> null
+            }
+
+            else -> {
+                null
+            }
         }
     }
 

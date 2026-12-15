@@ -230,6 +230,59 @@ object NodeStudioMath {
         }
 
     // ------------------------------------------------------------------
+    // Node header control hit rects (NS-01: hit-test == render parity)
+    // ------------------------------------------------------------------
+
+    /** Screen-space hit rects for the Bypass (fx) and Delete (X) header controls. */
+    data class HeaderControlRects(
+        val bypassLeft: Float,
+        val bypassTop: Float,
+        val bypassRight: Float,
+        val bypassBottom: Float,
+        val deleteLeft: Float,
+        val deleteTop: Float,
+        val deleteRight: Float,
+        val deleteBottom: Float,
+    )
+
+    /**
+     * Exact header-control hit rects matching drawNode's zoom-scaled glyphs:
+     * each rect is expanded symmetrically around its drawn center to
+     * `max(controlDraw, minTouchPx)`, then Bypass/Delete are clamped at their
+     * midpoint so the two touch targets are strictly disjoint at every zoom.
+     */
+    fun computeHeaderControlHitRects(
+        nodeTopLeftScreen: Vec2,
+        nodeWidthWorld: Float,
+        zoom: Float,
+        densityPx: Float,
+        controlDrawDp: Float,
+        minTouchPx: Float,
+    ): HeaderControlRects {
+        val z = clampZoom(zoom)
+        val widthPx = nodeWidthWorld * z
+        val controlDraw = controlDrawDp * densityPx * z
+        val controlTop = nodeTopLeftScreen.y + 4f * densityPx * z
+        val deleteLeft = nodeTopLeftScreen.x + widthPx - controlDraw - 4f * densityPx * z
+        val bypassLeft = deleteLeft - controlDraw - 4f * densityPx * z
+        val bypassCenterX = bypassLeft + controlDraw / 2f
+        val deleteCenterX = deleteLeft + controlDraw / 2f
+        val centerY = controlTop + controlDraw / 2f
+        val midX = (bypassCenterX + deleteCenterX) * 0.5f
+        val half = max(controlDraw, if (minTouchPx.isFinite()) minTouchPx else controlDraw) / 2f
+        return HeaderControlRects(
+            bypassLeft = bypassCenterX - half,
+            bypassTop = centerY - half,
+            bypassRight = min(bypassCenterX + half, midX),
+            bypassBottom = centerY + half,
+            deleteLeft = max(deleteCenterX - half, midX),
+            deleteTop = centerY - half,
+            deleteRight = deleteCenterX + half,
+            deleteBottom = centerY + half,
+        )
+    }
+
+    // ------------------------------------------------------------------
     // Deterministic topological auto-layout
     // ------------------------------------------------------------------
 
