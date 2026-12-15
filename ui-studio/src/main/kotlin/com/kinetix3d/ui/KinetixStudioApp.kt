@@ -1680,6 +1680,7 @@ fun KinetixStudioApp(
                                                 layoutMode = studioLayoutMode,
                                                 pipPreview = null,
                                                 pluginRegistry = nodeGraph.pluginRegistry,
+                                                clipId = holder.selectedClipIdState.value,
                                                 onRequestAddNode = { _worldPos ->
                                                     holder.showOperatorSearchState.value = true
                                                 },
@@ -1751,7 +1752,7 @@ fun KinetixStudioApp(
                                                             pos,
                                                         )
                                                         val updated = nodeGraph.nodeStudioGraphState.value
-                                                        if (updated != null) {
+                                                        if (updated != null && updated != effectiveNodeGraph) {
                                                             resolveFxTargetClipId(
                                                                 timeline.demoState,
                                                                 holder.selectedClipIdState.value,

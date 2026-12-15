@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.TransientMutationManager
@@ -109,6 +110,8 @@ fun OmniPlanarPad(
     uniformScaleLock: Boolean = false,
     onLiveReadout: (Float, Float) -> Unit = { _, _ -> },
     seedProvider: (() -> Pair<Float, Float>)? = null,
+    /** Fired once when the last pointer lifts, even for untargeted (PEN) gestures. */
+    onGestureEnd: () -> Unit = {},
 ) {
     val haptics = hapticsAndInput ?: rememberHapticsAndInputApiManager()
     val s = remember { PadState() }
@@ -133,6 +136,7 @@ fun OmniPlanarPad(
     val currentUniformScaleLock by rememberUpdatedState(uniformScaleLock)
     val currentOnLiveReadout by rememberUpdatedState(onLiveReadout)
     val currentSeedProvider by rememberUpdatedState(seedProvider)
+    val currentOnGestureEnd by rememberUpdatedState(onGestureEnd)
     val currentHaptics by rememberUpdatedState(haptics)
     val currentTransientMutationManager by rememberUpdatedState(transientMutationManager)
     val colors = LocalKinetixColors.current
@@ -143,6 +147,7 @@ fun OmniPlanarPad(
                 .fillMaxSize()
                 .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusMd))
+                .testTag("omni_planar_pad")
                 .pointerInput(Unit) {
                     val engagePx = OmniTrackpadMath.AXIS_LOCK_ENGAGE_DP * density
                     val breakoutPx = OmniTrackpadMath.AXIS_LOCK_BREAKOUT_DP * density
@@ -278,6 +283,7 @@ fun OmniPlanarPad(
                                             currentOnCommit(committed)
                                             currentOnTransientOverridesChanged(tmm.snapshot())
                                         }
+                                        currentOnGestureEnd()
                                         s.lastCount = 0
                                         setTwoFinger(s, false, currentOnTwoFingerGearChanged)
                                         setAxisLock(s, AxisLock.NONE, currentOnAxisLockChanged)

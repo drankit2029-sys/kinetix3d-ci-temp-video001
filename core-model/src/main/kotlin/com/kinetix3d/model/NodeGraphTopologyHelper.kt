@@ -101,6 +101,58 @@ object NodeGraphTopologyHelper {
         return hasAnyCycle(candidate)
     }
 
+    /**
+     * Verifies that [fromNodeId].[fromSocket] is a declared OUTPUT socket and
+     * [toNodeId].[toSocket] is a declared INPUT socket with matching [SocketDataType].
+     * Returns `false` if either node or socket does not exist in [graph] / [registry].
+     */
+    fun areSocketsCompatible(
+        graph: NodeGraph,
+        fromNodeId: String,
+        fromSocket: String,
+        toNodeId: String,
+        toSocket: String,
+        registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
+    ): Boolean {
+        val fromNode = graph.nodes[fromNodeId] ?: return false
+        val toNode = graph.nodes[toNodeId] ?: return false
+        val fromSpec =
+            resolveSocketSpec(fromNode, fromSocket, SocketDirection.OUTPUT, registry) ?: return false
+        val toSpec =
+            resolveSocketSpec(toNode, toSocket, SocketDirection.INPUT, registry) ?: return false
+        return fromSpec.dataType == toSpec.dataType
+    }
+
+    /**
+     * Declared socket spec for [socketName] on [node], resolving the built-in IO boundary
+     * aliases ("out" on GROUP_INPUT, "clipSource" on GROUP_OUTPUT) in addition to the
+     * registry-declared schema sockets.
+     */
+    private fun resolveSocketSpec(
+        node: GraphNode,
+        socketName: String,
+        direction: SocketDirection,
+        registry: KinetixPluginRegistry,
+    ): SocketSpec? {
+        val declared =
+            registry
+                .byId(node.schemaId)
+                ?.sockets
+                ?.firstOrNull { it.name == socketName && it.direction == direction }
+        if (declared != null) return declared
+        if (node.schemaId == NodeSchemaIds.GROUP_INPUT && direction == SocketDirection.OUTPUT) {
+            if (socketName == "clipSource" || socketName == "out") {
+                return SocketSpec(socketName, SocketDirection.OUTPUT, SocketDataType.IMAGE)
+            }
+        }
+        if (node.schemaId == NodeSchemaIds.GROUP_OUTPUT && direction == SocketDirection.INPUT &&
+            socketName == "clipSource"
+        ) {
+            return SocketSpec("clipSource", SocketDirection.INPUT, SocketDataType.IMAGE)
+        }
+        return null
+    }
+
     fun insertOperatorAutoSplice(
         graph: NodeGraph,
         schemaId: String,
@@ -180,6 +232,7 @@ object NodeGraphTopologyHelper {
             } else {
                 Vec2(upPos.x + hGap, upPos.y)
             }
+        val basePos = newPos
 
         fun collides(pos: Vec2): Boolean =
             graph.nodes.values.any { other ->
@@ -194,7 +247,7 @@ object NodeGraphTopologyHelper {
                 } else {
                     -((k / 2) * vStep)
                 }
-            newPos = Vec2(newPos.x, newPos.y + offset)
+            newPos = Vec2(basePos.x, basePos.y + offset)
             k++
             if (k > 10_000) break
         }

@@ -90,7 +90,7 @@ object CubicBezierSolver {
         x1: Float,
         x2: Float,
         u: Float,
-    ): Float = sampleX(clampUnit(x1), clampUnit(x2), u.coerceIn(0f, 1f))
+    ): Float = sampleX(clampUnit(x1), clampUnit(x2), clampUnit(u))
 
     private fun bisect(
         x1: Float,

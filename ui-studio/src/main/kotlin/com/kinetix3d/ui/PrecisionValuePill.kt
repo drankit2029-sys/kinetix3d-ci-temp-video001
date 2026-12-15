@@ -82,6 +82,8 @@ fun PrecisionValuePill(
     minTouchTarget: Dp = PRECISION_PILL_MIN_TOUCH_TARGET,
     showLabel: Boolean = true,
     compactStacked: Boolean = false,
+    /** When false the pill renders tonally but never opens the keypad dialog. */
+    enabled: Boolean = true,
 ) {
     var open by remember { mutableStateOf(false) }
     var draft by remember(valueText) { mutableStateOf(sanitizeNumeric(valueText)) }
@@ -98,7 +100,7 @@ fun PrecisionValuePill(
         modifier
             .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
             .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(StudioShapeTokens.radiusMd))
-            .clickable(role = Role.Button) {
+            .clickable(enabled = enabled, role = Role.Button) {
                 draft = sanitizeNumeric(valueText)
                 open = true
                 emitActive(true)

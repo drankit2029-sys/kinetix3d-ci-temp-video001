@@ -19,12 +19,14 @@ object FollowPathEvaluator {
         rotationOffsetDegrees: Float = 0f,
         loopMode: Int = 0,
     ): FollowPathTransform {
+        val safeProgress = if (progress.isFinite()) progress else 0f
+        val safeOffset = if (rotationOffsetDegrees.isFinite()) rotationOffsetDegrees else 0f
         val total = table.totalLength
         if (table.points.isEmpty() || total <= 0f) {
             val p = table.points.firstOrNull() ?: PolygonPoint(0f, 0f)
-            return FollowPathTransform(p.x, p.y, rotationOffsetDegrees)
+            return FollowPathTransform(p.x, p.y, safeOffset)
         }
-        val raw = progress * total
+        val raw = safeProgress * total
         val d =
             when (loopMode) {
                 1 -> {
@@ -42,15 +44,17 @@ object FollowPathEvaluator {
                     raw.coerceIn(0f, total)
                 } // clamp (also default for unknown)
             }
-        val p = PolygonEvaluator.sampleAtArcLength(table, d)
-        val angle = if (orientToPath) tangentDegrees(table, d) else 0f
-        return FollowPathTransform(p.x, p.y, angle + rotationOffsetDegrees)
+        val safeDistance = if (d.isFinite()) d else 0f
+        val p = PolygonEvaluator.sampleAtArcLength(table, safeDistance)
+        val angle = if (orientToPath) tangentDegrees(table, safeDistance) else 0f
+        return FollowPathTransform(p.x, p.y, angle + safeOffset)
     }
 
     fun tangentDegrees(
         table: ArcLengthTable,
         distance: Float,
     ): Float {
+        if (!distance.isFinite() || table.totalLength <= 0f) return 0f
         val eps = (table.totalLength * 0.001f).coerceAtLeast(0.001f)
         val a = PolygonEvaluator.sampleAtArcLength(table, (distance - eps).coerceIn(0f, table.totalLength))
         val b = PolygonEvaluator.sampleAtArcLength(table, (distance + eps).coerceIn(0f, table.totalLength))
