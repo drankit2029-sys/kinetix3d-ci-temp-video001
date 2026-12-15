@@ -14,6 +14,7 @@ package com.kinetix3d.render.glsl
 import android.opengl.GLES20
 import android.util.Log
 import com.kinetix3d.render.FullscreenQuadEs3
+import kotlin.math.roundToInt
 
 class LiveGlslSandboxKernel {
     private var activeQuad: FullscreenQuadEs3? = null
@@ -21,7 +22,7 @@ class LiveGlslSandboxKernel {
     private var lastKnownGoodSource: String? = null
 
     /** Current program id (0 when nothing compiled). */
-    val programId: Int get() = activeQuad?.programId ?: 0
+    val programId: Int get() = (activeQuad ?: fallbackQuad)?.programId ?: 0
 
     /** Last successfully compiled wrapped source, or null. */
     val lastGoodSource: String? get() = lastKnownGoodSource
@@ -73,7 +74,7 @@ class LiveGlslSandboxKernel {
             ensureFallbackOrLastGood()
             return false
         }
-        // Success: swap in, release the old active program.
+        // Success: swap in, release the old active program and any fallback.
         val old = activeQuad
         activeQuad = quad
         lastKnownGoodSource = wrapped
@@ -81,6 +82,8 @@ class LiveGlslSandboxKernel {
         lastErrors = emptyList()
         usingFallback = false
         old?.release()
+        fallbackQuad?.release()
+        fallbackQuad = null
         return true
     }
 
@@ -113,9 +116,11 @@ class LiveGlslSandboxKernel {
             val uTexture = GLES20.glGetUniformLocation(program, "uTexture")
             if (uTexture >= 0) GLES20.glUniform1i(uTexture, 0)
             val uTime = GLES20.glGetUniformLocation(program, "uTime")
-            if (uTime >= 0) GLES20.glUniform1f(uTime, timeSec)
+            if (uTime >= 0) GLES20.glUniform1f(uTime, if (timeSec.isFinite()) timeSec else 0f)
             val uResolution = GLES20.glGetUniformLocation(program, "uResolution")
-            if (uResolution >= 0) GLES20.glUniform2f(uResolution, width.toFloat(), height.toFloat())
+            if (uResolution >= 0) {
+                GLES20.glUniform2f(uResolution, width.coerceAtLeast(1).toFloat(), height.coerceAtLeast(1).toFloat())
+            }
             val uAudioBass = GLES20.glGetUniformLocation(program, "uAudioBass")
             if (uAudioBass >= 0) {
                 GLES20.glUniform1f(uAudioBass, if (audioBass.isFinite()) audioBass.coerceIn(0f, 1f) else 0f)
@@ -135,50 +140,79 @@ class LiveGlslSandboxKernel {
             // Live custom uniforms from // @param annotations (DagParamResolver-fed).
             for (param in compiledParams) {
                 val values = paramValues[param.name] ?: continue
+                if (values.isEmpty()) continue
                 val loc = GLES20.glGetUniformLocation(program, param.name)
                 if (loc < 0) continue
                 when (param.glslType) {
                     "float" -> {
-                        if (param.type == GlslParamType.INT) {
-                            GLES20.glUniform1i(loc, values.firstOrNull()?.toInt() ?: 0)
-                        } else {
-                            GLES20.glUniform1f(loc, values.firstOrNull() ?: 0f)
-                        }
+                        GLES20.glUniform1f(loc, finiteOrZero(values[0]))
+                    }
+
+                    "int" -> {
+                        GLES20.glUniform1i(loc, finiteOrZero(values[0]).roundToInt())
                     }
 
                     "bool" -> {
-                        GLES20.glUniform1i(loc, if ((values.firstOrNull() ?: 0f) != 0f) 1 else 0)
+                        GLES20.glUniform1i(loc, if (finiteOrZero(values[0]) != 0f) 1 else 0)
                     }
 
                     "vec2" -> {
-                        GLES20.glUniform2f(loc, values.getOrElse(0) { 0f }, values.getOrElse(1) { 0f })
+                        if (values.size >= 2) {
+                            GLES20.glUniform2f(loc, finiteOrZero(values[0]), finiteOrZero(values[1]))
+                        }
                     }
 
                     "vec3" -> {
-                        GLES20.glUniform3f(
-                            loc,
-                            values.getOrElse(0) { 0f },
-                            values.getOrElse(1) { 0f },
-                            values.getOrElse(2) { 0f },
-                        )
+                        if (values.size >= 3) {
+                            GLES20.glUniform3f(
+                                loc,
+                                finiteOrZero(values[0]),
+                                finiteOrZero(values[1]),
+                                finiteOrZero(values[2]),
+                            )
+                        }
                     }
 
                     "vec4" -> {
-                        GLES20.glUniform4f(
-                            loc,
-                            values.getOrElse(0) { 0f },
-                            values.getOrElse(1) { 0f },
-                            values.getOrElse(2) { 0f },
-                            values.getOrElse(3) { 0f },
-                        )
+                        if (values.size >= 4) {
+                            GLES20.glUniform4f(
+                                loc,
+                                finiteOrZero(values[0]),
+                                finiteOrZero(values[1]),
+                                finiteOrZero(values[2]),
+                                finiteOrZero(values[3]),
+                            )
+                        }
                     }
 
                     else -> {
                         when (values.size) {
-                            1 -> GLES20.glUniform1f(loc, values[0])
-                            2 -> GLES20.glUniform2f(loc, values[0], values[1])
-                            3 -> GLES20.glUniform3f(loc, values[0], values[1], values[2])
-                            else -> GLES20.glUniform4f(loc, values[0], values[1], values[2], values.getOrElse(3) { 0f })
+                            1 -> {
+                                GLES20.glUniform1f(loc, finiteOrZero(values[0]))
+                            }
+
+                            2 -> {
+                                GLES20.glUniform2f(loc, finiteOrZero(values[0]), finiteOrZero(values[1]))
+                            }
+
+                            3 -> {
+                                GLES20.glUniform3f(
+                                    loc,
+                                    finiteOrZero(values[0]),
+                                    finiteOrZero(values[1]),
+                                    finiteOrZero(values[2]),
+                                )
+                            }
+
+                            else -> {
+                                GLES20.glUniform4f(
+                                    loc,
+                                    finiteOrZero(values[0]),
+                                    finiteOrZero(values[1]),
+                                    finiteOrZero(values[2]),
+                                    finiteOrZero(values[3]),
+                                )
+                            }
                         }
                     }
                 }
@@ -211,6 +245,8 @@ class LiveGlslSandboxKernel {
         }
         usingFallback = true
     }
+
+    private fun finiteOrZero(value: Float): Float = if (value.isFinite()) value else 0f
 
     /**
      * Compile [wrapped] in a disposable program purely to read the info log.
@@ -266,9 +302,11 @@ void main() {
          * Parse Mesa (`0:12(5): error: ...`), ARM Mali / Khronos
          * (`ERROR: 0:12: ...`) and Adreno / ANGLE (`0:12: P0001: ...`) driver
          * logs into structured errors carrying the 1-based wrapped line number.
+         * Warnings are only reported when no error line was parsed (P1-07).
          */
         fun parseInfoLog(log: String): List<GlslError> {
             val errors = ArrayList<GlslError>()
+            val warnings = ArrayList<GlslError>()
             for (line in log.lines()) {
                 val mesa = mesaRegex.find(line)
                 if (mesa != null) {
@@ -276,8 +314,9 @@ void main() {
                     val lineNo = mesa.groupValues[2].toIntOrNull() ?: 0
                     val severity = mesa.groupValues[4].lowercase()
                     val message = mesa.groupValues[5]
-                    if (severity == "error" || severity == "warning") {
-                        errors.add(GlslError(lineNo, message.trim(), "shader#$shaderIndex"))
+                    when (severity) {
+                        "error" -> errors.add(GlslError(lineNo, message.trim(), "shader#$shaderIndex"))
+                        "warning" -> warnings.add(GlslError(lineNo, message.trim(), "shader#$shaderIndex"))
                     }
                     continue
                 }
@@ -286,13 +325,18 @@ void main() {
                     val shaderIndex = generic.groupValues[2].toIntOrNull() ?: 0
                     val lineNo = generic.groupValues[3].toIntOrNull() ?: 0
                     val message = generic.groupValues[4]
-                    errors.add(GlslError(lineNo, message.trim(), "shader#$shaderIndex"))
+                    val entry = GlslError(lineNo, message.trim(), "shader#$shaderIndex")
+                    if (generic.groupValues[1].equals("WARNING", ignoreCase = true)) {
+                        warnings.add(entry)
+                    } else {
+                        errors.add(entry)
+                    }
                 } else if (line.contains("error", ignoreCase = true) && line.isNotBlank()) {
                     errors.add(GlslError(0, line.trim()))
                 }
             }
-            if (errors.isEmpty() && log.isNotBlank()) {
-                errors.add(GlslError(0, log.trim()))
+            if (errors.isEmpty()) {
+                return if (warnings.isEmpty() && log.isNotBlank()) listOf(GlslError(0, log.trim())) else warnings
             }
             return errors
         }

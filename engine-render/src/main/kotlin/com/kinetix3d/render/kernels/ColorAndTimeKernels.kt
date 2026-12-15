@@ -36,15 +36,21 @@ class ColorAndTimeKernels(
     private val datamoshQuad = FullscreenQuadEs3()
     private val copyQuad = FullscreenQuadEs3()
 
-    // ---- TimeFX temporal ring buffer (RGBA8 history) ----
-    private val history = ArrayList<Int>() // texture ids, oldest first
+    // ---- TimeFX temporal ring buffer (RGBA8 history, pre-allocated circular slots) ----
+    private val historyTex = IntArray(MAX_HISTORY_UNITS)
+    private val historyFbos = IntArray(MAX_HISTORY_UNITS)
+    private var historyCount = 0
+    private var historyHead = 0
+    private var ringSlots = 0
     private var ringWidth = 0
     private var ringHeight = 0
-    private var historyFbo = 0
+    private var lastTimeFxMode: TimeFxMode? = null
 
-    // ---- datamosh persistent FBO ----
-    private var datamoshFbo = 0
-    private var datamoshTexture = 0
+    // ---- datamosh persistent ping-pong FBO pair ----
+    private val datamoshFbos = IntArray(2)
+    private val datamoshTextures = IntArray(2)
+    private var datamoshWriteIdx = 0
+    private var datamoshSeeded = false
     private var datamoshW = 0
     private var datamoshH = 0
 
@@ -53,7 +59,8 @@ class ColorAndTimeKernels(
     private var curvesCacheKey = ""
     private var lut3dTex = 0
     private var lut3dSize = 0
-    private var lut3dCacheKey = ""
+    private var lut3dPreset = -1
+    private var lastCubeText: String? = null
     private var lutDomainMin = floatArrayOf(0f, 0f, 0f)
     private var lutDomainMax = floatArrayOf(1f, 1f, 1f)
 
@@ -62,12 +69,22 @@ class ColorAndTimeKernels(
     private var cachedMatteMtime: Long = 0L
     private var matteTextureId: Int = 0
 
-    fun initialize(): Boolean =
-        colorSuiteQuad.create(COLOR_SUITE_FRAG) &&
-            keyerQuad.create(KEYER_FRAG) &&
-            timeFxQuad.create(TIME_FX_FRAG) &&
-            datamoshQuad.create(DATA_MOSH_FRAG) &&
-            copyQuad.create(COPY_FRAG)
+    /** Non-finite floats become [fallback] so NaN never reaches a uniform or a persistent buffer. */
+    private fun finite(
+        v: Float,
+        fallback: Float = 0f,
+    ): Float = if (v.isFinite()) v else fallback
+
+    fun initialize(): Boolean {
+        val ok =
+            colorSuiteQuad.create(COLOR_SUITE_FRAG) &&
+                keyerQuad.create(KEYER_FRAG) &&
+                timeFxQuad.create(TIME_FX_FRAG) &&
+                datamoshQuad.create(DATA_MOSH_FRAG) &&
+                copyQuad.create(COPY_FRAG)
+        if (!ok) release()
+        return ok
+    }
 
     // ===================== color-suite =====================
     enum class ColorSuiteMode { CDL, CURVES, LUT, HSL, DUOTONE }
@@ -115,50 +132,86 @@ class ColorAndTimeKernels(
     ) {
         bind(inputTexture, outputFramebuffer, width, height, colorSuiteQuad)
         val p = colorSuiteQuad.programId
-        ensureCurvesLutTex(curveShadows, curveMidtones, curveHighlights)
-        ensureLut3dTex(lutPreset, lutCubeText)
+        if (mode == ColorSuiteMode.CURVES) {
+            ensureCurvesLutTex(
+                finite(curveShadows, 0.25f),
+                finite(curveMidtones, 0.5f),
+                finite(curveHighlights, 0.75f),
+            )
+        } else {
+            // No CURVES upload outside CURVES mode; bind unit 1 to texture 0.
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + 1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        }
+        if (mode == ColorSuiteMode.LUT) {
+            ensureLut3dTex(lutPreset, lutCubeText)
+        } else {
+            // sampler3D must never see a GL_TEXTURE_2D binding: unbind the 3D unit.
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + 2)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, 0)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        }
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTexture"), 0)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uCurvesLut"), 1)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uLut3d"), 2)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uContrast"), contrast)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uSaturation"), saturation)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTemperature"), temperature)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTint"), tint)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uExposure"), exposure)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uContrast"), finite(contrast, 1f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uSaturation"), finite(saturation, 1f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTemperature"), finite(temperature))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTint"), finite(tint))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uExposure"), finite(exposure))
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMode"), mode.ordinal)
         GLES20.glUniform4f(
             GLES20.glGetUniformLocation(p, "uShadowColor"),
-            shadowColorR,
-            shadowColorG,
-            shadowColorB,
-            shadowColorA,
+            finite(shadowColorR),
+            finite(shadowColorG),
+            finite(shadowColorB),
+            finite(shadowColorA, 1f),
         )
         GLES20.glUniform4f(
             GLES20.glGetUniformLocation(p, "uHighlightColor"),
-            highlightColorR,
-            highlightColorG,
-            highlightColorB,
-            highlightColorA,
+            finite(highlightColorR, 1f),
+            finite(highlightColorG, 1f),
+            finite(highlightColorB, 1f),
+            finite(highlightColorA, 1f),
         )
-        GLES20.glUniform4f(GLES20.glGetUniformLocation(p, "uLift"), liftR, liftG, liftB, liftA)
-        GLES20.glUniform4f(GLES20.glGetUniformLocation(p, "uGamma"), gammaR, gammaG, gammaB, gammaA)
-        GLES20.glUniform4f(GLES20.glGetUniformLocation(p, "uGain"), gainR, gainG, gainB, gainA)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uOffset"), offset)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uLutIntensity"), lutIntensity)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uHueShift"), hueShift)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uLumaShift"), lumaShift)
+        GLES20.glUniform4f(
+            GLES20.glGetUniformLocation(p, "uLift"),
+            finite(liftR),
+            finite(liftG),
+            finite(liftB),
+            finite(liftA, 1f),
+        )
+        GLES20.glUniform4f(
+            GLES20.glGetUniformLocation(p, "uGamma"),
+            finite(gammaR, 0.5f),
+            finite(gammaG, 0.5f),
+            finite(gammaB, 0.5f),
+            finite(gammaA, 1f),
+        )
+        GLES20.glUniform4f(
+            GLES20.glGetUniformLocation(p, "uGain"),
+            finite(gainR, 1f),
+            finite(gainG, 1f),
+            finite(gainB, 1f),
+            finite(gainA, 1f),
+        )
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uOffset"), finite(offset))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uLutIntensity"), finite(lutIntensity, 1f).coerceIn(0f, 1f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uHueShift"), finite(hueShift))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uLumaShift"), finite(lumaShift))
         GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uLutSize"), lut3dSize.coerceAtLeast(1).toFloat())
         GLES20.glUniform3f(
             GLES20.glGetUniformLocation(p, "uLutDomainMin"),
-            lutDomainMin[0],
-            lutDomainMin[1],
-            lutDomainMin[2],
+            finite(lutDomainMin[0]),
+            finite(lutDomainMin[1]),
+            finite(lutDomainMin[2]),
         )
         GLES20.glUniform3f(
             GLES20.glGetUniformLocation(p, "uLutDomainMax"),
-            lutDomainMax[0],
-            lutDomainMax[1],
-            lutDomainMax[2],
+            finite(lutDomainMax[0], 1f),
+            finite(lutDomainMax[1], 1f),
+            finite(lutDomainMax[2], 1f),
         )
         colorSuiteQuad.draw()
         unbind()
@@ -210,8 +263,16 @@ class ColorAndTimeKernels(
         preset: Int,
         cubeText: String?,
     ) {
-        val key = if (cubeText != null) "cube:${cubeText.hashCode()}" else "builtin:$preset"
-        if (lut3dTex != 0 && lut3dCacheKey == key) {
+        val builtinPreset = preset.coerceIn(0, 6)
+        val cacheHit =
+            lut3dTex != 0 &&
+                if (cubeText != null) {
+                    // Content equality, not hashCode(): no collision can serve the wrong LUT.
+                    lastCubeText == cubeText
+                } else {
+                    lastCubeText == null && lut3dPreset == builtinPreset
+                }
+        if (cacheHit) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + 2)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lut3dTex)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -224,9 +285,9 @@ class ColorAndTimeKernels(
         }
         val lut =
             if (cubeText != null) {
-                CubeLutParser.parse(cubeText).getOrNull() ?: CubeLutParser.builtinLut(preset.coerceIn(0, 6))
+                CubeLutParser.parse(cubeText).getOrNull() ?: CubeLutParser.builtinLut(builtinPreset)
             } else {
-                CubeLutParser.builtinLut(preset.coerceIn(0, 6))
+                CubeLutParser.builtinLut(builtinPreset)
             }
         lut3dSize = lut.size
         lutDomainMin = lut.domainMin.copyOf()
@@ -254,7 +315,8 @@ class ColorAndTimeKernels(
         GLES20.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_R, GLES20.GL_CLAMP_TO_EDGE)
-        lut3dCacheKey = key
+        lut3dPreset = builtinPreset
+        lastCubeText = cubeText
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     }
 
@@ -278,7 +340,9 @@ class ColorAndTimeKernels(
         matteView: Int = 0,
         matteTextureId: Int = 0,
     ) {
-        bind(inputTexture, outputFramebuffer, width, height, keyerQuad)
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
+        bind(inputTexture, outputFramebuffer, safeW, safeH, keyerQuad)
         val p = keyerQuad.programId
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTexture"), 0)
         GLES20.glUniform1i(
@@ -292,13 +356,19 @@ class ColorAndTimeKernels(
         } else {
             GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMatteTex"), 0)
         }
-        GLES20.glUniform4f(GLES20.glGetUniformLocation(p, "uKeyColor"), keyColorR, keyColorG, keyColorB, keyColorA)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTolerance"), tolerance)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uSoftness"), softness)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uDespill"), despill)
+        GLES20.glUniform4f(
+            GLES20.glGetUniformLocation(p, "uKeyColor"),
+            finite(keyColorR),
+            finite(keyColorG),
+            finite(keyColorB),
+            finite(keyColorA, 1f),
+        )
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTolerance"), finite(tolerance).coerceIn(0f, 1f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uSoftness"), finite(softness).coerceIn(0f, 1f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uDespill"), finite(despill).coerceIn(0f, 1f))
         // choke in texels
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / width, 1f / height)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uChoke"), choke)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / safeW, 1f / safeH)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uChoke"), finite(choke).coerceIn(0f, 1f))
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMatteView"), matteView.coerceIn(0, 2))
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMode"), mode.ordinal)
         keyerQuad.draw()
@@ -392,46 +462,44 @@ class ColorAndTimeKernels(
         timeSeconds: Float,
         tier: HardwareTier = profile.tier,
     ) {
-        // maintain temporal history ring
-        ensureRing(width, height, tier)
-        pushHistory(inputTexture, width, height, tier)
-
-        val slots =
-            TimeFxBudgetPolicy.maxSlots(
-                tier = tier,
-                export = false,
-                width = width,
-                height = height,
-            )
+        if (!ensureRing(width, height, tier)) return
+        val slots = ringSlots
+        // FREEZE captures the incoming frame once on entry; every other mode draws from t-1 first.
+        if (mode == TimeFxMode.FREEZE && (lastTimeFxMode != TimeFxMode.FREEZE || historyCount == 0)) {
+            pushHistory(inputTexture)
+        }
 
         bind(inputTexture, outputFramebuffer, width, height, timeFxQuad)
         val p = timeFxQuad.programId
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTexture"), 0)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMode"), mode.ordinal)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uShutterAngle"), shutterAngle)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uStepSeconds"), stepSeconds)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uShutterAngle"), finite(shutterAngle, 180f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uStepSeconds"), finite(stepSeconds, 0.1f))
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uEchoCount"), echoCount.coerceIn(1, slots))
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTime"), timeSeconds)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTime"), finite(timeSeconds))
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uSlots"), slots)
-        // bind history frames to texture units 1..
-        val historyCount = history.size.coerceAtMost(slots).coerceAtMost(MAX_HISTORY_UNITS)
-        for (i in 0 until historyCount) {
-            val unit = 1 + i
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + unit)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, history[history.size - 1 - i])
+        // bind history frames to texture units 1.. (uHistory[0] is the previous frame)
+        val historyCountToBind = historyCount.coerceAtMost(slots).coerceAtMost(MAX_HISTORY_UNITS)
+        for (i in 0 until historyCountToBind) {
+            val ringIdx = (historyHead - i + ringSlots) % ringSlots
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + 1 + i)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, historyTex[ringIdx])
         }
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uHistoryCount"), historyCount)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uHistoryCount"), historyCountToBind)
         // uHistory sampler array -> contiguous units
-        val units = IntArray(MAX_HISTORY_UNITS) { if (it < historyCount) it + 1 else 0 }
+        val units = IntArray(MAX_HISTORY_UNITS) { if (it < historyCountToBind) it + 1 else 0 }
         GLES20.glUniform1iv(GLES20.glGetUniformLocation(p, "uHistory"), units.size, units, 0)
         timeFxQuad.draw()
         // unbind history
-        for (i in 0 until historyCount) {
+        for (i in 0 until historyCountToBind) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + 1 + i)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
         }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         unbind()
+
+        if (mode != TimeFxMode.FREEZE) pushHistory(inputTexture)
+        lastTimeFxMode = mode
     }
 
     // ===================== datamosh =====================
@@ -443,28 +511,45 @@ class ColorAndTimeKernels(
         intensity: Float,
         seed: Float,
     ) {
-        ensureDatamosh(width, height)
-        // draw into datamosh persistent FBO combining current + previous
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, datamoshFbo)
-        GLES20.glViewport(0, 0, width, height)
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
+        if (!ensureDatamosh(safeW, safeH)) return
+        val writeIdx = datamoshWriteIdx
+        val readIdx = 1 - writeIdx
+        if (!datamoshSeeded) {
+            // seed the read buffer so the first frame has valid history
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, datamoshFbos[readIdx])
+            GLES20.glViewport(0, 0, safeW, safeH)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, inputTexture)
+            val cp = copyQuad.programId
+            GLES20.glUseProgram(cp)
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(cp, "uTexture"), 0)
+            copyQuad.draw()
+            datamoshSeeded = true
+        }
+
+        // draw into the write buffer, sampling current + previous (never the attached texture)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, datamoshFbos[writeIdx])
+        GLES20.glViewport(0, 0, safeW, safeH)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, inputTexture)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, datamoshTexture)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, datamoshTextures[readIdx])
         val dp = datamoshQuad.programId
         GLES20.glUseProgram(dp)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(dp, "uCurrent"), 0)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(dp, "uPrevious"), 1)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(dp, "uIntensity"), intensity)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(dp, "uSeed"), seed)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(dp, "uTexel"), 1f / width, 1f / height)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(dp, "uIntensity"), finite(intensity).coerceIn(0f, 1f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(dp, "uSeed"), finite(seed))
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(dp, "uTexel"), 1f / safeW, 1f / safeH)
         datamoshQuad.draw()
 
-        // copy datamosh result to output
+        // copy the fresh result to output, then flip the ping-pong pair
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, outputFramebuffer)
-        GLES20.glViewport(0, 0, width, height)
+        GLES20.glViewport(0, 0, safeW, safeH)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, datamoshTexture)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, datamoshTextures[writeIdx])
         val cp = copyQuad.programId
         GLES20.glUseProgram(cp)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(cp, "uTexture"), 0)
@@ -474,6 +559,7 @@ class ColorAndTimeKernels(
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        datamoshWriteIdx = readIdx
     }
 
     // ===================== trim / release =====================
@@ -487,7 +573,6 @@ class ColorAndTimeKernels(
 
     fun release() {
         trimCaches()
-        clearMatteCache()
         if (curvesLutTex != 0) {
             GLES20.glDeleteTextures(1, intArrayOf(curvesLutTex), 0)
             curvesLutTex = 0
@@ -497,7 +582,8 @@ class ColorAndTimeKernels(
             GLES20.glDeleteTextures(1, intArrayOf(lut3dTex), 0)
             lut3dTex = 0
             lut3dSize = 0
-            lut3dCacheKey = ""
+            lut3dPreset = -1
+            lastCubeText = null
         }
         colorSuiteQuad.release()
         keyerQuad.release()
@@ -511,54 +597,63 @@ class ColorAndTimeKernels(
         width: Int,
         height: Int,
         tier: HardwareTier = profile.tier,
-    ) {
+    ): Boolean {
         val (w, h) = TimeFxBudgetPolicy.clampFrame(tier, width, height)
-        if (ringWidth == w && ringHeight == h && historyFbo != 0) return
+        val slots =
+            TimeFxBudgetPolicy
+                .maxSlots(tier, export = false, width = w, height = h)
+                .coerceIn(1, MAX_HISTORY_UNITS)
+        if (ringWidth == w && ringHeight == h && ringSlots == slots && historyTex[0] != 0) return true
         clearHistory()
         ringWidth = w
         ringHeight = h
-        // scratch FBO used to snapshot incoming frames into ring textures
-        val fbos = IntArray(1)
-        GLES20.glGenFramebuffers(1, fbos, 0)
-        historyFbo = fbos[0]
+        ringSlots = slots
+        GLES20.glGenTextures(slots, historyTex, 0)
+        GLES20.glGenFramebuffers(slots, historyFbos, 0)
+        for (i in 0 until slots) {
+            if (historyTex[i] == 0 || historyFbos[i] == 0) {
+                clearHistory()
+                return false
+            }
+            if (!createRgba8Target(historyFbos[i], historyTex[i], w, h)) {
+                clearHistory()
+                return false
+            }
+        }
+        historyCount = 0
+        historyHead = 0
+        return true
     }
 
-    private fun pushHistory(
-        inputTexture: Int,
+    /** Allocates an RGBA8 CLAMP_TO_EDGE texture attached to [fbo]; false when incomplete. */
+    private fun createRgba8Target(
+        fbo: Int,
+        tex: Int,
         width: Int,
         height: Int,
-        tier: HardwareTier = profile.tier,
-    ) {
-        val slots =
-            TimeFxBudgetPolicy.maxSlots(tier, export = false, width = ringWidth, height = ringHeight)
-        // copy current frame into a new ring texture
-        val tex = IntArray(1)
-        GLES20.glGenTextures(1, tex, 0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[0])
-        GLES20.glTexImage2D(
-            GLES20.GL_TEXTURE_2D,
-            0,
-            GLES20.GL_RGBA,
-            ringWidth,
-            ringHeight,
-            0,
-            GLES20.GL_RGBA,
-            GLES20.GL_UNSIGNED_BYTE,
-            null,
-        )
+    ): Boolean {
+        val fmt = GLES20.GL_RGBA
+        val type = GLES20.GL_UNSIGNED_BYTE
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, fmt, width, height, 0, fmt, type, null)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-        // render input into ring texture at ring resolution
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, historyFbo)
-        GLES20.glFramebufferTexture2D(
-            GLES20.GL_FRAMEBUFFER,
-            GLES20.GL_COLOR_ATTACHMENT0,
-            GLES20.GL_TEXTURE_2D,
-            tex[0],
-            0,
-        )
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
+        val attach = GLES20.GL_COLOR_ATTACHMENT0
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, attach, GLES20.GL_TEXTURE_2D, tex, 0)
+        val complete = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        return complete
+    }
+
+    private fun pushHistory(inputTexture: Int) {
+        if (ringSlots <= 0 || ringWidth <= 0 || ringHeight <= 0) return
+        val idx = (historyHead + 1) % ringSlots
+        // snapshot the incoming frame into the next pre-allocated ring slot
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, historyFbos[idx])
         GLES20.glViewport(0, 0, ringWidth, ringHeight)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, inputTexture)
@@ -568,71 +663,63 @@ class ColorAndTimeKernels(
         copyQuad.draw()
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
-
-        history += tex[0]
-        while (history.size > slots.coerceAtLeast(1)) {
-            GLES20.glDeleteTextures(1, intArrayOf(history.removeAt(0)), 0)
-        }
+        historyHead = idx
+        historyCount = (historyCount + 1).coerceAtMost(ringSlots)
     }
 
     private fun clearHistory() {
-        for (t in history) GLES20.glDeleteTextures(1, intArrayOf(t), 0)
-        history.clear()
-        if (historyFbo != 0) {
-            GLES20.glDeleteFramebuffers(1, intArrayOf(historyFbo), 0)
-            historyFbo = 0
+        if (ringSlots > 0) {
+            GLES20.glDeleteTextures(ringSlots, historyTex, 0)
+            GLES20.glDeleteFramebuffers(ringSlots, historyFbos, 0)
+            for (i in 0 until ringSlots) {
+                historyTex[i] = 0
+                historyFbos[i] = 0
+            }
         }
+        historyCount = 0
+        historyHead = 0
+        ringSlots = 0
         ringWidth = 0
         ringHeight = 0
+        lastTimeFxMode = null
     }
 
     private fun ensureDatamosh(
         width: Int,
         height: Int,
-    ) {
-        if (datamoshFbo != 0 && datamoshW == width && datamoshH == height) return
+    ): Boolean {
+        if (datamoshFbos[0] != 0 && datamoshW == width && datamoshH == height) return true
         deleteDatamosh()
-        val fbos = IntArray(1)
-        val texs = IntArray(1)
-        GLES20.glGenFramebuffers(1, fbos, 0)
-        GLES20.glGenTextures(1, texs, 0)
-        datamoshFbo = fbos[0]
-        datamoshTexture = texs[0]
+        GLES20.glGenFramebuffers(2, datamoshFbos, 0)
+        GLES20.glGenTextures(2, datamoshTextures, 0)
+        for (i in 0 until 2) {
+            if (datamoshFbos[i] == 0 || datamoshTextures[i] == 0) {
+                deleteDatamosh()
+                return false
+            }
+            if (!createRgba8Target(datamoshFbos[i], datamoshTextures[i], width, height)) {
+                deleteDatamosh()
+                return false
+            }
+        }
         datamoshW = width
         datamoshH = height
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, datamoshTexture)
-        GLES20.glTexImage2D(
-            GLES20.GL_TEXTURE_2D,
-            0,
-            GLES20.GL_RGBA,
-            width,
-            height,
-            0,
-            GLES20.GL_RGBA,
-            GLES20.GL_UNSIGNED_BYTE,
-            null,
-        )
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, datamoshFbo)
-        GLES20.glFramebufferTexture2D(
-            GLES20.GL_FRAMEBUFFER,
-            GLES20.GL_COLOR_ATTACHMENT0,
-            GLES20.GL_TEXTURE_2D,
-            datamoshTexture,
-            0,
-        )
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        datamoshWriteIdx = 0
+        datamoshSeeded = false
+        return true
     }
 
     private fun deleteDatamosh() {
-        if (datamoshFbo != 0) GLES20.glDeleteFramebuffers(1, intArrayOf(datamoshFbo), 0)
-        if (datamoshTexture != 0) GLES20.glDeleteTextures(1, intArrayOf(datamoshTexture), 0)
-        datamoshFbo = 0
-        datamoshTexture = 0
+        for (i in 0 until 2) {
+            if (datamoshFbos[i] != 0) GLES20.glDeleteFramebuffers(1, intArrayOf(datamoshFbos[i]), 0)
+            if (datamoshTextures[i] != 0) GLES20.glDeleteTextures(1, intArrayOf(datamoshTextures[i]), 0)
+            datamoshFbos[i] = 0
+            datamoshTextures[i] = 0
+        }
         datamoshW = 0
         datamoshH = 0
+        datamoshWriteIdx = 0
+        datamoshSeeded = false
     }
 
     private fun bind(
@@ -643,7 +730,7 @@ class ColorAndTimeKernels(
         quad: FullscreenQuadEs3,
     ) {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, outputFramebuffer)
-        GLES20.glViewport(0, 0, width, height)
+        GLES20.glViewport(0, 0, width.coerceAtLeast(1), height.coerceAtLeast(1))
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, inputTexture)
         GLES20.glUseProgram(quad.programId)
@@ -713,7 +800,7 @@ void main(){ fragColor = texture(uTexture, vUv); }
 """
 
         // ---- color-suite ----
-        private const val COLOR_SUITE_FRAG = """#version 300 es
+        internal const val COLOR_SUITE_FRAG = """#version 300 es
 precision highp float;
 precision highp sampler3D;
 in vec2 vUv;
@@ -792,14 +879,11 @@ void main(){
     rgb = pow(max(rgb * slope + off, vec3(1e-6)), pwr);
     rgb = applyContrast(rgb, uContrast);
     rgb = applySaturation(rgb, uSaturation);
-  } else if (uMode == 1) { // CURVES: per-channel + master luma from 256x1 LUT
-    vec3 curved = vec3(
-      texture(uCurvesLut, vec2(clamp(rgb.r, 0.0, 1.0), 0.5)).r,
-      texture(uCurvesLut, vec2(clamp(rgb.g, 0.0, 1.0), 0.5)).g,
-      texture(uCurvesLut, vec2(clamp(rgb.b, 0.0, 1.0), 0.5)).b);
-    float l0 = luma(rgb);
-    float l1 = texture(uCurvesLut, vec2(clamp(l0, 0.0, 1.0), 0.5)).a;
-    rgb = l0 > 1e-5 ? curved * (l1 / l0) : curved;
+  } else if (uMode == 1) { // CURVES: per-channel 256x1 LUT with half-texel inset
+    float uR = (clamp(rgb.r, 0.0, 1.0) * 255.0 + 0.5) / 256.0;
+    float uG = (clamp(rgb.g, 0.0, 1.0) * 255.0 + 0.5) / 256.0;
+    float uB = (clamp(rgb.b, 0.0, 1.0) * 255.0 + 0.5) / 256.0;
+    rgb = vec3(texture(uCurvesLut, vec2(uR, 0.5)).r, texture(uCurvesLut, vec2(uG, 0.5)).g, texture(uCurvesLut, vec2(uB, 0.5)).b);
     rgb = applyContrast(rgb, uContrast);
     rgb = applySaturation(rgb, uSaturation);
   } else if (uMode == 2) { // LUT: 3D LUT with domain normalize + half-texel inset
@@ -891,10 +975,10 @@ void main(){
     if (uChoke > 0.0) {
       vec2 off = uTexel * clamp(uChoke * 60.0, 1.0, 4.0);
       float minNeighborAlpha = alpha;
-      vec3 nR = unpremul(texture(uTexture, vUv + vec2(off.x, 0.0))).rgb;
-      vec3 nL = unpremul(texture(uTexture, vUv - vec2(off.x, 0.0))).rgb;
-      vec3 nU = unpremul(texture(uTexture, vUv + vec2(0.0, off.y))).rgb;
-      vec3 nD = unpremul(texture(uTexture, vUv - vec2(0.0, off.y))).rgb;
+      vec3 nR = unpremul(texture(uTexture, clamp(vUv + vec2(off.x, 0.0), 0.0, 1.0))).rgb;
+      vec3 nL = unpremul(texture(uTexture, clamp(vUv - vec2(off.x, 0.0), 0.0, 1.0))).rgb;
+      vec3 nU = unpremul(texture(uTexture, clamp(vUv + vec2(0.0, off.y), 0.0, 1.0))).rgb;
+      vec3 nD = unpremul(texture(uTexture, clamp(vUv - vec2(0.0, off.y), 0.0, 1.0))).rgb;
       minNeighborAlpha = min(minNeighborAlpha, computeKeyAlpha(nR, uKeyColor.rgb, keyYcc, uMode, uTolerance, uSoftness));
       minNeighborAlpha = min(minNeighborAlpha, computeKeyAlpha(nL, uKeyColor.rgb, keyYcc, uMode, uTolerance, uSoftness));
       minNeighborAlpha = min(minNeighborAlpha, computeKeyAlpha(nU, uKeyColor.rgb, keyYcc, uMode, uTolerance, uSoftness));
@@ -912,7 +996,7 @@ void main(){
     if (keyLen > 1e-4) {
       vec3 srcYcc = rgbToYCbCr(rgb);
       srcYcc.yz -= max(dot(srcYcc.yz, keyDir), 0.0) * uDespill * keyDir;
-      rgb = yCbCrToRgb(srcYcc);
+      rgb = clamp(yCbCrToRgb(srcYcc), 0.0, 1.0);
     }
   }
   float outA = clamp(a * alpha, 0.0, 1.0);
@@ -987,7 +1071,7 @@ void main(){
   } else if (uMode == 3) { // STROBE
     float stepSec = max(uStepSeconds, 1e-4);
     bool on = mod(floor(uTime / stepSec), 2.0) < 0.5;
-    fragColor = on ? cur : (hist > 0 ? texture(uHistory[0], vUv) : vec4(0.0, 0.0, 0.0, cur.a));
+    fragColor = on ? cur : vec4(0.0, 0.0, 0.0, cur.a);
     return;
   }
   // SLIT_SCAN
@@ -1016,9 +1100,10 @@ void main(){
   vec4 smeared = texture(uPrevious, clamp(uv, 0.0, 1.0));
   // datamosh: retain previous P-frame data, blend current partially
   vec4 outColor = mix(smeared, cur, 1.0 - smear * 0.5);
-  // residual artifact noise
-  float n = hash(vUv * 100.0 + uSeed) * smear * 0.05;
+  // residual artifact noise, scaled by alpha so it never exceeds the frame's coverage
+  float n = hash(vUv * 100.0 + uSeed) * smear * 0.05 * outColor.a;
   outColor.rgb += vec3(n);
+  outColor.rgb = clamp(outColor.rgb, 0.0, outColor.a);
   fragColor = outColor;
 }
 """

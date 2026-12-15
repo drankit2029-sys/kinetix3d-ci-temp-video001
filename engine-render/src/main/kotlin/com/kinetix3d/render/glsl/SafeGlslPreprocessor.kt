@@ -61,6 +61,10 @@ object SafeGlslPreprocessor {
             "GL_ANDROID_extension_pack_es31a",
             "GL_KHR_blend_equation_advanced",
             "GL_KHR_robustness",
+            "GL_ARM_",
+            "GL_KHR_",
+            "GL_INTEL_",
+            "GL_OVR_",
             "GL_NV_",
             "GL_ARB_",
             "GL_AMD_",
@@ -77,8 +81,11 @@ object SafeGlslPreprocessor {
         )
 
     fun isBannedExtension(name: String): Boolean {
-        if (name in BANNED_EXTENSIONS) return true
-        return BANNED_EXTENSIONS.any { it.endsWith("_") && name.startsWith(it) }
+        val upper = name.uppercase()
+        return BANNED_EXTENSIONS.any { entry ->
+            val banned = entry.uppercase()
+            if (banned.endsWith("_")) upper.startsWith(banned) else upper == banned
+        }
     }
 
     private val defineRegex = Regex("""^\s*#\s*define\s+([A-Za-z_]\w*)(.*)$""")
@@ -103,66 +110,64 @@ object SafeGlslPreprocessor {
                 listOf(GlslError(0, "source size exceeds max $MAX_SOURCE_BYTES bytes (32 KB)")),
             )
         }
+        val noComments = stripComments(source)
+        // P0-03.1: line splicing (`#\` + newline + `extension`) is never allowed.
+        if (noComments.contains('\\')) {
+            return SafeGlslPreprocessResult.Error(
+                listOf(GlslError(0, "backslash / line continuation is blocked in the GLSL sandbox")),
+            )
+        }
         val errors = ArrayList<GlslError>()
-        val lines = stripComments(source).lines()
+        val lines = noComments.lines()
         val macros = LinkedHashMap<String, String>()
         var defineCount = 0
-        lines.forEachIndexed { index, line ->
-            val lineNo = index + 1
-            val trimmed = line.trim()
-            if (includeRegex.containsMatchIn(line)) {
-                errors.add(GlslError(lineNo, "`#include` is blocked in the GLSL sandbox", trimmed))
-            }
-            if (line.contains("##")) {
-                errors.add(GlslError(lineNo, "`##` token pasting is blocked in the GLSL sandbox", trimmed))
-            }
-            extensionRegex.find(line)?.let { match ->
-                val name = match.groupValues[1]
-                val behavior = match.groupValues[2]
-                if (isBannedExtension(name) || behavior.equals("require", true) ||
-                    behavior.equals("enable", true)
-                ) {
-                    errors.add(GlslError(lineNo, "banned `#extension $name`", trimmed))
-                }
-            }
-            defineRegex.find(line)?.let { match ->
-                defineCount++
-                if (defineCount > MAX_DEFINES) {
-                    errors.add(GlslError(lineNo, "too many #define macros ($defineCount > $MAX_DEFINES)", trimmed))
-                }
-                val name = match.groupValues[1]
-                val rawBody = match.groupValues[2]
-                if (rawBody.startsWith("(")) {
-                    errors.add(
-                        GlslError(
-                            lineNo,
-                            "function-like macros are blocked; only constant #define macros are allowed",
-                            trimmed,
-                        ),
-                    )
-                }
-                if (rawBody.trimEnd().endsWith("\\")) {
-                    errors.add(GlslError(lineNo, "line continuation in #define is blocked", trimmed))
-                }
-                macros[name] = rawBody.trim()
-            }
-        }
-        if (errors.isNotEmpty()) {
-            return SafeGlslPreprocessResult.Error(errors.sortedBy { it.line })
-        }
-        val out = StringBuilder()
+        val out = ExpansionBuffer()
         try {
             lines.forEachIndexed { index, line ->
                 val lineNo = index + 1
-                if (line.trimStart().startsWith("#")) {
-                    // Macros are expanded at use sites; blank the directive line to keep
-                    // line numbers stable without re-feeding it to the loop analyzer.
-                    if (defineRegex.containsMatchIn(line)) out.append("") else out.append(line)
+                val trimmed = line.trim()
+                if (includeRegex.containsMatchIn(line)) {
+                    errors.add(GlslError(lineNo, "`#include` is blocked in the GLSL sandbox", trimmed))
+                }
+                if (line.contains("##")) {
+                    errors.add(GlslError(lineNo, "`##` token pasting is blocked in the GLSL sandbox", trimmed))
+                }
+                extensionRegex.find(line)?.let { match ->
+                    val name = match.groupValues[1]
+                    val behavior = match.groupValues[2]
+                    if (isBannedExtension(name) || behavior.equals("require", true) ||
+                        behavior.equals("enable", true)
+                    ) {
+                        errors.add(GlslError(lineNo, "banned `#extension $name`", trimmed))
+                    }
+                }
+                val define = defineRegex.find(line)
+                if (define != null) {
+                    defineCount++
+                    if (defineCount > MAX_DEFINES) {
+                        errors.add(GlslError(lineNo, "too many #define macros ($defineCount > $MAX_DEFINES)", trimmed))
+                    }
+                    val name = define.groupValues[1]
+                    val rawBody = define.groupValues[2]
+                    if (rawBody.startsWith("(")) {
+                        errors.add(
+                            GlslError(
+                                lineNo,
+                                "function-like macros are blocked; only constant #define macros are allowed",
+                                trimmed,
+                            ),
+                        )
+                    }
+                    // P0-03.3: sequential scoping - only lines AFTER this define can use it.
+                    macros[name] = rawBody.trim()
+                    out.append("")
+                } else if (line.trimStart().startsWith("#")) {
+                    out.append(line)
                 } else {
                     expandInto(line, 0, macros, out, lineNo)
                 }
                 out.append('\n')
-                if (out.length > MAX_EXPANDED_BYTES) throw ExpansionBytesExceeded(lineNo)
+                if (out.bytes > MAX_EXPANDED_BYTES) throw ExpansionBytesExceeded(lineNo)
             }
         } catch (e: ExpansionDepthExceeded) {
             return SafeGlslPreprocessResult.Error(
@@ -173,7 +178,50 @@ object SafeGlslPreprocessor {
                 listOf(GlslError(e.line, "expanded source exceeds max $MAX_EXPANDED_BYTES bytes (64 KB)")),
             )
         }
+        if (errors.isNotEmpty()) {
+            return SafeGlslPreprocessResult.Error(errors.sortedBy { it.line })
+        }
+        // P0-03.4: re-scan every expanded line for directives hiding behind macros.
+        // Only `#version` is allowed (GlslSandboxValidator folds it into one ES 3.00 header).
+        val directiveErrors = ArrayList<GlslError>()
+        val versionRegex = Regex("""^#\s*version\b""")
+        out.toString().lines().forEachIndexed { index, line ->
+            val directive = line.trimStart()
+            if (directive.startsWith("#") && !versionRegex.containsMatchIn(directive)) {
+                directiveErrors.add(
+                    GlslError(index + 1, "disallowed preprocessor directive after macro expansion", line.trim()),
+                )
+            }
+        }
+        if (directiveErrors.isNotEmpty()) return SafeGlslPreprocessResult.Error(directiveErrors)
         return SafeGlslPreprocessResult.Ok(out.toString())
+    }
+
+    /** StringBuilder with an incremental UTF-8 byte counter (P1-04). */
+    private class ExpansionBuffer {
+        private val sb = StringBuilder()
+        var bytes: Long = 0L
+            private set
+
+        fun append(text: String) {
+            sb.append(text)
+            for (c in text) bytes += charBytes(c)
+        }
+
+        fun append(c: Char) {
+            sb.append(c)
+            bytes += charBytes(c)
+        }
+
+        private fun charBytes(c: Char): Int =
+            when {
+                c.code < 0x80 -> 1
+                c.code < 0x800 -> 2
+                c.code in 0xD800..0xDFFF -> 2
+                else -> 3
+            }
+
+        override fun toString(): String = sb.toString()
     }
 
     /** Recursive expansion with a hard depth cap and a hard output-size cap. */
@@ -181,7 +229,7 @@ object SafeGlslPreprocessor {
         text: String,
         depth: Int,
         macros: Map<String, String>,
-        out: StringBuilder,
+        out: ExpansionBuffer,
         lineNo: Int,
     ) {
         if (depth > MAX_EXPANSION_DEPTH) throw ExpansionDepthExceeded(lineNo)
@@ -202,7 +250,7 @@ object SafeGlslPreprocessor {
                 out.append(c)
                 i++
             }
-            if (out.length > MAX_EXPANDED_BYTES) throw ExpansionBytesExceeded(lineNo)
+            if (out.bytes > MAX_EXPANDED_BYTES) throw ExpansionBytesExceeded(lineNo)
         }
     }
 
@@ -227,6 +275,8 @@ object SafeGlslPreprocessor {
                 if (c == '*' && i + 1 < source.length && source[i + 1] == '/') {
                     inBlock = false
                     i += 2
+                    // P1-03: closing space keeps `int/*c*/x` -> `int x`, never `intx`.
+                    sb.append(' ')
                 } else {
                     if (c == '\n') sb.append('\n')
                     i++

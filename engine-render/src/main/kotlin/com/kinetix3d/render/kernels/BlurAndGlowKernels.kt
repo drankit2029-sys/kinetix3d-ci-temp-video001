@@ -40,12 +40,19 @@ class BlurAndGlowKernels {
                 glowExtractQuad.create(GLOW_EXTRACT_FRAG) &&
                 glowCombineQuad.create(GLOW_COMBINE_FRAG)
         ready = ok
+        if (!ok) release()
         return ok
     }
 
+    /** Non-finite floats become [fallback] so NaN never reaches a uniform. */
+    private fun finite(
+        v: Float,
+        fallback: Float = 0f,
+    ): Float = if (v.isFinite()) v else fallback
+
     // ===================== Kawase dual-filter mip pyramid =====================
 
-    /** kawase: Dual-Kawase mip pyramid, mipLevels clamped 1..6; each intermediate FBO released immediately. */
+    /** kawase: Dual-Kawase mip pyramid, mipLevels clamped 1..6; peak <= 2 intermediate FBOs. */
     fun renderKawase(
         inputTexture: Int,
         outputFramebuffer: Int,
@@ -58,68 +65,75 @@ class BlurAndGlowKernels {
         stretchY: Float = 1f,
     ): Boolean {
         val levels = mipLevels.coerceIn(1, 6)
-        val sx = stretchX.coerceAtLeast(0.05f)
-        val sy = stretchY.coerceAtLeast(0.05f)
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
+        val sx = finite(stretchX, 1f).coerceAtLeast(0.05f)
+        val sy = finite(stretchY, 1f).coerceAtLeast(0.05f)
+        val radius = finite(radiusPx).coerceAtLeast(0f)
         var srcTex = inputTexture
-        var srcW = width
-        var srcH = height
-        val acquired = ArrayList<ReferenceCountedFboPool.Handle>(levels)
-        val downscaled = ArrayList<ReferenceCountedFboPool.Handle>(levels)
+        var srcW = safeW
+        var srcH = safeH
+        val levelDims = ArrayList<Pair<Int, Int>>(levels)
 
-        // ---- downsample chain ----
+        // ---- downsample chain: only the current level is held between passes ----
+        var prevDown: ReferenceCountedFboPool.Handle? = null
         for (level in 1..levels) {
             val w = (srcW / 2).coerceAtLeast(1)
             val h = (srcH / 2).coerceAtLeast(1)
-            val h2 =
+            val curr =
                 pool.acquire(w, h) ?: run {
-                    releaseAll(pool, acquired + downscaled)
+                    prevDown?.let { pool.release(it) }
                     return false
                 }
             kawaseDown(
                 srcTex,
-                h2.framebufferId,
+                curr.framebufferId,
                 w,
                 h,
-                offset = 0.5f + radiusPx * 0.5f * level / levels,
+                offset = 0.5f + radius * 0.5f * level / levels,
                 halfPixelX = 1f / (srcW * 2f) * sx,
                 halfPixelY = 1f / (srcH * 2f) * sy,
             )
-            downscaled += h2
-            acquired += h2
-            srcTex = h2.textureId
+            prevDown?.let { pool.release(it) }
+            prevDown = curr
+            levelDims += w to h
+            srcTex = curr.textureId
             srcW = w
             srcH = h
         }
 
-        // ---- upsample chain back; return each intermediate FBO immediately ----
+        // ---- upsample chain back; read bottom, release it after the first pass ----
         var upSrc = srcTex
         var upW = srcW
         var upH = srcH
+        var bottom: ReferenceCountedFboPool.Handle? = prevDown
         var prevUp: ReferenceCountedFboPool.Handle? = null
         for (level in (levels - 1) downTo 0) {
             val targetW: Int
             val targetH: Int
             if (level == 0) {
-                targetW = width
-                targetH = height
+                targetW = safeW
+                targetH = safeH
             } else {
-                targetW = downscaled[level - 1].width
-                targetH = downscaled[level - 1].height
+                targetW = levelDims[level - 1].first
+                targetH = levelDims[level - 1].second
             }
             val halfX = 1f / (upW * 2f) * sx
             val halfY = 1f / (upH * 2f) * sy
-            val off = 0.5f + radiusPx * 0.5f * (level + 1) / levels
+            val off = 0.5f + radius * 0.5f * (level + 1) / levels
             if (level == 0) {
                 kawaseUp(upSrc, outputFramebuffer, targetW, targetH, off, halfX, halfY)
             } else {
                 val up =
                     pool.acquire(targetW, targetH) ?: run {
                         prevUp?.let { pool.release(it) }
-                        releaseAll(pool, acquired)
+                        bottom?.let { pool.release(it) }
                         return false
                     }
                 kawaseUp(upSrc, up.framebufferId, targetW, targetH, off, halfX, halfY)
-                // read from `up` next; return the previously-created up intermediate immediately
+                // the bottom-most down level has been consumed by the first upsample pass
+                bottom?.let { pool.release(it) }
+                bottom = null
                 prevUp?.let { pool.release(it) }
                 upSrc = up.textureId
                 upW = targetW
@@ -128,9 +142,7 @@ class BlurAndGlowKernels {
             }
         }
         prevUp?.let { pool.release(it) }
-
-        // release downscaled intermediates
-        releaseAll(pool, downscaled)
+        bottom?.let { pool.release(it) }
         return true
     }
 
@@ -148,14 +160,15 @@ class BlurAndGlowKernels {
         mode: BlurMode,
         quality: Int,
     ) {
+        val angle = finite(angleDegrees)
         drawBlur(
             inputTexture,
             outputFramebuffer,
             width,
             height,
             radiusPx = radiusPx,
-            dirX = kotlin.math.cos(Math.toRadians(angleDegrees.toDouble())).toFloat(),
-            dirY = kotlin.math.sin(Math.toRadians(angleDegrees.toDouble())).toFloat(),
+            dirX = kotlin.math.cos(Math.toRadians(angle.toDouble())).toFloat(),
+            dirY = kotlin.math.sin(Math.toRadians(angle.toDouble())).toFloat(),
             mode = mode,
             samples = (quality.coerceIn(1, 4)) * 4 + 1,
             edgeThreshold = 0.1f,
@@ -220,19 +233,24 @@ class BlurAndGlowKernels {
         samples: Int,
         edgeThreshold: Float,
     ) {
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, outputFramebuffer)
-        GLES20.glViewport(0, 0, width, height)
+        GLES20.glViewport(0, 0, safeW, safeH)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, inputTexture)
         val p = blurQuad.programId
         GLES20.glUseProgram(p)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTexture"), 0)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / width, 1f / height)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uRadius"), radiusPx)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uDirection"), dirX, dirY)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / safeW, 1f / safeH)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uRadius"), finite(radiusPx).coerceAtLeast(0f))
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uDirection"), finite(dirX), finite(dirY))
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMode"), mode.ordinal)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uSamples"), samples.coerceAtLeast(1))
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uEdgeThreshold"), edgeThreshold)
+        GLES20.glUniform1f(
+            GLES20.glGetUniformLocation(p, "uEdgeThreshold"),
+            finite(edgeThreshold, 0.1f).coerceAtLeast(1e-4f),
+        )
         blurQuad.draw()
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
@@ -252,21 +270,26 @@ class BlurAndGlowKernels {
         focusDistance: Float = 0.5f,
         apertureSize: Float = 1f,
     ) {
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, outputFramebuffer)
-        GLES20.glViewport(0, 0, width, height)
+        GLES20.glViewport(0, 0, safeW, safeH)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, inputTexture)
         val p = bokehQuad.programId
         GLES20.glUseProgram(p)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTexture"), 0)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / width, 1f / height)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uRadius"), radiusPx * apertureSize)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / safeW, 1f / safeH)
+        GLES20.glUniform1f(
+            GLES20.glGetUniformLocation(p, "uRadius"),
+            finite(radiusPx).coerceAtLeast(0f) * finite(apertureSize, 1f).coerceAtLeast(0f),
+        )
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uApertureBlades"), apertureBlades.coerceIn(5, 8))
         GLES20.glUniform1i(
             GLES20.glGetUniformLocation(p, "uTaps"),
             if (export) BOKEH_TAPS_EXPORT else BOKEH_TAPS_PREVIEW,
         )
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uFocus"), focusDistance)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uFocus"), finite(focusDistance, 0.5f).coerceIn(0f, 1f))
         bokehQuad.draw()
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
@@ -301,27 +324,29 @@ class BlurAndGlowKernels {
         tintA: Float,
         mode: GlowMode = GlowMode.OPTICAL_MIP,
     ): Boolean {
-        val bright = pool.acquire(width, height) ?: return false
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
+        val bright = pool.acquire(safeW, safeH) ?: return false
         // extract bright pixels (resolution-scaled texel step keeps edge/streak taps stable at 720p..4K)
-        val texelScale = maxOf(1f, height.toFloat() / 1080f)
+        val texelScale = maxOf(1f, safeH.toFloat() / 1080f)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bright.framebufferId)
-        GLES20.glViewport(0, 0, width, height)
+        GLES20.glViewport(0, 0, safeW, safeH)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, inputTexture)
         val ep = glowExtractQuad.programId
         GLES20.glUseProgram(ep)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(ep, "uTexture"), 0)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(ep, "uThreshold"), threshold)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(ep, "uThreshold"), finite(threshold).coerceAtLeast(0f))
         GLES20.glUniform1i(GLES20.glGetUniformLocation(ep, "uMode"), mode.ordinal)
         GLES20.glUniform2f(
             GLES20.glGetUniformLocation(ep, "uTexel"),
-            texelScale / width.coerceAtLeast(1),
-            texelScale / height.coerceAtLeast(1),
+            texelScale / safeW,
+            texelScale / safeH,
         )
         glowExtractQuad.draw()
 
         // blur the bright buffer with kawase mip pyramid
-        val blurred = pool.acquire(width, height)
+        val blurred = pool.acquire(safeW, safeH)
         if (blurred == null) {
             pool.release(bright)
             return false
@@ -331,8 +356,8 @@ class BlurAndGlowKernels {
                 inputTexture = bright.textureId,
                 outputFramebuffer = blurred.framebufferId,
                 pool = pool,
-                width = width,
-                height = height,
+                width = safeW,
+                height = safeH,
                 radiusPx = radiusPx,
                 mipLevels = mipLevels,
                 stretchX = if (mode == GlowMode.ANAMORPHIC_STREAK) 3.0f else 1.0f,
@@ -346,7 +371,7 @@ class BlurAndGlowKernels {
 
         // combine
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, outputFramebuffer)
-        GLES20.glViewport(0, 0, width, height)
+        GLES20.glViewport(0, 0, safeW, safeH)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, inputTexture)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
@@ -355,8 +380,14 @@ class BlurAndGlowKernels {
         GLES20.glUseProgram(cp)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(cp, "uBase"), 0)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(cp, "uGlow"), 1)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(cp, "uIntensity"), intensity)
-        GLES20.glUniform4f(GLES20.glGetUniformLocation(cp, "uTint"), tintR, tintG, tintB, tintA)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(cp, "uIntensity"), finite(intensity, 1f).coerceAtLeast(0f))
+        GLES20.glUniform4f(
+            GLES20.glGetUniformLocation(cp, "uTint"),
+            finite(tintR),
+            finite(tintG),
+            finite(tintB),
+            finite(tintA, 1f),
+        )
         GLES20.glUniform1i(GLES20.glGetUniformLocation(cp, "uMode"), mode.ordinal)
         glowCombineQuad.draw()
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
@@ -416,13 +447,6 @@ class BlurAndGlowKernels {
         kawaseUpQuad.draw()
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
-    }
-
-    private fun releaseAll(
-        pool: ReferenceCountedFboPool,
-        handles: List<ReferenceCountedFboPool.Handle>,
-    ) {
-        for (h in handles) pool.release(h)
     }
 
     fun release() {
@@ -491,7 +515,7 @@ void main(){
 """
 
         // mode 0=DIRECTIONAL 1=RADIAL 2=ZOOM 3=SURFACE 4=BOX
-        private const val DIRECTIONAL_FRAG = """#version 300 es
+        internal const val DIRECTIONAL_FRAG = """#version 300 es
 $COMMON
 uniform sampler2D uTexture;
 uniform vec2 uTexel;
@@ -510,26 +534,33 @@ void main(){
   for (int i = 0; i < 128; i++){
     if (i >= n) break;
     float t = (n == 1) ? 0.0 : (float(i) / float(n - 1) - 0.5) * 2.0;
+    float ang = float(i) * 2.39996323;
+    float rad = sqrt((float(i) + 0.5) / float(n));
     vec2 off;
     if (uMode == 0) {            // DIRECTIONAL
       off = uDirection * uTexel * uRadius * t;
     } else if (uMode == 1) {     // RADIAL (spin)
-      float ang = t * uRadius * 0.01;
-      float s = sin(ang); float c = cos(ang);
+      float spin = t * uRadius * 0.01;
+      float s = sin(spin); float c = cos(spin);
       off = vec2(centered.x * c - centered.y * s, centered.x * s + centered.y * c) + 0.5 - vUv;
     } else if (uMode == 2) {     // ZOOM
       off = -centered * t * uRadius * uTexel * 4.0;
-    } else if (uMode == 4) {     // BOX
-      vec2 d = vec2(t, 0.0);
-      off = (i % 2 == 0 ? d : vec2(0.0, t)) * uTexel * uRadius;
-    } else {                     // SURFACE (bilateral)
-      off = uDirection * uTexel * uRadius * t;
+    } else if (uMode == 4) {     // BOX: unique 2D grid over i (no wrapped/double-counted cells)
+      int side = max(int(ceil(sqrt(float(n)))), 1);
+      float gx = (side > 1) ? (float(i % side) / max(float(side - 1), 1.0)) * 2.0 - 1.0 : 0.0;
+      float gy = (side > 1) ? (float(i / side) / max(float(side - 1), 1.0)) * 2.0 - 1.0 : 0.0;
+      off = vec2(gx, gy) * uTexel * uRadius;
+    } else {                     // SURFACE: golden-angle Vogel disk + edge-preserving bilateral
+      off = vec2(cos(ang), sin(ang)) * rad * uTexel * uRadius;
     }
-    vec4 samp = texture(uTexture, clamp(vUv + off, 0.0, 1.0));
+    vec2 sUv = clamp(vUv + off, 0.0, 1.0);
+    vec4 samp = texture(uTexture, sUv);
     float w = 1.0;
     if (uMode == 3) {            // edge-preserving range weight
-      float d = distance(unpremul(samp).rgb, centerRgb);
-      w = 1.0 / (1.0 + (d / max(uEdgeThreshold, 1e-4)) * (d / max(uEdgeThreshold, 1e-4)));
+      vec3 diff = unpremul(samp).rgb - centerRgb;
+      float thr = max(uEdgeThreshold, 1e-4);
+      float wRange = exp(-dot(diff, diff) / (2.0 * thr * thr));
+      w = exp(-rad * rad * 2.0) * wRange;
     }
     sum += samp * w;
     total += w;
@@ -553,12 +584,13 @@ void main(){
   vec4 sum = vec4(0.0);
   float total = 0.0;
   float twoPi = 6.2831853;
+  float focus = clamp(uFocus, 0.0, 1.0);
   // aperture shaping factor: polygon radius vs circle
   for (int i = 0; i < 64; i++){
     if (i >= taps) break;
     float fi = float(i);
-    float ang = fi * twoPi / float(taps);
-    float r = sqrt(fi / float(taps));
+    float ang = fi * 2.39996323;
+    float r = sqrt((fi + 0.5) / float(taps));
     // polygonal aperture (rounded polygon)
     float seg = twoPi / float(blades);
     float a = mod(ang, seg);
@@ -566,8 +598,10 @@ void main(){
     float rr = r * mix(1.0, poly, 0.5);
     vec2 off = vec2(cos(ang), sin(ang)) * rr * uRadius * uTexel;
     vec4 samp = texture(uTexture, clamp(vUv + off, 0.0, 1.0));
-    sum += samp;
-    total += 1.0;
+    // uFocus shifts the in-focus ring outward across the aperture disk
+    float coc = clamp(1.0 - abs(r - mix(0.5, 1.0, focus)) * 0.75, 0.05, 1.0);
+    sum += samp * coc;
+    total += coc;
   }
   fragColor = sum / max(total, 1.0);
 }
@@ -648,11 +682,13 @@ void main(){
   if (uMode == 1) {          // OUTER_EDGE: attenuate core, boost exterior halo, expand alpha
     vec3 premulOut = base.rgb * (1.0 - 0.35 * base.a * glowA) + glowRgb * uIntensity * glowA * 1.25;
     float outA = clamp(base.a + glowA * uIntensity * (1.0 - base.a), 0.0, 1.0);
+    premulOut = clamp(premulOut, 0.0, outA);
     fragColor = vec4(premulOut, outA);
     return;
   }
   if (uMode == 2) {          // INNER: strictly clipped inside base.a
     vec3 premulOut = base.rgb + glowRgb * uIntensity * glowA * base.a;
+    premulOut = clamp(premulOut, 0.0, base.a);
     fragColor = vec4(premulOut, base.a);
     return;
   }
@@ -660,6 +696,7 @@ void main(){
     vec3 core = mix(glowRgb, vec3(1.0), clamp(glowA * 1.5, 0.0, 0.85));
     vec3 premulOut = base.rgb + core * uIntensity * glowA;
     float outA = clamp(base.a + glowA * uIntensity, 0.0, 1.0);
+    premulOut = clamp(premulOut, 0.0, outA);
     fragColor = vec4(premulOut, outA);
     return;
   }
@@ -669,6 +706,7 @@ void main(){
     vec3 screenOut = 1.0 - (1.0 - clamp(baseRgb, 0.0, 1.0)) * (1.0 - clamp(streak, 0.0, 1.0));
     vec3 premulOut = mix(base.rgb + streak * glowA, screenOut, 0.55);
     float outA = clamp(base.a + glowA * uIntensity * (1.0 - base.a), 0.0, 1.0);
+    premulOut = clamp(premulOut, 0.0, outA);
     fragColor = vec4(premulOut, outA);
     return;
   }
@@ -676,12 +714,15 @@ void main(){
     vec3 halation = vec3(1.0, 0.32, 0.08) * glowA * uIntensity;
     vec3 premulOut = base.rgb + halation * (1.0 - base.rgb * 0.35);
     float outA = clamp(base.a + glowA * uIntensity * (1.0 - base.a), 0.0, 1.0);
+    premulOut = clamp(premulOut, 0.0, outA);
     fragColor = vec4(premulOut, outA);
     return;
   }
   // OPTICAL_MIP: additive optical bloom preserving base alpha
   vec3 outRgb = baseRgb + glowRgb * uIntensity * glowA;
-  fragColor = premul(outRgb, base.a);
+  float outA = base.a;
+  vec3 premulOut = clamp(premul(outRgb, outA).rgb, 0.0, outA);
+  fragColor = vec4(premulOut, outA);
 }
 """
     }
