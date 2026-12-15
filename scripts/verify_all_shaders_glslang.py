@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 from pathlib import Path
 
 
@@ -61,6 +62,19 @@ VAR_DECL_RE = re.compile(
 )
 SCI_LIT_RE = re.compile(r'(?<![A-Za-z0-9_])(\d+(?:\.\d+)?[eE][+-]?\d+)(?![A-Za-z0-9_])')
 UNRESOLVED_INTERP_RE = re.compile(r'\$\{?[A-Za-z0-9_]+\}?|\$')
+BUILTIN_RECIPES_REL = "engine-render/src/main/kotlin/com/kinetix3d/render/glsl/BuiltinGlslRecipes.kt"
+ES300_FRAG_HEADER = (
+    "#version 300 es\n"
+    "precision highp float;\n"
+    "precision highp int;\n"
+    "in vec2 vUv;\n"
+    "out vec4 fragColor;\n"
+)
+INT_LITERAL_RE = re.compile(r'^[+-]?(?:\d+|0[xX][0-9a-fA-F]+)$')
+GLSL_RECIPE_RE = re.compile(
+    r'\bGlslRecipe\(\s*id\s*=\s*"([^"]+)".*?source\s*=\s*"""(.*?)"""\s*\.trimIndent\(\)',
+    re.DOTALL,
+)
 
 
 
@@ -118,6 +132,18 @@ def expand_kotlin_interpolations(body: str, str_consts: dict, int_consts: dict) 
             break
         expanded = nxt
     return expanded
+
+
+
+def extract_builtin_recipes(text: str) -> list[tuple[str, str]]:
+    """Return (id, source) for every GlslRecipe(...) with a triple-quoted trimIndent() source."""
+    return [(m.group(1), m.group(2)) for m in GLSL_RECIPE_RE.finditer(text)]
+
+
+
+def wrap_builtin_recipe(source: str) -> str:
+    """Wrap a recipe body in the canonical ES 3.00 fragment header emitted by GlslSandboxValidator.wrap."""
+    return ES300_FRAG_HEADER + textwrap.dedent(source).strip("\n") + "\n"
 
 
 
@@ -217,6 +243,62 @@ def check_es300_shader(
 
 
 
+def _glsl_call_args(clean: str, start: int) -> list[str]:
+    """Split the arguments of a GLSL call whose '(' ends just before start."""
+    args: list[str] = []
+    depth, current = 1, ""
+    for ch in clean[start:]:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        if ch == "," and depth == 1:
+            args.append(current.strip())
+            current = ""
+        else:
+            current += ch
+    args.append(current.strip())
+    return args
+
+
+
+def find_dynamic_sampler_indexing(src: str) -> list[str]:
+    """Flag uSampler[expr] on declared sampler arrays when expr is not an integer literal."""
+    clean = strip_glsl_comments(src)
+    hits: list[str] = []
+    for decl in SAMPLER_DECL_RE.finditer(clean):
+        if not decl.group(2):
+            continue
+        name = decl.group(1)
+        for idx in re.finditer(rf'\b{re.escape(name)}\s*\[\s*([^\]]+?)\s*\]', clean):
+            if not INT_LITERAL_RE.match(idx.group(1)):
+                hits.append(f"dynamic sampler array indexing {name}[{idx.group(1)}]")
+    return hits
+
+
+
+def find_inverted_smoothstep(src: str) -> list[str]:
+    """Flag smoothstep(x, x - c, ...) with literal c > 0 (edge0 > edge1 is ES 3.00 UB).
+
+    Only symbolic subtraction is in scope: numeric-literal pairs such as
+    smoothstep(0.5, 0.0, d) in unowned kernels are deliberately not flagged.
+    """
+    clean = strip_glsl_comments(src)
+    hits: list[str] = []
+    for m in re.finditer(r'\bsmoothstep\s*\(', clean):
+        args = _glsl_call_args(clean, m.end())
+        if len(args) < 2:
+            continue
+        edge0 = re.sub(r'\s+', '', args[0])
+        sub = re.fullmatch(r'(.*?)-(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)', re.sub(r'\s+', '', args[1]))
+        if sub and sub.group(1) == edge0 and float(sub.group(2)) > 0.0:
+            hits.append(f"smoothstep({args[0]}, {args[1]}, ...) has edge0 > edge1 (ES 3.00 UB)")
+    return hits
+
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify all GLSL shaders across engine-render and engine-media.")
     parser.add_argument("--repo-root", default=".", help="Repository root directory")
@@ -263,6 +345,19 @@ def main() -> int:
                     violations.extend(check_es300_shader(rel_path, name, stage, expanded, glslang_bin))
                 else:
                     legacy_es100.append(f"{rel_path}:{name}")
+
+
+    recipes_path = root / BUILTIN_RECIPES_REL
+    if recipes_path.is_file():
+        recipes_rel = recipes_path.relative_to(root).as_posix()
+        recipes_text = recipes_path.read_text(encoding="utf-8", errors="replace")
+        for recipe_id, source in extract_builtin_recipes(recipes_text):
+            name = f"recipe:{recipe_id}"
+            wrapped = wrap_builtin_recipe(source)
+            es300_checked += 1
+            violations.extend(check_es300_shader(recipes_rel, name, "frag", wrapped, glslang_bin))
+            for msg in find_dynamic_sampler_indexing(wrapped) + find_inverted_smoothstep(wrapped):
+                violations.append(f"{recipes_rel}:{name}: {msg}")
 
 
     report = {
