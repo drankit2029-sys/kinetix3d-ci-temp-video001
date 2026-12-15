@@ -1,23 +1,19 @@
-/*
- * Kinetix3D Studio — engine-render
- * Phase 6B multi-clip export timeline. Pure JVM: no android.*, no GL.
- *
- * Plans multi-clip cuts, [com.kinetix3d.model.CutTransition] overlaps, and
- * audio-sync segments across `[startUs, startUs + rangeUs]`. Every clip is
- * original-source (never a proxy) enforced via [ExportSourceGuard.validate].
- */
+// Kinetix3D Studio - engine-render: Phase 6B multi-clip export timeline (pure JVM).
 
 package com.kinetix3d.render.export
 
 import com.kinetix3d.media.AudioClipSource
 import com.kinetix3d.media.AudioSegment
 import com.kinetix3d.media.MultiClipAudioPlan
+import com.kinetix3d.model.AssetKind
 import com.kinetix3d.model.BlendMode
 import com.kinetix3d.model.CutTransition
 import com.kinetix3d.model.HandlePolicy
 import com.kinetix3d.model.KeyframeCurve
 import com.kinetix3d.model.NodeGraph
+import com.kinetix3d.model.ProjectState
 import com.kinetix3d.model.TimeRemapSpec
+import com.kinetix3d.model.TrackType
 import com.kinetix3d.render.ClipTimeRemapEvaluator
 
 /**
@@ -196,8 +192,7 @@ object MultiClipExportTimeline {
                 sourceEnd = (clip.sourceInUs + offsetOut).coerceAtMost(effectiveOut)
             }
 
-            // Guard against a clip whose source range is degenerate (freeze frames
-            // are intentionally degenerate: sourceInUs == sourceOutUs).
+            // Guard against a degenerate source range (freeze frames are intentional).
             if (sourceStart == sourceEnd && sourceLen <= 0L && !clip.isFreezeFrame) continue
 
             videoSegments.add(
@@ -230,10 +225,13 @@ object MultiClipExportTimeline {
             )
         }
 
-        // Cut transitions: overlap region around the cut point.
+        // Cut transitions: overlap region around the cut point. Dangling
+        // participants (ranged export cut boundary) are omitted (EXP-06).
         val byId = sorted.associateBy { it.clipId }
+        val plannedClipIds = videoSegments.mapTo(HashSet(videoSegments.size)) { it.clipId }
         val transitionOverlaps = ArrayList<TransitionOverlap>()
         for (t in transitions) {
+            if (t.outgoingClipId !in plannedClipIds || t.incomingClipId !in plannedClipIds) continue
             val outgoing = byId[t.outgoingClipId] ?: continue
             val incoming = byId[t.incomingClipId] ?: continue
             // Natural cut point: end of outgoing clip (== incoming start in a ripple cut).
@@ -298,10 +296,9 @@ object MultiClipExportTimeline {
     }
 
     /**
-     * Returns the video segments active at output time [outputUs] (relative to
-     * window start), ordered by timeline start. Inside a transition overlap
-     * both the outgoing and incoming clips are returned even when one clip's
-     * own trimmed segment has already ended, so both sides render.
+     * Returns the video segments active at output time [outputUs], ordered by
+     * timeline start; both transition participants are returned inside an
+     * overlap even when one clip's trimmed segment has already ended.
      */
     fun activeSegmentsAt(
         plan: MultiClipExportPlan,
@@ -322,12 +319,7 @@ object MultiClipExportTimeline {
     private val SEGMENT_Z_ORDER: Comparator<VideoSegment> =
         compareBy<VideoSegment>({ it.trackOrder }, { it.timelineStartUs }, { it.clipId })
 
-    /**
-     * Original-source position (us) for [segment] at output time [outputUs]
-     * (relative to window start). Delegates to [ClipTimeRemapEvaluator] so
-     * preview and export share one time-remap implementation; freeze frames
-     * always read their single source frame. Clamped to the segment source range.
-     */
+    /** Original-source position (us) for [segment] at [outputUs]; freeze frames read one frame. */
     fun sourcePtsUsAt(
         segment: VideoSegment,
         outputUs: Long,
@@ -343,5 +335,56 @@ object MultiClipExportTimeline {
             reversed = segment.reversed,
             playheadUs = absoluteTimelineUs,
         )
+    }
+
+    /** Builds the export plan from a [ProjectState] snapshot (MP4 export + offscreen reader). */
+    fun fromProjectState(
+        state: ProjectState,
+        startUs: Long,
+        rangeUs: Long,
+    ): MultiClipExportPlan {
+        val comp = state.activeComposition()
+        val videoTracks = comp.tracks.filter { it.type == TrackType.VIDEO }
+        val anyVideoSolo = videoTracks.any { it.isSolo }
+        val clips =
+            comp.clips.values
+                .sortedBy { it.timelineInUs }
+                .mapNotNull { clip ->
+                    val track = comp.trackById(clip.trackId) ?: return@mapNotNull null
+                    if (track.type != TrackType.VIDEO) return@mapNotNull null
+                    if (track.isMuted || (anyVideoSolo && !track.isSolo)) return@mapNotNull null
+                    val asset = clip.assetId?.let { state.mediaPool[it] } ?: return@mapNotNull null
+                    val trackIndex = videoTracks.indexOfFirst { it.trackId == clip.trackId }
+                    ExportClipSource(
+                        clipId = clip.clipId,
+                        sourcePath = asset.uri,
+                        timelineInUs = clip.timelineInUs,
+                        timelineOutUs = clip.timelineOutUs,
+                        sourceInUs = clip.sourceInUs,
+                        sourceOutUs = clip.sourceOutUs,
+                        trackId = clip.trackId,
+                        reversed = clip.reversed,
+                        hasAudio = asset.kind == AssetKind.VIDEO,
+                        sourceWidth = asset.width,
+                        sourceHeight = asset.height,
+                        originalSourcePath = asset.uri,
+                        trackOrder = trackOrderFor(clip.trackId, videoTracks.size, trackIndex),
+                        timeRemap = clip.timeRemap,
+                        nodeGraph = clip.nodeGraph,
+                        blendMode = clip.blendMode,
+                        isFreezeFrame = clip.sourceOutUs == clip.sourceInUs,
+                    )
+                }
+        return plan(clips, comp.transitions.toList(), startUs, rangeUs)
+    }
+
+    /** Canonical bottom-to-top V<n> Z-order (V1 -> 1, V2 -> 2, ...) with a reversed-list fallback. */
+    internal fun trackOrderFor(
+        trackId: String,
+        videoTrackCount: Int,
+        trackIndex: Int,
+    ): Int {
+        val parsed = trackId.removePrefix("V").toIntOrNull()?.takeIf { trackId.startsWith("V") && it > 0 }
+        return parsed ?: (videoTrackCount - trackIndex).coerceAtLeast(1)
     }
 }

@@ -37,6 +37,8 @@ class ExportMuxerGate {
     private var videoTrack = -1
     private var audioTrack = -1
     private var started = false
+    private var videoUnavailable = false
+    private var audioUnavailable = false
 
     /** Declare which tracks this export will produce. */
     fun expect(
@@ -45,9 +47,39 @@ class ExportMuxerGate {
     ) {
         expectedVideo = video
         expectedAudio = audio
+        videoUnavailable = false
+        audioUnavailable = false
         if (!video) videoTrack = -1
         if (!audio) audioTrack = -1
     }
+
+    /**
+     * Signal that [kind] will never produce a track (silent/empty audio range,
+     * encoder failure): drops it from the barrier so the other encoder can
+     * start instead of deadlocking.
+     */
+    fun markTrackUnavailable(kind: MuxTrackKind): MuxerStartDecision {
+        if (started) return MuxerStartDecision.ALREADY_STARTED
+        when (kind) {
+            MuxTrackKind.VIDEO -> {
+                expectedVideo = false
+                videoUnavailable = true
+            }
+
+            MuxTrackKind.AUDIO -> {
+                expectedAudio = false
+                audioUnavailable = true
+            }
+        }
+        return if (allExpectedPresent()) MuxerStartDecision.START else MuxerStartDecision.WAIT
+    }
+
+    /** True when [kind] was explicitly marked unavailable for this muxer. */
+    fun isTrackUnavailable(kind: MuxTrackKind): Boolean =
+        when (kind) {
+            MuxTrackKind.VIDEO -> videoUnavailable
+            MuxTrackKind.AUDIO -> audioUnavailable
+        }
 
     /** Record a track format; returns whether the muxer should start now. */
     fun onTrackAdded(
