@@ -8,6 +8,7 @@
 
 package com.kinetix3d.render.sim
 
+import android.opengl.EGL14
 import android.opengl.GLES20
 import android.opengl.GLES30
 import java.nio.ByteBuffer
@@ -24,8 +25,19 @@ class Particles3DKernel {
     private var instanceBuffer: FloatBuffer? = null
     private var ready = false
 
-    /** Compile program + build instanced quad. Must run on the GL thread. */
+    // Cached uniform locations (SIM-04): queried once at initialize(), never per frame.
+    private var uViewLoc = -1
+    private var uProjectionLoc = -1
+    private var uSizeScaleLoc = -1
+    private var wboitViewLoc = -1
+    private var wboitProjectionLoc = -1
+    private var wboitSizeScaleLoc = -1
+    private val drawBuffersTwo = intArrayOf(GLES20.GL_COLOR_ATTACHMENT0, GLES30.GL_COLOR_ATTACHMENT1)
+    private val drawBuffersOne = intArrayOf(GLES20.GL_COLOR_ATTACHMENT0)
+
+    /** Compile program + build instanced quad. Must run on the GL thread. Idempotent. */
     fun initialize(): Boolean {
+        if (ready) return true
         program = compileProgram(VERTEX_SHADER, FRAGMENT_SHADER)
         if (program == 0) return false
         wboitProgram = compileProgram(VERTEX_SHADER, WBOIT_FRAGMENT_SHADER)
@@ -90,6 +102,15 @@ class Particles3DKernel {
 
         GLES30.glBindVertexArray(0)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+
+        uViewLoc = GLES20.glGetUniformLocation(program, "uView")
+        uProjectionLoc = GLES20.glGetUniformLocation(program, "uProjection")
+        uSizeScaleLoc = GLES20.glGetUniformLocation(program, "uSizeScale")
+        if (wboitProgram != 0) {
+            wboitViewLoc = GLES20.glGetUniformLocation(wboitProgram, "uView")
+            wboitProjectionLoc = GLES20.glGetUniformLocation(wboitProgram, "uProjection")
+            wboitSizeScaleLoc = GLES20.glGetUniformLocation(wboitProgram, "uSizeScale")
+        }
         ready = true
         return true
     }
@@ -110,7 +131,8 @@ class Particles3DKernel {
         sizeScale: Float = 1f,
         wboitMode: Boolean = false,
     ) {
-        if (!ready || count <= 0) return
+        if (!ready || count <= 0 || width <= 0 || height <= 0) return
+        if (instanceData.size < count * INSTANCE_FLOATS || viewMatrix.size < 16 || projectionMatrix.size < 16) return
         val needed = count * INSTANCE_FLOATS
         ensureInstanceCapacity(needed)
         val buf = instanceBuffer ?: return
@@ -118,34 +140,30 @@ class Particles3DKernel {
         buf.put(instanceData, 0, needed)
         buf.position(0)
 
-        val activeProgram = if (wboitMode && wboitProgram != 0) wboitProgram else program
+        val useWboit = wboitMode && wboitProgram != 0
+        val activeProgram = if (useWboit) wboitProgram else program
+        val viewLoc = if (useWboit) wboitViewLoc else uViewLoc
+        val projectionLoc = if (useWboit) wboitProjectionLoc else uProjectionLoc
+        val sizeScaleLoc = if (useWboit) wboitSizeScaleLoc else uSizeScaleLoc
+        val safeSizeScale = if (sizeScale.isFinite()) sizeScale else 1f
+
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, outputFramebuffer)
         GLES20.glViewport(0, 0, width, height)
         GLES20.glUseProgram(activeProgram)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, instanceVbo)
         GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, needed * Float.SIZE_BYTES, buf, GLES20.GL_DYNAMIC_DRAW)
 
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(activeProgram, "uView"), 1, false, viewMatrix, 0)
-        GLES20.glUniformMatrix4fv(
-            GLES20.glGetUniformLocation(activeProgram, "uProjection"),
-            1,
-            false,
-            projectionMatrix,
-            0,
-        )
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(activeProgram, "uSizeScale"), sizeScale)
+        GLES20.glUniformMatrix4fv(viewLoc, 1, false, viewMatrix, 0)
+        GLES20.glUniformMatrix4fv(projectionLoc, 1, false, projectionMatrix, 0)
+        GLES20.glUniform1f(sizeScaleLoc, safeSizeScale)
 
         if (wboitMode) {
             // Dual-MRT: per-attachment blend state from WboitPass.begin() must survive.
-            GLES30.glDrawBuffers(
-                2,
-                intArrayOf(GLES20.GL_COLOR_ATTACHMENT0, GLES30.GL_COLOR_ATTACHMENT1),
-                0,
-            )
+            GLES30.glDrawBuffers(2, drawBuffersTwo, 0)
         } else {
             GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-            GLES30.glDrawBuffers(1, intArrayOf(GLES20.GL_COLOR_ATTACHMENT0), 0)
+            GLES30.glDrawBuffers(1, drawBuffersOne, 0)
         }
 
         GLES30.glBindVertexArray(vao)
@@ -153,8 +171,11 @@ class Particles3DKernel {
         GLES30.glBindVertexArray(0)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         if (wboitMode) {
-            GLES30.glDrawBuffers(1, intArrayOf(GLES20.GL_COLOR_ATTACHMENT0), 0)
+            GLES30.glDrawBuffers(1, drawBuffersOne, 0)
+        } else {
+            GLES20.glDisable(GLES20.GL_BLEND)
         }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
     }
 
     /** Drop transient CPU/instance caches. */
@@ -163,17 +184,20 @@ class Particles3DKernel {
         instanceBuffer = null
     }
 
-    /** Delete all GL resources. */
+    /** Delete all GL resources. Safe without a GL context (pure-JVM no-op). */
     fun release() {
-        if (instanceVbo != 0) GLES20.glDeleteBuffers(1, intArrayOf(instanceVbo), 0)
-        if (quadVbo != 0) GLES20.glDeleteBuffers(1, intArrayOf(quadVbo), 0)
-        if (vao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
-        if (wboitProgram != 0) GLES20.glDeleteProgram(wboitProgram)
-        wboitProgram = 0
-        if (program != 0) GLES20.glDeleteProgram(program)
+        if (!ready && program == 0 && wboitProgram == 0 && quadVbo == 0 && instanceVbo == 0 && vao == 0) return
+        if (EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT) {
+            if (instanceVbo != 0) GLES20.glDeleteBuffers(1, intArrayOf(instanceVbo), 0)
+            if (quadVbo != 0) GLES20.glDeleteBuffers(1, intArrayOf(quadVbo), 0)
+            if (vao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
+            if (wboitProgram != 0) GLES20.glDeleteProgram(wboitProgram)
+            if (program != 0) GLES20.glDeleteProgram(program)
+        }
         instanceVbo = 0
         quadVbo = 0
         vao = 0
+        wboitProgram = 0
         program = 0
         ready = false
         trimCaches()
@@ -237,6 +261,23 @@ class Particles3DKernel {
         private const val ATTR_INSTANCE_SIZE: Int = 2
         private const val ATTR_INSTANCE_COLOR: Int = 3
 
+        /** Upper clamp of the WBOIT weight; keeps RGBA16F accum far below 65504. */
+        const val WBOIT_MAX_WEIGHT: Float = 300f
+
+        /** Pure-JVM mirror of the WBOIT_FRAGMENT_SHADER weight formula. */
+        internal fun wboitWeight(
+            alpha: Float,
+            fragZ: Float,
+        ): Float {
+            val a = if (alpha.isFinite()) alpha.coerceIn(0f, 1f) else 0f
+            val base = minOf(1f, a * 10f) + 0.01f
+            val depth = if (fragZ.isFinite()) (1f - fragZ * 0.9f).coerceIn(0f, 1f) else 0f
+            val w =
+                Math.pow(base.toDouble(), 3.0) * 1e8 *
+                    Math.pow(depth.toDouble(), 3.0)
+            return w.toFloat().coerceIn(1e-2f, WBOIT_MAX_WEIGHT)
+        }
+
         const val VERTEX_SHADER: String = """#version 300 es
 layout(location = 0) in vec2 aQuad;
 layout(location = 1) in vec3 aInstancePos;
@@ -261,7 +302,8 @@ precision highp float;
 in vec4 vColor;
 out vec4 fragColor;
 void main() {
-  fragColor = vColor;
+  float a = clamp(vColor.a, 0.0, 1.0);
+  fragColor = vec4(vColor.rgb * a, a);
 }
 """
 
@@ -272,7 +314,7 @@ layout(location = 0) out vec4 fragAccum;
 layout(location = 1) out vec4 fragRevealage;
 void main() {
   float alpha = clamp(vColor.a, 0.0, 1.0);
-  float w = clamp(pow(min(1.0, alpha * 10.0) + 0.01, 3.0) * 1e8 * pow(1.0 - gl_FragCoord.z * 0.9, 3.0), 1e-2, 3e3);
+  float w = clamp(pow(min(1.0, alpha * 10.0) + 0.01, 3.0) * 1e8 * pow(1.0 - gl_FragCoord.z * 0.9, 3.0), 1e-2, 3e2);
   fragAccum = vec4(vColor.rgb * alpha, alpha) * w;
   fragRevealage = vec4(alpha, alpha, alpha, alpha);
 }
