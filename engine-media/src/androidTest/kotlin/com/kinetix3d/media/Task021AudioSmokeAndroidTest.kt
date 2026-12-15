@@ -10,6 +10,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kinetix3d.model.AudioBusSpec
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,20 +58,20 @@ class Task021AudioSmokeAndroidTest {
 
     @After
     fun writeMetrics() {
+        // Single-line JSON: logcat splits multi-line entries, and the AVD gate
+        // parses the marker payload from one logcat line (marker_json()).
         val json =
-            """
-            {
-              "abi_version": ${runCatching { KinetixAudioNative.abiVersion() }.getOrDefault(-1)},
-              "native_loaded": ${KinetixAudioNative.isNativeLoaded},
-              "peak_pss_kb": $peakPssKb,
-              "errors": $errorCount,
-              "offline_frames": $offlineFrames,
-              "offline_peak": $offlinePeak,
-              "reversed_frames": $reversedFrames,
-              "reversed_peak": $reversedPeak,
-              "timeline_resumed": $timelineResumed
-            }
-            """.trimIndent()
+            JSONObject()
+                .put("abi_version", runCatching { KinetixAudioNative.abiVersion() }.getOrDefault(-1))
+                .put("native_loaded", KinetixAudioNative.isNativeLoaded)
+                .put("peak_pss_kb", peakPssKb)
+                .put("errors", errorCount)
+                .put("offline_frames", offlineFrames)
+                .put("offline_peak", offlinePeak)
+                .put("reversed_frames", reversedFrames)
+                .put("reversed_peak", reversedPeak)
+                .put("timeline_resumed", timelineResumed)
+                .toString()
         File(outDir, "task021_audio_metrics.json").writeText(json + "\n")
         Log.i(TAG, "TASK021_AUDIO_METRICS $json")
     }
