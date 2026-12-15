@@ -1,9 +1,6 @@
 /*
  * Kinetix3D Studio — :engine-media
- * Unified block-streaming multi-track mixer (TASK-P0D §1.1/§1.4): the single
- * 48 kHz stereo engine shared by real-time preview and offline export.
- * 2048-frame blocks, primitive scratch buffers only (< 2 MB total), zero
- * boxed collections in the render loop.
+ * Unified block-streaming 48 kHz stereo mixer for preview and offline export.
  */
 
 package com.kinetix3d.media
@@ -17,6 +14,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
@@ -97,6 +95,8 @@ data class ClipMixEntry(
     val fadeCurve: FadeCurveType = FadeCurveType.RAISED_COSINE,
     val duckingRole: AudioDuckingRole = AudioDuckingRole.NONE,
     val duckGainDb: Float = -12f,
+    val timeRemap: TimeRemapSpec =
+        TimeRemapSpec.ConstantRate(if (speed.isFinite() && speed > 0f) speed.coerceAtLeast(0.01f) else 1f),
 )
 
 /** One track (V* or A*) with its bus + clips. */
@@ -123,19 +123,23 @@ data class MasterDspConfig(
 ) {
     companion object {
         fun fromBus(bus: AudioBusSpec): MasterDspConfig {
-            val gain = if (bus.volumeDb <= -96f) 0f else 10f.pow(bus.volumeDb.coerceAtMost(12f) / 20f)
+            val volumeDb = bus.volumeDb.finiteOr(0f)
+            val gain = if (volumeDb <= -96f) 0f else 10f.pow(volumeDb.coerceAtMost(12f) / 20f)
             return MasterDspConfig(
                 masterGain = gain,
-                lowDb = bus.eqLowDb.coerceIn(-12f, 12f),
-                midDb = bus.eqMidDb.coerceIn(-12f, 12f),
-                highDb = bus.eqHighDb.coerceIn(-12f, 12f),
+                lowDb = bus.eqLowDb.finiteOr(0f).coerceIn(-12f, 12f),
+                midDb = bus.eqMidDb.finiteOr(0f).coerceIn(-12f, 12f),
+                highDb = bus.eqHighDb.finiteOr(0f).coerceIn(-12f, 12f),
                 highPassEnabled = bus.highPassEnabled,
-                compThresholdDb = if (bus.compressorEnabled) bus.compressorThresholdDb.coerceIn(-60f, 0f) else 0f,
-                compRatio = if (bus.compressorEnabled) bus.compressorRatio.coerceIn(1f, 20f) else 1f,
+                compThresholdDb =
+                    if (bus.compressorEnabled) bus.compressorThresholdDb.finiteOr(-12f).coerceIn(-60f, 0f) else 0f,
+                compRatio = if (bus.compressorEnabled) bus.compressorRatio.finiteOr(1f).coerceIn(1f, 20f) else 1f,
             )
         }
     }
 }
+
+private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
 
 /** Resolved multi-track mix plan (solo/mute + TASK-009A link de-duplication applied). */
 data class TimelineAudioMixPlan(
@@ -182,7 +186,9 @@ data class TimelineAudioMixPlan(
                                 }
                                 val asset = clip.assetId?.let { state.mediaPool[it] } ?: return@mapNotNull null
                                 if (asset.uri.isBlank()) return@mapNotNull null
-                                val speed = (clip.timeRemap as? TimeRemapSpec.ConstantRate)?.rate ?: 1f
+                                val rawSpeed = (clip.timeRemap as? TimeRemapSpec.ConstantRate)?.rate ?: 1f
+                                val speed =
+                                    if (rawSpeed.isFinite() && rawSpeed > 0f) rawSpeed.coerceAtLeast(0.01f) else 1f
                                 val duck = duckingByClipId[clip.clipId]
                                 ClipMixEntry(
                                     clipId = clip.clipId,
@@ -193,7 +199,7 @@ data class TimelineAudioMixPlan(
                                     sourceInUs = clip.sourceInUs,
                                     sourceOutUs = clip.sourceOutUs,
                                     reversed = clip.reversed,
-                                    speed = speed.coerceAtLeast(0.01f),
+                                    speed = speed,
                                     volumeDb = clip.volumeDb,
                                     pan = clip.pan,
                                     fadeInUs = clip.fadeInUs,
@@ -201,7 +207,11 @@ data class TimelineAudioMixPlan(
                                     muted = clip.isMuted,
                                     fadeCurve = duck?.fadeCurve ?: FadeCurveType.RAISED_COSINE,
                                     duckingRole = duck?.duckingRole ?: AudioDuckingRole.NONE,
-                                    duckGainDb = (duck?.duckGainDb ?: -12f).coerceIn(-36f, 0f),
+                                    duckGainDb =
+                                        (duck?.duckGainDb ?: -12f).let {
+                                            if (it.isFinite()) it.coerceIn(-36f, 0f) else -12f
+                                        },
+                                    timeRemap = clip.timeRemap,
                                 )
                             }
                     TrackMixEntry(track.trackId, track.name.ifBlank { track.trackId }, track.audioBus, clips)
@@ -210,22 +220,23 @@ data class TimelineAudioMixPlan(
         }
 
         /** dB -> linear (<= -96 dB is silence; capped at +12 dB). */
-        fun dbToGain(db: Float): Float = if (db <= -96f) 0f else 10f.pow(db.coerceAtMost(12f) / 20f)
+        fun dbToGain(db: Float): Float {
+            if (!db.isFinite() || db <= -96f) return 0f
+            return 10f.pow(db.coerceAtMost(12f) / 20f)
+        }
 
         /** Equal-power pan gains for pan in [-1, 1]. */
         fun panGains(pan: Float): Pair<Float, Float> {
-            val angle = ((pan.coerceIn(-1f, 1f) + 1f) * 0.25f * PI.toFloat())
+            val safePan = if (pan.isFinite()) pan.coerceIn(-1f, 1f) else 0f
+            val angle = ((safePan + 1f) * 0.25f * PI.toFloat())
             return cos(angle) to sin(angle)
         }
     }
 }
 
 /**
- * Decoder-open outcome for one clip, reported by [ClipBlockReader] so the mixer
- * can distinguish legitimate silence (no audio track / end-of-stream) from a
- * decoder that failed to open. [OPEN_FAILED] is a sticky terminal state for the
- * current seek: the real reader caches it until the next seek, instead of
- * re-probing (and leaking a fresh extractor/codec) on every block.
+ * Decoder-open outcome for one clip. [OPEN_FAILED] is sticky for the current
+ * seek so blocks never re-probe (and leak another codec) on every retry.
  */
 enum class ClipDecoderState {
     /** Decoder not attempted yet, or a reader that does not report state. */
@@ -269,22 +280,17 @@ interface ClipBlockReader : AutoCloseable {
         get() = 0f
 
     /**
-     * True once the reader knows no more frames will ever arrive (source EOF /
-     * codec EOS fully drained). Defaults to false for readers that cannot
-     * report it; the real [MediaClipBlockReader] reports its exhausted flag.
-     * The offline fail-loud starvation check uses this to avoid firing at
-     * legitimate end-of-stream.
+     * True once no more frames will ever arrive (source EOF / codec EOS
+     * fully drained). The real [MediaClipBlockReader] reports its flag so
+     * the offline starvation check does not fire at legitimate EOF.
      */
     val isAtEndOfStream: Boolean
         get() = false
 
     /**
-     * Cached extractor probe result for this clip's source: true when the
-     * probe found an audio track, false when it found none, null when the
-     * reader never probed (legacy/custom readers). Distinct from
-     * [decoderState]: the offline zero-PCM guard compares the two so a
-     * NO_AUDIO_TRACK classification that contradicts a positive probe (a
-     * misclassification) can be told apart from legitimate no-track silence.
+     * Cached extractor probe result (true/false/null = unknown). Compared
+     * with [decoderState] to tell a NO_AUDIO_TRACK misclassification apart
+     * from legitimate no-track silence.
      */
     val diagProbeHasAudioTrack: Boolean?
         get() = null
@@ -292,6 +298,20 @@ interface ClipBlockReader : AutoCloseable {
     /** Cached extractor audio-track MIME from the probe, when a track was found. */
     val diagProbeAudioMime: String?
         get() = null
+
+    /** Seeks both clocks: timeline playhead (ramp evaluation) and source position. */
+    fun seekTimelineAndSourceUs(
+        timelineUs: Long,
+        sourceUs: Long,
+    ) = seekSourceUs(sourceUs)
+
+    /** True when the reader applies reverse/speed ramps itself ([MediaClipBlockReader]). */
+    val handlesTimeRemapInternally: Boolean
+        get() = false
+
+    /** Extra resident bytes for reader-internal time-remap buffers (RAM accounting). */
+    val estimatedExtraBytes: Long
+        get() = 0L
 }
 
 /** Live VU snapshot (lock-free reads for the Audio Mixer UI). */
@@ -299,18 +319,25 @@ data class AudioVuSnapshot(
     val trackPeaks: FloatArray,
     val masterPeak: Float,
     val masterRms: Float,
+    val momentaryLufs: Float = LufsLoudnessMeter.SILENCE_LUFS,
+    val shortTermLufs: Float = LufsLoudnessMeter.SILENCE_LUFS,
+    val integratedLufs: Float = LufsLoudnessMeter.SILENCE_LUFS,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is AudioVuSnapshot) return false
         return masterPeak == other.masterPeak && masterRms == other.masterRms &&
-            trackPeaks.contentEquals(other.trackPeaks)
+            momentaryLufs == other.momentaryLufs && shortTermLufs == other.shortTermLufs &&
+            integratedLufs == other.integratedLufs && trackPeaks.contentEquals(other.trackPeaks)
     }
 
     override fun hashCode(): Int {
         var r = trackPeaks.contentHashCode()
         r = 31 * r + masterPeak.hashCode()
         r = 31 * r + masterRms.hashCode()
+        r = 31 * r + momentaryLufs.hashCode()
+        r = 31 * r + shortTermLufs.hashCode()
+        r = 31 * r + integratedLufs.hashCode()
         return r
     }
 }
@@ -348,11 +375,9 @@ class StreamingMultiTrackMixer(
     val compState = FloatArray(2)
 
     /**
-     * Serializes reader lifecycle ([closeReaders]) against [renderBlock] and
-     * [seekToUs]. A plan change is only published via [pendingPlan] from any
-     * thread; the next [renderBlock] call applies it — closing readers on the
-     * rendering thread itself — so a UI-thread [updateMixPlan] can never
-     * release a codec the audio thread is inside dequeue on.
+     * Serializes reader lifecycle against [renderBlock] and [seekToUs]. Plans
+     * are published via [pendingPlan] and applied by the next [renderBlock] on
+     * the rendering thread, never mid-dequeue from the UI thread.
      */
     private val readerLock = Object()
     private val pendingPlan = AtomicReference<TimelineAudioMixPlan?>()
@@ -362,6 +387,15 @@ class StreamingMultiTrackMixer(
     private val readerRing = HashMap<String, FloatRingBuffer>()
     private val zeroFrameStreaks = HashMap<String, Int>()
     private val clipDiags = HashMap<String, ClipDiag>()
+    private val clipResamplers = HashMap<String, AudioTimeRemapResampler>()
+    private val remapScratch = FloatArray(blockFrames * 2)
+    private val lufsMeter = LufsLoudnessMeter(sampleRateHz = SAMPLE_RATE_HZ)
+
+    @Volatile private var momentaryLufs = LufsLoudnessMeter.SILENCE_LUFS
+
+    @Volatile private var shortTermLufs = LufsLoudnessMeter.SILENCE_LUFS
+
+    @Volatile private var integratedLufs = LufsLoudnessMeter.SILENCE_LUFS
 
     private class ClipDiag(
         val clipId: String,
@@ -375,7 +409,8 @@ class StreamingMultiTrackMixer(
         var zeroPcmGuardFired: Boolean = false
     }
 
-    private val trackPeaks = FloatArray(plan.tracks.size.coerceAtLeast(1))
+    @Volatile private var trackPeaks = FloatArray(plan.tracks.size.coerceAtLeast(1))
+    private var blockPeaksScratch = FloatArray(plan.tracks.size.coerceAtLeast(1))
 
     @Volatile
     var masterPeak: Float = 0f
@@ -388,15 +423,31 @@ class StreamingMultiTrackMixer(
     /** Estimated resident bytes of all scratch/ring buffers (< 2 MB by design). */
     fun estimatedRamBytes(): Long {
         var bytes = (mixScratch.size + trackScratch.size + clipScratch.size).toLong() * 4L
-        bytes += pcm16Scratch.size * 2L + pcmBytesScratch.size
+        bytes += pcm16Scratch.size * 2L + pcmBytesScratch.size + remapScratch.size * 4L
         bytes += (masterEqState.size + compState.size) * 4L
         bytes += trackEqStates.values.sumOf { it.size.toLong() * 4L }
         bytes += readers.size.toLong() * RING_BYTES_ESTIMATE
+        bytes += readers.values.sumOf { it.estimatedExtraBytes }
+        bytes += clipResamplers.values.sumOf { it.estimatedBytes() }
         return bytes
     }
 
-    fun vuSnapshot(): AudioVuSnapshot =
-        AudioVuSnapshot(trackPeaks.copyOf(minOf(trackPeaks.size, plan.tracks.size)), masterPeak, masterRms)
+    fun vuSnapshot(): AudioVuSnapshot {
+        // Snapshot the reference first: ARM64 publication of a resized trackPeaks.
+        val peaks = trackPeaks
+        val n = minOf(peaks.size, plan.tracks.size)
+        return AudioVuSnapshot(peaks.copyOf(n), masterPeak, masterRms, momentaryLufs, shortTermLufs, integratedLufs)
+    }
+
+    private fun resetLufs() {
+        lufsMeter.reset()
+        momentaryLufs = LufsLoudnessMeter.SILENCE_LUFS
+        shortTermLufs = LufsLoudnessMeter.SILENCE_LUFS
+        integratedLufs = LufsLoudnessMeter.SILENCE_LUFS
+    }
+
+    private fun findClip(clipId: String): ClipMixEntry? =
+        plan.tracks.firstNotNullOfOrNull { track -> track.clips.firstOrNull { it.clipId == clipId } }
 
     /** Reset all DSP state + reader positions for a seek to [positionUs]. */
     fun seekToUs(positionUs: Long) {
@@ -411,18 +462,26 @@ class StreamingMultiTrackMixer(
             trackPeaks.fill(0f)
             masterPeak = 0f
             masterRms = 0f
-            for ((_, reader) in readers) {
-                runCatching { reader.seekSourceUs(positionUs) }
+            resetLufs()
+            clipResamplers.values.forEach { it.reset() }
+            for ((clipId, reader) in readers) {
+                val clip = findClip(clipId)
+                val atUs = if (clip != null) maxOf(positionUs, clip.timelineInUs) else positionUs
+                runCatching {
+                    if (clip != null) {
+                        reader.seekTimelineAndSourceUs(atUs, sourcePosUsAt(clip, atUs))
+                    } else {
+                        reader.seekSourceUs(positionUs)
+                    }
+                }
             }
         }
     }
 
     /**
-     * Publish a new mix plan. Safe from any thread: this only records the
-     * pending plan; [renderBlock] applies it (and closes the old readers) on
-     * the rendering thread before the next block. An unchanged plan (deep
-     * data-class equality) is a no-op so node-graph-only commits never churn
-     * readers/codecs.
+     * Publish a new mix plan from any thread. [renderBlock] applies it (and
+     * closes old readers) on the rendering thread; deep-equal plans are a
+     * no-op so node-graph-only commits never churn readers/codecs.
      */
     fun updateMixPlan(newPlan: TimelineAudioMixPlan) {
         val current = pendingPlan.get() ?: plan
@@ -443,6 +502,12 @@ class StreamingMultiTrackMixer(
         trackEqStates.clear()
         masterEqState.fill(0f)
         compState.fill(0f)
+        if (pending.tracks.size > trackPeaks.size) {
+            trackPeaks = FloatArray(pending.tracks.size)
+            blockPeaksScratch = FloatArray(pending.tracks.size)
+        }
+        trackPeaks.fill(0f)
+        resetLufs()
         closeReaders()
     }
 
@@ -456,6 +521,7 @@ class StreamingMultiTrackMixer(
             duckingEnvelope?.reset()
             duckingEnvelopeGainDb = Float.NaN
             trackEqStates.clear()
+            resetLufs()
             closeReaders()
         }
     }
@@ -482,33 +548,10 @@ class StreamingMultiTrackMixer(
     }
 
     /**
-     * Third silent-path guard (offline only; belt-and-braces on top of the
-     * OPEN_FAILED and starved-reader guards, and of the 01338d7 cold-start
-     * restore-race fix already in HEAD). Fires when a clip is known to have
-     * an audio track yet its rendered output is digital silence:
-     *
-     *  - probe-vs-state mismatch: the reader's cached extractor probe found
-     *    an audio track but the reader classified the clip NO_AUDIO_TRACK.
-     *    Deterministic the moment that first zero block is seen, so this
-     *    branch also fires immediately from the zero-frame path.
-     *  - zero-PCM: an OPEN reader reported decoded frames
-     *    ([ClipDiag.framesRead] > 0 and reader frames > 0) but the peak
-     *    across every block rendered for the clip is exactly 0.0 — both the
-     *    mixed per-clip peak and the reader's own peak are zero. Judged
-     *    only at clip end / mixer close, i.e. over the full export window
-     *    for the clip, never mid-clip, so legitimate leading silence or a
-     *    fade-in cannot false-fail while later signal is still coming.
-     *
-     * Threshold choice / false-fail trade-off: a truly silent source clip
-     * that nevertheless carries an audio track (its decoder emits real
-     * zero samples) will fail loud offline under the zero-PCM branch. That
-     * is the mandated trade-off: such a stream is indistinguishable from a
-     * decode/mapping path that silently produced zeros, whereas silence
-     * is still representable legitimately as NO_AUDIO_TRACK (probe found
-     * no track, framesRead stays 0) and as an intentionally muted clip
-     * (reader peak non-zero, mixed peak zeroed by clip gain — the
-     * reader-peak conjunct below keeps that case silent). Preview
-     * ([failOnDecoderOpenFailure] = false) never throws here.
+     * Third silent-path guard (offline only): fires on a probe-vs-state
+     * mismatch (probe found a track, reader says NO_AUDIO_TRACK) or on a
+     * full-window zero-PCM window from an OPEN reader. A real but silent
+     * track fails loud by design; no-track silence and muted clips do not.
      */
     private fun checkZeroPcmGuard(
         clipId: String,
@@ -577,6 +620,7 @@ class StreamingMultiTrackMixer(
         readers.clear()
         readerRing.clear()
         zeroFrameStreaks.clear()
+        clipResamplers.clear()
         clipDiags.clear()
         // Zero-PCM guard runs only after every reader above is closed, so a
         // throw here can never leak a reader/codec.
@@ -612,7 +656,10 @@ class StreamingMultiTrackMixer(
         val frames = maxFrames.coerceIn(0, blockFrames)
         mixScratch.fill(0f)
         val blockEndUs = blockStartUs + frames * 1_000_000L / SAMPLE_RATE_HZ
-        val peaks = FloatArray(plan.tracks.size)
+        if (trackPeaks.size < plan.tracks.size) trackPeaks = FloatArray(plan.tracks.size)
+        if (blockPeaksScratch.size < plan.tracks.size) blockPeaksScratch = FloatArray(plan.tracks.size)
+        blockPeaksScratch.fill(0f)
+        val peaks = blockPeaksScratch
         val hasDucking =
             plan.tracks.any { t -> t.clips.any { it.duckingRole == AudioDuckingRole.DUCKED } } &&
                 plan.tracks.any { t -> t.clips.any { it.duckingRole == AudioDuckingRole.TRIGGER } }
@@ -657,6 +704,10 @@ class StreamingMultiTrackMixer(
         }
         masterPeak = peak
         masterRms = if (frames > 0) sqrt(sumSq / (frames * 2)).toFloat() else 0f
+        lufsMeter.process(out, frames, channels = 2)
+        momentaryLufs = lufsMeter.momentaryLufs
+        shortTermLufs = lufsMeter.shortTermLufs
+        integratedLufs = lufsMeter.integratedLufs
         for (i in peaks.indices) {
             if (i < trackPeaks.size) trackPeaks[i] = peaks[i]
         }
@@ -757,18 +808,28 @@ class StreamingMultiTrackMixer(
             // Clip window fully rendered in earlier blocks: judge the
             // zero-PCM guard over its whole window now (renderClipIntoTrack
             // is never called at/past timelineOut, so this skip is the
-            // real clip-end evaluation point). No-op when no reader was
-            // ever opened for the clip.
+            // real clip-end evaluation point), then evict immediately so
+            // >8 sequential clips never saturate MAX_CONCURRENT_AUDIO_CLIPS.
             readers[clip.clipId]?.let { reader ->
                 clipDiags[clip.clipId]?.let { diag ->
                     diag.lastState = reader.decoderState
                     checkZeroPcmGuard(clip.clipId, clip.sourcePath, reader, diag)
+                    logClipDiag(diag, reader)
                 }
+                evictReaderLocked(clip.clipId)
             }
             return
         }
         if (clip.timelineInUs >= blockEndUs) return
         renderClipIntoTrack(clip, blockStartUs, frames)
+    }
+
+    /** Closes and forgets one clip's reader and every per-clip auxiliary buffer. */
+    private fun evictReaderLocked(clipId: String) {
+        readers.remove(clipId)?.let { runCatching { it.close() } }
+        readerRing.remove(clipId)
+        zeroFrameStreaks.remove(clipId)
+        clipResamplers.remove(clipId)
     }
 
     /** Applies per-track bus EQ + gain/pan and accumulates into [target]; returns peak. */
@@ -778,23 +839,22 @@ class StreamingMultiTrackMixer(
         eqKey: String,
         target: FloatArray,
     ): Float {
-        // Per-track bus EQ (native applyEq when present; harmless no-op on host JVM).
+        // Per-track bus EQ: in-place zero-alloc native/fallback EQ (NaN-safe).
         val bus = track.audioBus
-        if (bus.eqLowDb != 0f || bus.eqMidDb != 0f || bus.eqHighDb != 0f) {
-            val state = trackEqStates.getOrPut(eqKey) { FloatArray(12) }
-            val view = trackScratch.copyOf(frames * 2)
-            runCatching {
-                KinetixAudioNative.applyEq(
-                    samples = view,
-                    lowDb = bus.eqLowDb.coerceIn(-12f, 12f),
-                    midDb = bus.eqMidDb.coerceIn(-12f, 12f),
-                    highDb = bus.eqHighDb.coerceIn(-12f, 12f),
-                    sampleRate = SAMPLE_RATE_HZ.toFloat(),
-                    channels = 2,
-                    state = state,
-                )
-                System.arraycopy(view, 0, trackScratch, 0, view.size)
-            }
+        val safeLow = if (bus.eqLowDb.isFinite()) bus.eqLowDb else 0f
+        val safeMid = if (bus.eqMidDb.isFinite()) bus.eqMidDb else 0f
+        val safeHigh = if (bus.eqHighDb.isFinite()) bus.eqHighDb else 0f
+        if (safeLow != 0f || safeMid != 0f || safeHigh != 0f) {
+            KinetixAudioNative.applyEqSafe(
+                samples = trackScratch,
+                frameCount = frames,
+                lowDb = safeLow.coerceIn(-12f, 12f),
+                midDb = safeMid.coerceIn(-12f, 12f),
+                highDb = safeHigh.coerceIn(-12f, 12f),
+                sampleRate = SAMPLE_RATE_HZ.toFloat(),
+                channels = 2,
+                state = trackEqStates.getOrPut(eqKey) { FloatArray(12) },
+            )
         }
         val gainDb = TimelineAudioMixPlan.dbToGain(bus.volumeDb)
         val (panL, panR) = TimelineAudioMixPlan.panGains(bus.pan)
@@ -836,26 +896,15 @@ class StreamingMultiTrackMixer(
             readers[clip.clipId] = reader
             clipDiags.getOrPut(clip.clipId) { ClipDiag(clip.clipId, clip.sourcePath) }
             readerRing.getOrPut(clip.clipId) { FloatRingBuffer() }
-            runCatching { reader.seekSourceUs(sourcePosUsAt(clip, maxOf(blockStartUs, clip.timelineInUs))) }
+            val clampedTimeline = maxOf(blockStartUs, clip.timelineInUs)
+            runCatching {
+                reader.seekTimelineAndSourceUs(clampedTimeline, sourcePosUsAt(clip, clampedTimeline))
+            }
         }
         if (reader == null) return
-        if (blockStartUs >= clip.timelineOutUs) {
-            clipDiags[clip.clipId]?.let { diag ->
-                diag.lastState = reader.decoderState
-                // Clip rendered in full: judge the zero-PCM guard over its
-                // whole window before closing the reader (see guard doc).
-                checkZeroPcmGuard(clip.clipId, clip.sourcePath, reader, diag)
-                logClipDiag(diag, reader)
-            }
-            runCatching { reader.close() }
-            readers.remove(clip.clipId)
-            readerRing.remove(clip.clipId)
-            zeroFrameStreaks.remove(clip.clipId)
-            return
-        }
         val wantFrames = frames
         val ring = readerRing.getOrPut(clip.clipId) { FloatRingBuffer() }
-        readClipFrames(clip, reader, ring, wantFrames)
+        readClipFrames(clip, reader, ring, wantFrames, blockStartUs)
         val got = ring.read(clipScratch, 0, wantFrames * 2) / 2
         if (got > 0) {
             zeroFrameStreaks.remove(clip.clipId)
@@ -880,11 +929,8 @@ class StreamingMultiTrackMixer(
                     )
                 }
             }
-            // Fail loud only on a known decoder-open failure. OPEN_FAILED is a
-            // sticky cached state in MediaClipBlockReader (cleared on seek), so a
-            // streak threshold of 1 cannot false-fail on transient short reads
-            // or EOF from an OPEN reader, nor on legitimate NO_AUDIO_TRACK
-            // silence. Preview (failOnDecoderOpenFailure=false) never throws.
+            // Fail loud only on a known decoder-open failure (sticky until
+            // the next seek), never on transient short reads or EOF silence.
             if (failOnDecoderOpenFailure && reader.decoderState == ClipDecoderState.OPEN_FAILED) {
                 throw IllegalStateException(
                     "Audio decoder open failed for clip ${clip.clipId} path=${clip.sourcePath} " +
@@ -892,14 +938,10 @@ class StreamingMultiTrackMixer(
                     reader.decoderFailure,
                 )
             }
-            // Second silent path (post-f28ef08 device burst): decoder OPENED
-            // but never yields frames (starved codec / EOS mishandling), so
-            // the OPEN_FAILED check above never fires and the export mixes
-            // digital silence. Fail loud after a bounded streak well under
-            // one export window, unless the reader reports legitimate EOF.
-            // OPEN implies a real audio track was found, so this cannot fire
-            // on NO_AUDIO_TRACK silence; NOT_ATTEMPTED (legacy/custom readers
-            // that never attempted an open) is likewise excluded.
+            // Second silent path: decoder OPENED but never yields frames
+            // (starved codec / EOS mishandling). Fail loud after a bounded
+            // streak unless the reader reports legitimate EOF; OPEN implies
+            // a real track, so no-track silence cannot trip this.
             if (
                 failOnDecoderOpenFailure &&
                 reader.decoderState == ClipDecoderState.OPEN &&
@@ -955,7 +997,12 @@ class StreamingMultiTrackMixer(
         reader: ClipBlockReader,
         ring: FloatRingBuffer,
         wantFrames: Int,
+        blockStartUs: Long,
     ) {
+        if (!reader.handlesTimeRemapInternally && !AudioTimeRemapEvaluator.isIdentityRate(clip.timeRemap)) {
+            readTimeRemappedFrames(clip, reader, ring, wantFrames, blockStartUs)
+            return
+        }
         var guard = 0
         while (ring.sizeFloats < wantFrames * 2 && guard < 8) {
             guard++
@@ -965,17 +1012,44 @@ class StreamingMultiTrackMixer(
         }
     }
 
+    private fun readTimeRemappedFrames(
+        clip: ClipMixEntry,
+        reader: ClipBlockReader,
+        ring: FloatRingBuffer,
+        wantFrames: Int,
+        blockStartUs: Long,
+    ) {
+        val resampler = clipResamplers.getOrPut(clip.clipId) { AudioTimeRemapResampler() }
+        val maxIterations = maxOf(8, ceil(clip.maxRateAt(maxOf(blockStartUs, clip.timelineInUs))).toInt() + 2)
+        var guard = 0
+        while (ring.sizeFloats < wantFrames * 2 && guard < maxIterations) {
+            guard++
+            val timelineStartUs = blockStartUs + (ring.sizeFloats / 2) * 1_000_000L / SAMPLE_RATE_HZ
+            val eos = reader.isAtEndOfStream
+            val pulled = resampler.pullRemapped(remapScratch, 0, wantFrames, timelineStartUs, clip, eos)
+            if (pulled > 0) {
+                ring.write(remapScratch, 0, pulled * 2)
+                continue
+            }
+            val n = reader.readStereo48k(clipScratch, wantFrames)
+            if (n <= 0) break
+            resampler.pushStereoFrames(clipScratch, 0, n)
+        }
+    }
+
     fun sourcePosUsAt(
         clip: ClipMixEntry,
         timelineUs: Long,
-    ): Long {
-        val offsetUs = (timelineUs - clip.timelineInUs).coerceAtLeast(0L)
-        return if (clip.reversed) {
-            (clip.sourceOutUs - offsetUs).coerceAtLeast(clip.sourceInUs)
-        } else {
-            clip.sourceInUs + (offsetUs * clip.speed).toLong()
-        }.coerceAtLeast(0L)
-    }
+    ): Long =
+        AudioTimeRemapEvaluator.evaluateSourcePtsUs(
+            timelineInUs = clip.timelineInUs,
+            timelineOutUs = clip.timelineOutUs,
+            sourceInUs = clip.sourceInUs,
+            sourceOutUs = clip.sourceOutUs,
+            timeRemap = clip.timeRemap,
+            reversed = clip.reversed,
+            playheadUs = timelineUs,
+        )
 
     companion object {
         const val BLOCK_FRAMES = 2_048
@@ -983,21 +1057,58 @@ class StreamingMultiTrackMixer(
         const val PREROLL_US = 250_000L
         const val MAX_CONCURRENT_AUDIO_CLIPS = 8
 
-        /**
-         * Consecutive zero-frame blocks from an OPEN, non-EOF reader that
-         * fail an offline (fail-loud) render. 8 blocks = ~341 ms of timeline:
-         * far beyond transient codec buffering (the reader's bounded
-         * first-frame wait absorbs cold-start latency inside the first
-         * block, and each later block already retries up to 16 dequeue
-         * rounds), yet well under one 2 s export window (47 blocks) — the
-         * window in which the silent burst export ran.
-         */
+        /** Consecutive zero-frame OPEN, non-EOF blocks that fail an offline render (~341 ms). */
         const val STARVED_ZERO_BLOCK_LIMIT = 8
         private const val RING_BYTES_ESTIMATE = 64 * 1024L
     }
 }
 
 private val ClipMixEntry.durationUs: Long get() = timelineOutUs - timelineInUs
+
+/**
+ * NEW-06: a reversed decode that returned nothing is only a genuine failure
+ * unless the source simply has no audio track. Kept internal so the mapping is
+ * unit-testable on the pure-JVM path.
+ */
+internal fun classifyReversedDecodeFailure(reportedState: ClipDecoderState?): ClipDecoderState =
+    if (reportedState ==
+        ClipDecoderState.NO_AUDIO_TRACK
+    ) {
+        ClipDecoderState.NO_AUDIO_TRACK
+    } else {
+        ClipDecoderState.OPEN_FAILED
+    }
+
+private fun ClipMixEntry.maxRateAt(playheadUs: Long): Double {
+    val ev = AudioTimeRemapEvaluator
+    return ev.instantaneousRateAt(timelineInUs, timelineOutUs, sourceInUs, sourceOutUs, timeRemap, playheadUs)
+}
+
+/** Pulls remapped frames, evaluating the ramp per output frame for bezier curves. */
+private fun AudioTimeRemapResampler.pullRemapped(
+    dst: FloatArray,
+    dstOffsetFloats: Int,
+    maxOutFrames: Int,
+    timelineStartUs: Long,
+    clip: ClipMixEntry,
+    endOfStream: Boolean,
+): Int =
+    if (clip.timeRemap is TimeRemapSpec.VelocityBezierCurve) {
+        resampleOutRamped(
+            dst,
+            dstOffsetFloats,
+            maxOutFrames,
+            timelineStartUs,
+            clip.timelineInUs,
+            clip.timelineOutUs,
+            clip.sourceInUs,
+            clip.sourceOutUs,
+            clip.timeRemap,
+            endOfStream = endOfStream,
+        )
+    } else {
+        resampleOut(dst, dstOffsetFloats, maxOutFrames, clip.maxRateAt(timelineStartUs), endOfStream)
+    }
 
 /**
  * Seeds the preview/export resampler from MediaExtractor's KEY_SAMPLE_RATE before
@@ -1009,11 +1120,10 @@ private const val MEDIA_CLIP_BLOCK_READER_TAG = "KinetixAudioReader"
 private const val AUDIO_DIAG_TAG = "KinetixAudioDiag"
 
 /**
- * Points [extractor] at [sourcePath], resolving SAF `content://` URIs through
- * [context] when available. Returns the opened [android.content.res.AssetFileDescriptor]
- * (caller closes it strictly after releasing the extractor) or null.
- * Pipe-backed providers report [android.content.res.AssetFileDescriptor.UNKNOWN_LENGTH]
- * (< 0): setDataSource(fd) is used instead of an invalid (offset, length) range.
+ * Points [extractor] at [sourcePath], resolving SAF `content://` URIs via
+ * [context]. Returns the opened AssetFileDescriptor (caller closes it strictly
+ * after the extractor) or null; pipe-backed providers with UNKNOWN_LENGTH
+ * (< 0) use setDataSource(fd) instead of an invalid (offset, length) range.
  */
 internal fun setExtractorDataSourceSaf(
     extractor: android.media.MediaExtractor,
@@ -1039,15 +1149,10 @@ internal fun setExtractorDataSourceSaf(
 }
 
 /**
- * Android [ClipBlockReader]: MediaExtractor/MediaCodec forward streaming, or bounded reversed chunks.
- *
- * Deliberately decoupled from the hardware video DecoderPool (DECISION-P0INT-
- * CLOSURE Q2): this reader's software AAC decoder must not consume hardware
- * video decoder slots. The video pool is sized for video alone (Tier-2 = 2
- * slots, Tier-3 = 1); leasing one slot to audio deterministically breaks
- * transitions/overlays that need every video slot at export start. Audio
- * decoders here are ungated — the leak-proof open/close cleanup and cached
- * NO_AUDIO_TRACK / OPEN_FAILED states below are unchanged by that.
+ * Android [ClipBlockReader]: forward MediaExtractor/MediaCodec streaming, or
+ * bounded reversed chunks drained through a time-remap ring. Deliberately
+ * decoupled from the hardware video DecoderPool (DECISION-P0INT-CLOSURE Q2):
+ * this software AAC decoder must never lease a video slot.
  */
 class MediaClipBlockReader(
     private val entry: ClipMixEntry,
@@ -1079,7 +1184,9 @@ class MediaClipBlockReader(
     private var firstFrameWaitConsumed = false
     private var starvationLogged = false
     private var reversedCursorUs: Long = entry.sourceOutUs
-    private val chunkBuf = FloatArray(DECODED_CHUNK_FLOATS)
+    private var timelineCursorUs: Long = entry.timelineInUs
+    private var reversedDecodeFailed = false
+    private var timeRemapResampler: AudioTimeRemapResampler? = null
 
     private var decoderStateInternal: ClipDecoderState = ClipDecoderState.NOT_ATTEMPTED
 
@@ -1109,9 +1216,28 @@ class MediaClipBlockReader(
 
     override val diagProbeAudioMime: String? get() = probeAudioMimeInternal
 
+    override val handlesTimeRemapInternally: Boolean
+        get() = entry.reversed || !AudioTimeRemapEvaluator.isIdentityRate(entry.timeRemap)
+
+    override val estimatedExtraBytes: Long get() = timeRemapResampler?.estimatedBytes() ?: 0L
+
+    private fun ensureTimeRemapResampler(): AudioTimeRemapResampler =
+        timeRemapResampler ?: AudioTimeRemapResampler().also { timeRemapResampler = it }
+
+    override fun seekTimelineAndSourceUs(
+        timelineUs: Long,
+        sourceUs: Long,
+    ) {
+        seekSourceUs(sourceUs)
+        timelineCursorUs = timelineUs
+        timeRemapResampler?.reset()
+    }
+
     override fun seekSourceUs(sourceUs: Long) {
         pendingPosUs = sourceUs.coerceAtLeast(0L)
         reversedCursorUs = sourceUs.coerceAtLeast(0L)
+        timelineCursorUs = entry.timelineInUs
+        reversedDecodeFailed = false
         exhausted = false
         inputEosQueued = false
         outputEosSeen = false
@@ -1161,13 +1287,38 @@ class MediaClipBlockReader(
         out: FloatArray,
         maxFrames: Int,
     ): Int {
+        if (AudioTimeRemapEvaluator.isIdentityRate(entry.timeRemap)) return readForwardLinear(out, maxFrames)
+        val resampler = ensureTimeRemapResampler()
+        val maxIterations =
+            maxOf(FORWARD_READ_ITERATIONS, (ceil(entry.maxRateAt(timelineCursorUs)).toInt() * 4).coerceAtMost(64))
+        var written = 0
+        var guard = 0
+        while (written < maxFrames && guard < maxIterations) {
+            guard++
+            val pulled =
+                resampler.pullRemapped(out, written * 2, maxFrames - written, timelineCursorUs, entry, exhausted)
+            if (pulled > 0) {
+                written += pulled
+                timelineCursorUs += pulled * 1_000_000L / StreamingMultiTrackMixer.SAMPLE_RATE_HZ
+                continue
+            }
+            // `out` is only reused as decode scratch while nothing was
+            // written yet; afterwards the partial block is returned as-is.
+            if (written > 0) break
+            val n = readForwardLinear(out, maxFrames)
+            if (n <= 0) break
+            resampler.pushStereoFrames(out, 0, n)
+        }
+        return written
+    }
+
+    private fun readForwardLinear(
+        out: FloatArray,
+        maxFrames: Int,
+    ): Int {
         val existing = resampler
         if (existing != null) {
-            // finish() is a terminal latch (StreamingLinearResampler): only
-            // latch it on true output EOS, never on a transient dequeue
-            // timeout. Latching it on an empty timeout drain releases the
-            // ceil-hold early and trims held frames as if the stream had
-            // ended while the codec was merely slow to start.
+            // finish() is a terminal latch: latch only on true output EOS.
             if (outputEosSeen) existing.finish()
             val drainedExisting = existing.drain(maxFrames)
             if (drainedExisting.isNotEmpty()) {
@@ -1181,9 +1332,7 @@ class MediaClipBlockReader(
             }
         }
         if (!ensureDecoder()) return 0
-        // Create the resampler only after the decoder exposes the extractor's
-        // KEY_SAMPLE_RATE, so the very first block of a 44.1 kHz / 22.05 kHz clip
-        // is resampled at the correct rate (never assumed 48 kHz).
+        // Create the resampler only after the decoder exposes KEY_SAMPLE_RATE.
         val rs = resampler ?: StreamingLinearResampler(entrySourceRate(), 48_000, 2).also { resampler = it }
         var drained = rs.drain(maxFrames)
         if (drained.isNotEmpty()) {
@@ -1194,20 +1343,17 @@ class MediaClipBlockReader(
         val ex = extractor ?: return 0
         val dec = codec ?: return 0
         val info = android.media.MediaCodec.BufferInfo()
-        // One bounded extended wait for the first frame after a seek (offline
-        // only): a cold-start HW codec under export-burst contention can
-        // exceed the normal 16-round budget before its first output buffer.
+        // One bounded extended wait for the first frame after a seek (offline).
         val useFirstFrameWait = boundedFirstFrameWait && !emittedAnyFrame && !firstFrameWaitConsumed
         if (useFirstFrameWait) firstFrameWaitConsumed = true
         val maxIterations = if (useFirstFrameWait) FIRST_FRAME_WAIT_ITERATIONS else FORWARD_READ_ITERATIONS
         var guard = 0
         while (guard < maxIterations && !outputEosSeen) {
             guard++
-            // Persistent inputEosQueued: EOS is queued exactly once. After
-            // that this loop only drains codec outputs (bounded by guard),
-            // instead of re-feeding/re-queuing EOS on every subsequent call
-            // while the codec still holds un-dequeued output buffers — a
-            // sequence that can wedge output delivery on real codecs.
+            // Persistent inputEosQueued: EOS is queued exactly once, then the
+            // loop only drains outputs (bounded by guard) instead of re-queuing
+            // EOS while the codec still holds un-dequeued buffers (wedges real
+            // codecs).
             if (!inputEosQueued) {
                 val inIndex = dec.dequeueInputBuffer(10_000L)
                 if (inIndex >= 0) {
@@ -1305,29 +1451,49 @@ class MediaClipBlockReader(
         out: FloatArray,
         maxFrames: Int,
     ): Int {
-        // Bounded ~250 ms chunks walking backward from sourceOutUs.
-        val chunkEnd = reversedCursorUs
-        if (chunkEnd <= entry.sourceInUs) return 0
-        val chunkStart = maxOf(entry.sourceInUs, chunkEnd - REVERSED_CHUNK_US)
-        val decoded =
-            decodeRangeToStereo48k(entry.sourcePath, chunkStart, chunkEnd - chunkStart, context = context)
-                ?: return 0.also { exhausted = true }
-        // Reverse stereo frame pairs in place.
-        val frames = decoded.size / 2
-        for (f in 0 until frames / 2) {
-            val a = f * 2
-            val b = (frames - 1 - f) * 2
-            val tl = decoded[a]
-            val tr = decoded[a + 1]
-            decoded[a] = decoded[b]
-            decoded[a + 1] = decoded[b + 1]
-            decoded[b] = tl
-            decoded[b + 1] = tr
+        // Time-remapped backward playback: decoded ~250 ms chunks are pushed
+        // into the ring (stereo-pair reversed) and drained across consecutive
+        // blocks, so a full chunk is never truncated to one 2,048-frame read.
+        val resampler = ensureTimeRemapResampler()
+        var written = 0
+        var guard = 0
+        while (written < maxFrames && guard < FORWARD_READ_ITERATIONS) {
+            guard++
+            val eos = reversedDecodeFailed || reversedCursorUs <= entry.sourceInUs
+            val drained = resampler.pullRemapped(out, written * 2, maxFrames - written, timelineCursorUs, entry, eos)
+            if (drained > 0) {
+                written += drained
+                timelineCursorUs += drained * 1_000_000L / StreamingMultiTrackMixer.SAMPLE_RATE_HZ
+                continue
+            }
+            if (eos) break
+            val freeUs = resampler.freeInputFrames() * 1_000_000L / StreamingMultiTrackMixer.SAMPLE_RATE_HZ
+            if (freeUs <= 0L) break
+            val chunkEnd = reversedCursorUs
+            val chunkStart = maxOf(entry.sourceInUs, chunkEnd - minOf(REVERSED_CHUNK_US, freeUs))
+            var reportedState: ClipDecoderState? = null
+            val decoded =
+                decodeRangeToStereo48k(
+                    entry.sourcePath,
+                    chunkStart,
+                    chunkEnd - chunkStart,
+                    context = context,
+                    outState = { reportedState = it },
+                )
+            if (decoded == null) {
+                reversedDecodeFailed = true
+                decoderStateInternal = classifyReversedDecodeFailure(reportedState)
+                if (decoderStateInternal == ClipDecoderState.NO_AUDIO_TRACK) probeHasAudioTrackInternal = false
+                continue
+            }
+            if (decoderStateInternal == ClipDecoderState.NOT_ATTEMPTED) {
+                decoderStateInternal = ClipDecoderState.OPEN
+            }
+            resampler.pushReversedChunk(decoded, decoded.size / 2)
+            reversedCursorUs = chunkStart
         }
-        reversedCursorUs = chunkStart
-        val take = minOf(maxFrames * 2, decoded.size)
-        if (take > 0) System.arraycopy(decoded, 0, out, 0, take)
-        return take / 2
+        if (reversedDecodeFailed && resampler.availableInputFrames == 0) exhausted = true
+        return written
     }
 
     private fun ensureDecoder(): Boolean {
@@ -1420,10 +1586,9 @@ class MediaClipBlockReader(
     }
 
     private fun safeRestartDecoder(dec: android.media.MediaCodec) {
-        runCatching {
-            dec.stop()
-            dec.start()
-        }
+        // NEW-01: stop() leaves the codec Uninitialized, so a following start()
+        // throws and wedges it. flush() returns Executing -> Flushed -> Executing.
+        runCatching { dec.flush() }
     }
 
     override fun close() {
@@ -1435,12 +1600,12 @@ class MediaClipBlockReader(
         // AFD strictly after the extractor that owns its fd.
         runCatching { activeAfd?.close() }
         activeAfd = null
+        timeRemapResampler = null
         exhausted = true
     }
 
     companion object {
         private const val REVERSED_CHUNK_US = 250_000L
-        private const val DECODED_CHUNK_FLOATS = 48_000
         private const val FORWARD_READ_ITERATIONS = 16
 
         /** ~100 output-dequeue rounds at 10 ms ≈ 1 s (≤2 s with input waits). */
@@ -1454,6 +1619,7 @@ fun decodeRangeToStereo48k(
     startUs: Long,
     durationUs: Long,
     context: android.content.Context? = null,
+    outState: ((ClipDecoderState) -> Unit)? = null,
 ): FloatArray? {
     val file = File(sourcePath)
     if (sourcePath.endsWith(".wav", ignoreCase = true) && file.isFile) {
@@ -1474,7 +1640,10 @@ fun decodeRangeToStereo48k(
                 break
             }
         }
-        if (trackIdx < 0 || format == null) return null
+        if (trackIdx < 0 || format == null) {
+            outState?.invoke(ClipDecoderState.NO_AUDIO_TRACK)
+            return null
+        }
         extractor.selectTrack(trackIdx)
         val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: return null
         var srcRate = format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(1)
@@ -1521,8 +1690,17 @@ fun decodeRangeToStereo48k(
                     val shorts = ShortArray(byteCount / 2)
                     slice.asShortBuffer().get(shorts)
                     val floats = FloatArray(shorts.size) { shorts[it] / 32768f }
-                    val stereo = OfflineAudioResampler.toStereo(floats, srcCh, shorts.size / srcCh)
-                    for (v in stereo) collected.add(v)
+                    val frames = shorts.size / srcCh
+                    val stereo = OfflineAudioResampler.toStereo(floats, srcCh, frames)
+                    // SEEK_TO_PREVIOUS_SYNC starts at the prior keyframe: drop lead-in.
+                    val skip =
+                        SeekLeadInTrimmer.framesToSkip(
+                            info.presentationTimeUs,
+                            startUs.coerceAtLeast(0L),
+                            srcRate,
+                            frames,
+                        )
+                    for (i in skip * 2 until stereo.size) collected.add(stereo[i])
                 }
                 dec.releaseOutputBuffer(outIndex, false)
                 if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
@@ -1534,8 +1712,16 @@ fun decodeRangeToStereo48k(
             }
         }
         val stereo = collected.toFloatArray()
-        if (srcRate == 48_000) stereo else OfflineAudioResampler.resample(stereo, srcRate, 2, 48_000)
+        val resampled = if (srcRate == 48_000) stereo else OfflineAudioResampler.resample(stereo, srcRate, 2, 48_000)
+        if (durationUs > 0L) {
+            // Cap end-PTS overshoot (AAC encoder padding / overlap) to the
+            // exact requested span; durationUs <= 0 keeps decode-to-EOF.
+            val expectedFloats = ((endUs - startUs).coerceAtLeast(0L) * 48_000L / 1_000_000L).toInt() * 2
+            if (resampled.size > expectedFloats) return resampled.copyOf(expectedFloats)
+        }
+        return resampled
     } catch (throwable: Throwable) {
+        outState?.invoke(ClipDecoderState.OPEN_FAILED)
         runCatching {
             Log.w(MEDIA_CLIP_BLOCK_READER_TAG, "decodeRange failed path=$sourcePath startUs=$startUs", throwable)
         }
@@ -1573,8 +1759,15 @@ object WavFileReader {
                 if (skipped <= 0) break
                 toSkip -= skipped
             }
-            val wantFrames = if (durationUs > 0) (durationUs * 48_000L / 1_000_000L).toInt() else 48_000
-            val raw = ByteArray(wantFrames.coerceAtMost(48_000 * 2) * channels * 2)
+            val wantFrames =
+                if (durationUs > 0L) {
+                    (durationUs * rate.toLong() / 1_000_000L)
+                        .coerceIn(1L, rate.toLong() * 2L)
+                        .toInt()
+                } else {
+                    rate
+                }
+            val raw = ByteArray(wantFrames * channels * 2)
             var read = 0
             while (read < raw.size) {
                 val n = input.read(raw, read, raw.size - read)

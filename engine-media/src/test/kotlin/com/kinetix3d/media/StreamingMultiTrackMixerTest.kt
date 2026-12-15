@@ -6,14 +6,27 @@ import com.kinetix3d.model.AudioClipPayload
 import com.kinetix3d.model.ClipNode
 import com.kinetix3d.model.CompSettings
 import com.kinetix3d.model.CompositionGraph
+import com.kinetix3d.model.Keyframe
+import com.kinetix3d.model.KeyframeCurve
 import com.kinetix3d.model.MediaAssetDescriptor
 import com.kinetix3d.model.ProjectState
+import com.kinetix3d.model.TimeRemapSpec
 import com.kinetix3d.model.TrackNode
 import com.kinetix3d.model.TrackType
 import com.kinetix3d.model.VideoClipPayload
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import javax.sound.sampled.AudioFileFormat
+import javax.sound.sampled.AudioFormat
+import javax.sound.sampled.AudioInputStream
+import javax.sound.sampled.AudioSystem
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -1011,5 +1024,295 @@ class StreamingMultiTrackMixerTest {
                 .clips
                 .isEmpty(),
         )
+    }
+
+    // TASK-015 regression tests (L1-L4, NEW-02, NEW-03, NEW-04, NEW-06)
+
+    /** Continuous 48 kHz stereo sine reader: source position drives the phase. */
+    private class SineReader(
+        private val freqHz: Double = 440.0,
+        private val amplitude: Float = 0.5f,
+    ) : ClipBlockReader {
+        private var frame = 0L
+
+        override fun seekSourceUs(sourceUs: Long) {
+            frame = sourceUs * 48 / 1_000
+        }
+
+        override fun readStereo48k(
+            out: FloatArray,
+            maxFrames: Int,
+        ): Int {
+            for (i in 0 until maxFrames) {
+                val v = (amplitude * sin(2.0 * PI * freqHz * frame / 48_000.0)).toFloat()
+                for (c in 0 until 2) out[i * 2 + c] = v
+                frame++
+            }
+            return maxFrames
+        }
+
+        override fun close() = Unit
+    }
+
+    /** Constant-level reader that reports every close (sequential-eviction test). */
+    private class SignalReader(
+        private val onClose: () -> Unit,
+    ) : ClipBlockReader {
+        override fun seekSourceUs(sourceUs: Long) = Unit
+
+        override fun readStereo48k(
+            out: FloatArray,
+            maxFrames: Int,
+        ): Int {
+            for (i in 0 until maxFrames * 2) out[i] = 0.3f
+            return maxFrames
+        }
+
+        override fun close() = onClose()
+    }
+
+    private fun crossingCount(blocks: List<FloatArray>): Int {
+        var count = 0
+        var previous = 0f
+        for (block in blocks) {
+            for (i in block.indices step 2) {
+                if (previous <= 0f && block[i] > 0f) count++
+                previous = block[i]
+            }
+        }
+        return count
+    }
+
+    private fun renderSpeed(
+        rate: Float,
+        blocks: Int,
+    ): List<FloatArray> {
+        val c = clip("c", "A1").copy(timelineOutUs = 4_000_000L, sourceOutUs = 4_000_000L)
+        val remapped = c.copy(timeRemap = TimeRemapSpec.ConstantRate(rate))
+        val plan = TimelineAudioMixPlan(listOf(track("A1", listOf(remapped))), MasterDspConfig())
+        val mixer = StreamingMultiTrackMixer(plan, readerFactory = { SineReader() })
+        return renderBlocks(mixer, blocks).also { mixer.close() }
+    }
+
+    @Test
+    fun `sourcePosUsAt matches velocity bezier and reversed constant rate semantics`() {
+        val mixer =
+            StreamingMultiTrackMixer(TimelineAudioMixPlan(emptyList(), MasterDspConfig()), readerFactory = { null })
+        val curve = KeyframeCurve.linear(listOf(Keyframe(0L, 1.0f), Keyframe(1_000_000L, 2.0f)))
+        val base = clip("c", "A1").copy(timelineOutUs = 1_000_000L, sourceOutUs = 2_000_000L)
+        val bezier = base.copy(timeRemap = TimeRemapSpec.VelocityBezierCurve(curve))
+        val quarter = mixer.sourcePosUsAt(bezier, 250_000L)
+        val half = mixer.sourcePosUsAt(bezier, 500_000L)
+        assertTrue(
+            quarter in 0L..2_000_000L && half > quarter,
+            "bezier must integrate monotonically: $quarter -> $half",
+        )
+        val ev = AudioTimeRemapEvaluator
+        val mapped = ev.evaluateSourcePtsUs(0L, 1_000_000L, 0L, 2_000_000L, bezier.timeRemap, false, 500_000L)
+        assertEquals(mapped, half)
+        val reversed = base.copy(reversed = true, timeRemap = TimeRemapSpec.ConstantRate(1f))
+        assertEquals(2_000_000L, mixer.sourcePosUsAt(reversed, 0L))
+        assertEquals(1_500_000L, mixer.sourcePosUsAt(reversed, 500_000L))
+        assertEquals(2_000_000L - half, mixer.sourcePosUsAt(bezier.copy(reversed = true), 500_000L))
+        mixer.close()
+    }
+
+    @Test
+    fun `constant 2x and 0_5x clip playback resamples audio cleanly`() {
+        val baseline = crossingCount(renderSpeed(1f, 4))
+        val double = crossingCount(renderSpeed(2f, 4))
+        val half = crossingCount(renderSpeed(0.5f, 4))
+        assertTrue(baseline > 10, "baseline crossings=$baseline")
+        assertTrue(double.toDouble() / baseline in 1.6..2.4, "2x ratio=${double.toDouble() / baseline}")
+        assertTrue(half.toDouble() / baseline in 0.3..0.7, "0.5x ratio=${half.toDouble() / baseline}")
+    }
+
+    @Test
+    fun `velocity bezier ramp clip renders continuous non silent audio`() {
+        val curve = KeyframeCurve.linear(listOf(Keyframe(0L, 0.5f), Keyframe(1_000_000L, 2.0f)))
+        val c =
+            clip("c", "A1").copy(
+                timelineOutUs = 3_000_000L,
+                sourceOutUs = 3_000_000L,
+                timeRemap = TimeRemapSpec.VelocityBezierCurve(curve),
+            )
+        val plan = TimelineAudioMixPlan(listOf(track("A1", listOf(c))), MasterDspConfig())
+        val mixer = StreamingMultiTrackMixer(plan, readerFactory = { SineReader() })
+        val blocks = renderBlocks(mixer, 8)
+        mixer.close()
+        assertTrue(
+            blocks.all { block -> block.all { it.isFinite() } && block.any { abs(it) > 0.01f } },
+            "ramp produced a silent or non-finite block",
+        )
+    }
+
+    @Test
+    fun `per track bus EQ applies on host JVM via applyEqSafe fallback`() {
+        val flatPlan = TimelineAudioMixPlan(listOf(track("A1", listOf(clip("c", "A1")))), MasterDspConfig())
+        val eqPlan =
+            TimelineAudioMixPlan(
+                listOf(track("A1", listOf(clip("c", "A1")), bus = AudioBusSpec(eqLowDb = 6f, eqHighDb = -6f))),
+                MasterDspConfig(),
+            )
+        val flat = renderFirstBlock(flatPlan, mapOf("c" to 0.5f))
+        val eq = renderFirstBlock(eqPlan, mapOf("c" to 0.5f))
+        assertTrue(eq.all { it.isFinite() } && flat.all { it.isFinite() })
+        assertTrue(eq.zip(flat).any { (a, b) -> abs(a - b) > 1e-4f }, "bus EQ did not change the output")
+    }
+
+    @Test
+    fun `AudioVuSnapshot reports finite LUFS and resets on seek`() {
+        val plan = TimelineAudioMixPlan(listOf(track("A1", listOf(clip("c", "A1")))), MasterDspConfig())
+        val mixer = StreamingMultiTrackMixer(plan, readerFactory = { SineReader() })
+        renderBlocks(mixer, 12)
+        val s = mixer.vuSnapshot()
+        assertTrue(s.momentaryLufs.isFinite() && s.momentaryLufs > LufsLoudnessMeter.SILENCE_LUFS)
+        assertTrue(s.shortTermLufs.isFinite() && s.shortTermLufs > LufsLoudnessMeter.SILENCE_LUFS)
+        assertTrue(s.integratedLufs.isFinite() && s.integratedLufs > LufsLoudnessMeter.SILENCE_LUFS)
+        mixer.seekToUs(0L)
+        val reset = mixer.vuSnapshot()
+        assertEquals(LufsLoudnessMeter.SILENCE_LUFS, reset.momentaryLufs)
+        assertEquals(LufsLoudnessMeter.SILENCE_LUFS, reset.shortTermLufs)
+        assertEquals(LufsLoudnessMeter.SILENCE_LUFS, reset.integratedLufs)
+        mixer.close()
+    }
+
+    @Test
+    fun `reversed chunk FIFO drains full 250ms across 2048 frame blocks`() {
+        val resampler = AudioTimeRemapResampler()
+        val frames = 12_000
+        val src = FloatArray(frames * 2) { index -> (index / 2).toFloat() }
+        assertEquals(frames, resampler.pushReversedChunk(src, frames))
+        val block = FloatArray(2_048 * 2)
+        var drained = 0
+        var previous = Float.MAX_VALUE
+        while (true) {
+            val produced = resampler.resampleOut(block, maxOutFrames = 2_048, rate = 1.0, endOfStream = true)
+            if (produced == 0) break
+            for (frame in 0 until produced) {
+                val value = block[frame * 2]
+                assertTrue(value <= previous, "reversed FIFO must be monotonically descending at $drained")
+                previous = value
+            }
+            drained += produced
+        }
+        assertEquals(frames, drained)
+    }
+
+    @Test
+    fun `updateMixPlan adding tracks resizes trackPeaks and reports new peaks`() {
+        val one = TimelineAudioMixPlan(listOf(track("A1", listOf(clip("a1", "A1")))), MasterDspConfig())
+        val mixer = StreamingMultiTrackMixer(one, readerFactory = { FakeReader(0.2f) })
+        renderBlocks(mixer, 1)
+        assertEquals(1, mixer.vuSnapshot().trackPeaks.size)
+        val two =
+            TimelineAudioMixPlan(
+                listOf(track("A1", listOf(clip("a1", "A1"))), track("A2", listOf(clip("a2", "A2")))),
+                MasterDspConfig(),
+            )
+        mixer.updateMixPlan(two)
+        renderBlocks(mixer, 1)
+        val peaks = mixer.vuSnapshot().trackPeaks
+        assertEquals(2, peaks.size)
+        assertTrue(peaks.all { it > 0f }, "new track peak missing: ${peaks.toList()}")
+        mixer.close()
+    }
+
+    private fun writeWav(
+        file: File,
+        rate: Int,
+        channels: Int = 2,
+        frames: Int = rate,
+    ): File {
+        val pcm = ByteBuffer.allocate(frames * channels * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (frame in 0 until frames) {
+            val value = (8_000 * sin(2.0 * PI * 440.0 * frame / rate)).toInt().toShort()
+            repeat(channels) { pcm.putShort(value) }
+        }
+        val format = AudioFormat(rate.toFloat(), 16, channels, true, false)
+        val stream = AudioInputStream(ByteArrayInputStream(pcm.array()), format, frames.toLong())
+        AudioSystem.write(stream, AudioFileFormat.Type.WAVE, file)
+        return file
+    }
+
+    @Test
+    fun `WavFileReader readRange honors non 48kHz WAV header sample rate`() {
+        val file = writeWav(File.createTempFile("task015_44k", ".wav"), rate = 44_100).apply { deleteOnExit() }
+        val read = WavFileReader.readRange(file, 0L, 1_000_000L)
+        val outFrames = (read?.size ?: 0) / 2
+        // One source second at 44.1 kHz read at the header rate resamples to
+        // exactly 48,000 frames; the old hardcoded 48 kHz read 8.8% long.
+        assertTrue(abs(outFrames - 48_000) <= 2, "expected 48000 48 kHz frames, got $outFrames")
+    }
+
+    @Test
+    fun `non finite NaN clip and bus parameters are sanitized`() {
+        val nan = Float.NaN
+        val plan =
+            TimelineAudioMixPlan(
+                listOf(track("A1", listOf(clip("c", "A1").copy(volumeDb = nan, pan = nan, speed = nan)))),
+                MasterDspConfig(
+                    masterGain = nan,
+                    lowDb = nan,
+                    midDb = Float.POSITIVE_INFINITY,
+                    highDb = nan,
+                    compThresholdDb = nan,
+                    compRatio = nan,
+                    compAttackMs = nan,
+                    compReleaseMs = nan,
+                    compMakeupDb = nan,
+                    limiterCeiling = nan,
+                ),
+            )
+        val mixer = StreamingMultiTrackMixer(plan, readerFactory = { FakeReader(0.4f) })
+        val out = FloatArray(StreamingMultiTrackMixer.BLOCK_FRAMES * 2)
+        mixer.renderBlock(0L, out)
+        mixer.close()
+        assertTrue(out.all { it.isFinite() }, "NaN parameters poisoned the mix")
+        assertEquals(0f, TimelineAudioMixPlan.dbToGain(nan))
+        val (panL, panR) = TimelineAudioMixPlan.panGains(nan)
+        assertTrue(panL.isFinite() && panR.isFinite())
+    }
+
+    @Test
+    fun `finished sequential clips evict readers and reversed decoder state is classified`() {
+        val clips =
+            (0 until 12).map { i ->
+                clip("c$i", "A1").copy(timelineInUs = i * 500_000L, timelineOutUs = (i + 1) * 500_000L)
+            }
+        val plan = TimelineAudioMixPlan(listOf(track("A1", clips)), MasterDspConfig())
+        var opened = 0
+        var closed = 0
+        val mixer =
+            StreamingMultiTrackMixer(
+                plan,
+                readerFactory = {
+                    opened++
+                    SignalReader { closed++ }
+                },
+            )
+        val stepUs = StreamingMultiTrackMixer.BLOCK_FRAMES * 1_000_000L / StreamingMultiTrackMixer.SAMPLE_RATE_HZ
+        var latePeak = 0f
+        val out = FloatArray(StreamingMultiTrackMixer.BLOCK_FRAMES * 2)
+        for (block in 0 until 150) {
+            mixer.renderBlock(block * stepUs, out)
+            if (block * stepUs >= 4_500_000L) latePeak = maxOf(latePeak, out.maxOf { abs(it) })
+        }
+        assertEquals(12, opened, "all sequential clips must open despite MAX_CONCURRENT_AUDIO_CLIPS")
+        assertEquals(12, closed, "finished readers must be evicted immediately")
+        assertTrue(latePeak > 0.05f, "clip after the 8-reader limit rendered silence")
+        mixer.close()
+
+        // NEW-06: a real reversed WAV reader reaches OPEN, and a null decode is
+        // classified as NO_AUDIO_TRACK (legit silent clip) vs OPEN_FAILED.
+        val wav = writeWav(File.createTempFile("task015_rev", ".wav"), rate = 48_000).apply { deleteOnExit() }
+        val entry = clip("rev", "A1").copy(sourcePath = wav.absolutePath, reversed = true, sourceOutUs = 1_000_000L)
+        val reader = MediaClipBlockReader(entry)
+        val reversedOut = FloatArray(2_048 * 2)
+        assertTrue(reader.readStereo48k(reversedOut, 2_048) > 0)
+        assertEquals(ClipDecoderState.OPEN, reader.decoderState)
+        reader.close()
+        assertEquals(ClipDecoderState.NO_AUDIO_TRACK, classifyReversedDecodeFailure(ClipDecoderState.NO_AUDIO_TRACK))
+        assertEquals(ClipDecoderState.OPEN_FAILED, classifyReversedDecodeFailure(null))
     }
 }
