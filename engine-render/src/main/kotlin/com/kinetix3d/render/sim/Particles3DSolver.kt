@@ -30,7 +30,7 @@ data class SphereCollider(
     val restitution: Float = 0.5f,
 ) {
     init {
-        require(radius > 0f) { "sphere radius must be positive" }
+        require(radius.isFinite() && radius > 0f) { "sphere radius must be finite and positive" }
     }
 }
 
@@ -39,8 +39,12 @@ class CheckpointRingBuffer(
     val maxBytes: Long,
     val snapshotFloats: Int,
 ) {
-    private val bytesPerSnapshot = snapshotFloats.toLong() * Float.SIZE_BYTES.toLong()
-    private val capacity = max(1, (maxBytes / max(1L, bytesPerSnapshot)).toInt())
+    private val safeSnapshotFloats = snapshotFloats.coerceAtLeast(1)
+    private val bytesPerSnapshot = safeSnapshotFloats.toLong() * Float.SIZE_BYTES.toLong()
+    private val capacity =
+        (maxBytes.coerceAtLeast(0L) / max(1L, bytesPerSnapshot))
+            .coerceIn(1L, MAX_CAPACITY.toLong())
+            .toInt()
     private val slots = arrayOfNulls<FloatArray>(capacity)
     private val slotSteps = IntArray(capacity)
     private val slotTimes = FloatArray(capacity)
@@ -81,8 +85,8 @@ class CheckpointRingBuffer(
     ) {
         require(snapshot.size == snapshotFloats) { "snapshot size mismatch" }
         val idx = acquireSlot()
-        val dst = slots[idx] ?: FloatArray(snapshotFloats).also { slots[idx] = it }
-        System.arraycopy(snapshot, 0, dst, 0, snapshotFloats)
+        val dst = slots[idx] ?: FloatArray(safeSnapshotFloats).also { slots[idx] = it }
+        System.arraycopy(snapshot, 0, dst, 0, snapshot.size)
         slotSteps[idx] = stepIndex
         slotTimes[idx] = timeSeconds
         totalPushes++
@@ -95,7 +99,7 @@ class CheckpointRingBuffer(
         writer: (FloatArray) -> Unit,
     ) {
         val idx = acquireSlot()
-        val dst = slots[idx] ?: FloatArray(snapshotFloats).also { slots[idx] = it }
+        val dst = slots[idx] ?: FloatArray(safeSnapshotFloats).also { slots[idx] = it }
         writer(dst)
         slotSteps[idx] = stepIndex
         slotTimes[idx] = timeSeconds
@@ -157,6 +161,11 @@ class CheckpointRingBuffer(
         head = 0
         count = 0
     }
+
+    companion object {
+        /** Hard cap on eagerly allocated snapshot slots. */
+        const val MAX_CAPACITY: Int = 65_536
+    }
 }
 
 /** Deterministic 3D particle system. */
@@ -184,6 +193,18 @@ class Particles3DSolver(
 ) {
     /** Actual particle count after applying the tier cap. */
     val count: Int = clampCount(config.count, tier, export)
+
+    // Sanitized config: identity on every finite value (bit-exact determinism preserved).
+    private val gravityX = config.gravityX.finiteOr(0f)
+    private val gravityY = config.gravityY.finiteOr(0f)
+    private val gravityZ = config.gravityZ.finiteOr(0f)
+    private val turbulence = config.turbulence.finiteOr(0f)
+    private val turbulenceFrequency = config.turbulenceFrequency.finiteOr(1f)
+    private val drag = config.drag.finiteOr(0f)
+    private val restitution = config.restitution.finiteOr(0.5f)
+    private val floorY = config.floorY.finiteOr(0f)
+    private val initialRadius = config.initialRadius.finiteOr(1f)
+    private val initialSpeed = config.initialSpeed.finiteOr(0f)
 
     private val px = FloatArray(count)
     private val py = FloatArray(count)
@@ -217,25 +238,25 @@ class Particles3DSolver(
             // Deterministic uniform sphere placement within initialRadius.
             val theta = rng.nextFloat() * (2f * PI.toFloat())
             val phi = acosDeterministic(rng.nextFloat() * 2f - 1f)
-            val r = cbrtDeterministic(rng.nextFloat()) * config.initialRadius
+            val r = cbrtDeterministic(rng.nextFloat()) * initialRadius
             val sinPhi = sin(phi)
             px[i] = r * sinPhi * cos(theta)
             py[i] = r * cos(phi)
             pz[i] = r * sinPhi * sin(theta)
-            if (config.initialSpeed != 0f) {
+            if (initialSpeed != 0f) {
                 val vtheta = rng.nextFloat() * (2f * PI.toFloat())
                 val vphi = acosDeterministic(rng.nextFloat() * 2f - 1f)
                 val vsin = sin(vphi)
-                vx[i] = config.initialSpeed * vsin * cos(vtheta)
-                vy[i] = config.initialSpeed * cos(vphi)
-                vz[i] = config.initialSpeed * vsin * sin(vtheta)
+                vx[i] = initialSpeed * vsin * cos(vtheta)
+                vy[i] = initialSpeed * cos(vphi)
+                vz[i] = initialSpeed * vsin * sin(vtheta)
             } else {
                 vx[i] = 0f
                 vy[i] = 0f
                 vz[i] = 0f
             }
             // Keep above floor.
-            if (py[i] < config.floorY) py[i] = config.floorY
+            if (py[i] < floorY) py[i] = floorY
         }
         stepIndex = 0
         timeSeconds = 0f
@@ -243,10 +264,11 @@ class Particles3DSolver(
         recordCheckpointZeroAlloc()
     }
 
-    /** Advance by [dtSeconds]; kept for direct callers and does not touch [stepIndex]. */
+    /** Advance by [dtSeconds]; non-finite/non-positive dt is ignored and dt is clamped to [MAX_STEP_SECONDS]. */
     fun step(dtSeconds: Float) {
-        val dt = dtSeconds.coerceAtLeast(0f)
-        if (dt == 0f || count == 0) return
+        if (!dtSeconds.isFinite() || dtSeconds <= 0f) return
+        val dt = dtSeconds.coerceAtMost(MAX_STEP_SECONDS)
+        if (count == 0) return
         integrate(dt)
         timeSeconds += dt
         recordCheckpointZeroAlloc()
@@ -254,16 +276,16 @@ class Particles3DSolver(
 
     /** Semi-implicit Euler integration loop shared by [step] and [stepFixedOne]. */
     private fun integrate(dt: Float) {
-        val rest = config.restitution.coerceIn(0f, 1f)
-        val turb = config.turbulence
-        val freq = config.turbulenceFrequency
-        val dragFactor = (1f - config.drag * dt).coerceIn(0f, 1f)
+        val rest = restitution.coerceIn(0f, 1f)
+        val turb = turbulence
+        val freq = turbulenceFrequency
+        val dragFactor = (1f - drag * dt).coerceIn(0f, 1f)
 
         for (i in 0 until count) {
             // Gravity.
-            vx[i] += config.gravityX * dt
-            vy[i] += config.gravityY * dt
-            vz[i] += config.gravityZ * dt
+            vx[i] += gravityX * dt
+            vy[i] += gravityY * dt
+            vz[i] += gravityZ * dt
 
             // Deterministic 3D turbulence (hash-based noise, seed-stable).
             if (turb != 0f) {
@@ -287,8 +309,8 @@ class Particles3DSolver(
             pz[i] += vz[i] * dt
 
             // Ground collision.
-            if (py[i] < config.floorY) {
-                py[i] = config.floorY
+            if (py[i] < floorY) {
+                py[i] = floorY
                 if (vy[i] < 0f) vy[i] = -vy[i] * rest
                 // Friction on tangential axes scaled by restitution.
                 vx[i] *= (1f - (1f - rest) * 0.5f)
@@ -297,24 +319,37 @@ class Particles3DSolver(
 
             // Sphere colliders.
             for (col in config.sphereColliders) {
-                val dx = px[i] - col.centerX
-                val dy = py[i] - col.centerY
-                val dz = pz[i] - col.centerZ
+                val cx = col.centerX.finiteOr(0f)
+                val cy = col.centerY.finiteOr(0f)
+                val cz = col.centerZ.finiteOr(0f)
+                val dx = px[i] - cx
+                val dy = py[i] - cy
+                val dz = pz[i] - cz
                 val distSq = dx * dx + dy * dy + dz * dz
                 val r = col.radius
                 if (distSq < r * r) {
                     val dist = max(sqrt(distSq), 1e-6f)
-                    val nx = dx / dist
-                    val ny = dy / dist
-                    val nz = dz / dist
+                    val nx: Float
+                    val ny: Float
+                    val nz: Float
+                    if (distSq < 1e-12f) {
+                        // Exactly at the center: no direction to normalize; project onto the top pole.
+                        nx = 0f
+                        ny = 1f
+                        nz = 0f
+                    } else {
+                        nx = dx / dist
+                        ny = dy / dist
+                        nz = dz / dist
+                    }
                     // Push out to surface.
-                    px[i] = col.centerX + nx * r
-                    py[i] = col.centerY + ny * r
-                    pz[i] = col.centerZ + nz * r
+                    px[i] = cx + nx * r
+                    py[i] = cy + ny * r
+                    pz[i] = cz + nz * r
                     // Reflect velocity about normal with restitution.
                     val vn = vx[i] * nx + vy[i] * ny + vz[i] * nz
                     if (vn < 0f) {
-                        val colRest = col.restitution.coerceIn(0f, 1f)
+                        val colRest = col.restitution.finiteOr(0.5f).coerceIn(0f, 1f)
                         vx[i] -= (1f + colRest) * vn * nx
                         vy[i] -= (1f + colRest) * vn * ny
                         vz[i] -= (1f + colRest) * vn * nz
@@ -323,8 +358,8 @@ class Particles3DSolver(
             }
 
             // Re-clamp to floor after sphere pushes.
-            if (py[i] < config.floorY) {
-                py[i] = config.floorY
+            if (py[i] < floorY) {
+                py[i] = floorY
                 if (vy[i] < 0f) vy[i] = -vy[i] * rest
             }
         }
@@ -455,6 +490,7 @@ class Particles3DSolver(
         const val FLOATS_PER_PARTICLE: Int = 6
 
         const val FIXED_STEP_SECONDS: Float = 1f / 60f
+        const val MAX_STEP_SECONDS: Float = 0.25f
         const val CHECKPOINT_STRIDE_STEPS: Int = 30
         const val MAX_SEEK_SUBSTEPS: Int = 600
 
@@ -521,6 +557,9 @@ private fun cbrtDeterministic(v: Float): Float {
     val sign = if (v < 0f) -1f else 1f
     return sign * Math.pow(kotlin.math.abs(v).toDouble(), 1.0 / 3.0).toFloat()
 }
+
+/** Identity on finite values; substitutes [fallback] for NaN/Inf. */
+private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
 
 /** Deterministic hash-based 3D value noise in [-1,1]. */
 internal fun noise3(

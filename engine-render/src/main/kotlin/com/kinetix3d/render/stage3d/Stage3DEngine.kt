@@ -101,8 +101,11 @@ class Stage3DEngine(
     private var glColorTexture: Int = 0
     private var glDepthTexture: Int = 0
     private var glFramebuffer: Int = 0
-    private var allocatedWidth: Int = 0
-    private var allocatedHeight: Int = 0
+    internal var allocatedWidth: Int = 0
+        private set
+    internal var allocatedHeight: Int = 0
+        private set
+    private var cameraEntity: Int = 0
     private var created = false
 
     /** Currently loaded GLB path (null = procedural demo mesh). */
@@ -130,7 +133,22 @@ class Stage3DEngine(
         requestedHeight: Int,
         transparencyMode: Stage3DTransparencyMode = Stage3DTransparencyMode.OPAQUE,
     ): Boolean {
-        if (created && renderTarget != null) return true
+        val config = resolveRenderConfig(requestedWidth, requestedHeight, transparencyMode)
+        if (created && engine != null && view != null) {
+            if (renderTarget != null &&
+                !needsTargetReallocation(allocatedWidth, allocatedHeight, config.width, config.height)
+            ) {
+                return true
+            }
+            // Resolution changed: reallocate ONLY the offscreen target (never a
+            // second Engine/Filament instance).
+            view?.renderTarget = null
+            releaseOffscreenTarget()
+            val allocOk = allocateOffscreenTarget(config.width, config.height)
+            view?.viewport = Viewport(0, 0, config.width, config.height)
+            view?.renderTarget = renderTarget
+            return allocOk && renderTarget != null
+        }
         // Filament native init (safe no-op if already loaded).
         runCatching { Utils.init() }
         runCatching { Gltfio.init() }
@@ -154,7 +172,7 @@ class Stage3DEngine(
         scene = e.createScene()
         val v = e.createView()
         view = v
-        val cameraEntity = EntityManager.get().create()
+        cameraEntity = EntityManager.get().create()
         val cam = e.createCamera(cameraEntity)
         v.camera = cam
         v.scene = scene
@@ -163,8 +181,6 @@ class Stage3DEngine(
         lightRig = PbrLightRig(e, scene!!).apply { build() }
         gltfModelLoader = GltfModelLoader(e)
 
-        // Resolve size with Tier-3 / GLES fallback.
-        val config = resolveRenderConfig(requestedWidth, requestedHeight, transparencyMode)
         val allocOk = allocateOffscreenTarget(config.width, config.height)
         v.viewport = Viewport(0, 0, config.width, config.height)
         v.renderTarget = renderTarget
@@ -425,23 +441,28 @@ class Stage3DEngine(
         return glColorTexture
     }
 
-    /** Apply WBOIT separate-blend for a pass if supported. */
+    /** Apply WBOIT separate-blend for a pass if supported, restoring GL_BLEND after. */
     fun withWboitBlending(block: () -> Unit) {
+        val wasBlendEnabled = GLES20.glIsEnabled(GLES20.GL_BLEND)
         GLES20.glEnable(GLES20.GL_BLEND)
-        if (blendFuncSeparateiEnabled()) {
-            // WBOIT accum + revealage separate blending.
-            applyBlendFuncSeparatei(0, GLES20.GL_ONE, GLES20.GL_ONE, GLES20.GL_ONE, GLES20.GL_ONE)
-            applyBlendFuncSeparatei(
-                1,
-                GLES20.GL_ZERO,
-                GLES20.GL_ONE_MINUS_SRC_ALPHA,
-                GLES20.GL_ZERO,
-                GLES20.GL_ONE_MINUS_SRC_ALPHA,
-            )
-        } else {
-            GLES20.glBlendFuncSeparate(GLES20.GL_ONE, GLES20.GL_ONE, GLES20.GL_ONE, GLES20.GL_ONE)
+        try {
+            if (blendFuncSeparateiEnabled()) {
+                // WBOIT accum + revealage separate blending.
+                applyBlendFuncSeparatei(0, GLES20.GL_ONE, GLES20.GL_ONE, GLES20.GL_ONE, GLES20.GL_ONE)
+                applyBlendFuncSeparatei(
+                    1,
+                    GLES20.GL_ZERO,
+                    GLES20.GL_ONE_MINUS_SRC_ALPHA,
+                    GLES20.GL_ZERO,
+                    GLES20.GL_ONE_MINUS_SRC_ALPHA,
+                )
+            } else {
+                GLES20.glBlendFuncSeparate(GLES20.GL_ONE, GLES20.GL_ONE, GLES20.GL_ONE, GLES20.GL_ONE)
+            }
+            block()
+        } finally {
+            if (!wasBlendEnabled) GLES20.glDisable(GLES20.GL_BLEND)
         }
-        block()
     }
 
     /**
@@ -459,7 +480,7 @@ class Stage3DEngine(
             loader?.destroyModel(prev)
             activeLoadedModel = null
         }
-        loadedModelPath = normalized
+        loadedModelPath = null
         if (normalized == null) return true
         if (scn == null || loader == null) return false
         val loaded =
@@ -469,6 +490,8 @@ class Stage3DEngine(
             ) ?: return false
         loader.addToScene(loaded, scn)
         activeLoadedModel = loaded
+        // Latch only after the model is fully in the scene (failed loads stay retryable).
+        loadedModelPath = normalized
         cameraController.frameBounds(loaded.boundingBoxCenter, loaded.boundingBoxHalfExtent)
         return true
     }
@@ -506,11 +529,17 @@ class Stage3DEngine(
         releaseOffscreenTarget()
         val e = engine
         if (e != null) {
+            if (cameraEntity != 0) {
+                runCatching { e.destroyCameraComponent(cameraEntity) }
+                runCatching { EntityManager.get().destroy(cameraEntity) }
+                cameraEntity = 0
+            }
             view?.let { e.destroy(it) }
             scene?.let { e.destroy(it) }
             renderer?.let { e.destroy(it) }
             e.destroy()
         }
+        cameraEntity = 0
         view = null
         scene = null
         renderer = null
@@ -545,6 +574,14 @@ class Stage3DEngine(
     companion object {
         /** Tier-3 triangle ceiling enforced in addition to [GlbValidator.MAX_TRIANGLES]. */
         const val TIER3_MAX_TRIANGLES: Long = 25_000L
+
+        /** Pure-JVM resize check: true when the offscreen target must be reallocated. */
+        internal fun needsTargetReallocation(
+            allocatedWidth: Int,
+            allocatedHeight: Int,
+            resolvedWidth: Int,
+            resolvedHeight: Int,
+        ): Boolean = allocatedWidth != resolvedWidth || allocatedHeight != resolvedHeight
 
         /** Triangle ceiling for [tier]: Tier-3 devices get the hardened 25k cap. */
         fun maxTrianglesFor(tier: HardwareTier): Long =

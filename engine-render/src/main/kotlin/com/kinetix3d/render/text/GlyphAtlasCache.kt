@@ -4,15 +4,18 @@
  *
  * GlyphAtlasPolicy is pure Kotlin (JVM-testable). GlyphAtlasCache holds GL_R8
  * textures; release() deletes all textures on EGL teardown; trim() evicts pages
- * on LOW_MEMORY.
+ * on LOW_MEMORY. ShelfAtlasAllocator/validateUploadBuffer are pure-JVM seams.
  */
 
 package com.kinetix3d.render.text
 
+import android.opengl.EGL14
 import android.opengl.GLES20
 import android.opengl.GLES30
 import com.kinetix3d.model.DeviceCapabilityProfile
 import com.kinetix3d.model.HardwareTier
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /** Pure-Kotlin VRAM policy for the glyph atlas. */
 object GlyphAtlasPolicy {
@@ -40,6 +43,73 @@ object GlyphAtlasPolicy {
     fun maxBytes(profile: DeviceCapabilityProfile): Int = maxPages(profile) * PAGE_BYTES
 }
 
+/**
+ * Pure-JVM shelf bin-packer for one atlas page. Every placement reserves a
+ * [gutter]-texel margin around the glyph so bilinear sampling cannot bleed
+ * between neighbours, while the returned origin is the exact un-guttered
+ * top-left used for UV calculation.
+ */
+internal class ShelfAtlasAllocator(
+    private val pageSize: Int = GlyphAtlasPolicy.PAGE_SIZE,
+    private val gutter: Int = 1,
+) {
+    private var nextX: Int = 0
+    private var nextY: Int = 0
+    private var shelfHeight: Int = 0
+
+    /** Try to place [w]x[h]; returns the exact un-guttered origin or null. */
+    fun place(
+        w: Int,
+        h: Int,
+    ): Pair<Int, Int>? {
+        if (w <= 0 || h <= 0 || w > pageSize || h > pageSize) return null
+        // A glyph spanning the full page can only sit at (0, 0); clamp its gutter.
+        val gutterX = if (w == pageSize) 0 else gutter
+        val gutterY = if (h == pageSize) 0 else gutter
+        val allocW = w + gutterX
+        val allocH = h + gutterY
+        // current shelf
+        if (nextX + allocW <= pageSize && nextY + maxOf(shelfHeight, allocH) <= pageSize) {
+            val px = nextX
+            val py = nextY
+            nextX += allocW
+            shelfHeight = maxOf(shelfHeight, allocH)
+            return px to py
+        }
+        // new shelf
+        val newY = nextY + shelfHeight
+        if (newY + allocH <= pageSize) {
+            nextX = allocW
+            nextY = newY
+            shelfHeight = allocH
+            return 0 to newY
+        }
+        return null
+    }
+
+    fun reset() {
+        nextX = 0
+        nextY = 0
+        shelfHeight = 0
+    }
+}
+
+/**
+ * Required GL_R8 upload byte count for a [w]x[h] glyph backed by [pixelsSize]
+ * bytes, or 0 when the dimensions are non-positive, the product overflows, or
+ * the pixel buffer is too small.
+ */
+internal fun validateUploadBuffer(
+    w: Int,
+    h: Int,
+    pixelsSize: Int,
+): Int {
+    if (w <= 0 || h <= 0 || pixelsSize <= 0) return 0
+    val required = w.toLong() * h.toLong()
+    if (required > Int.MAX_VALUE || required > pixelsSize) return 0
+    return required.toInt()
+}
+
 /** One placed glyph in the atlas. */
 data class AtlasGlyph(
     val page: Int,
@@ -58,53 +128,19 @@ data class AtlasGlyph(
 class GlyphAtlasCache(
     private val profile: DeviceCapabilityProfile = DeviceCapabilityProfile.tier2Default(),
 ) {
-    /** Shelf bin-packer for one page. */
-    private class ShelfPage {
+    /** One atlas page: a GL texture plus its shelf allocator. */
+    private class AtlasPage {
         var textureId: Int = 0
-        var nextX: Int = 0
-        var nextY: Int = 0
-        var shelfHeight: Int = 0
-
-        /** Try to place [w]x[h]; returns top-left or null if it doesn't fit. */
-        fun place(
-            w: Int,
-            h: Int,
-        ): Pair<Int, Int>? {
-            if (w > GlyphAtlasPolicy.PAGE_SIZE || h > GlyphAtlasPolicy.PAGE_SIZE) return null
-            // current shelf
-            if (nextX + w <= GlyphAtlasPolicy.PAGE_SIZE &&
-                nextY + maxOf(shelfHeight, h) <= GlyphAtlasPolicy.PAGE_SIZE
-            ) {
-                val px = nextX
-                val py = nextY
-                nextX += w
-                shelfHeight = maxOf(shelfHeight, h)
-                return px to py
-            }
-            // new shelf
-            val newY = nextY + shelfHeight
-            if (newY + h <= GlyphAtlasPolicy.PAGE_SIZE) {
-                nextX = w
-                nextY = newY
-                shelfHeight = h
-                return 0 to newY
-            }
-            return null
-        }
-
-        fun reset() {
-            nextX = 0
-            nextY = 0
-            shelfHeight = 0
-        }
+        val allocator = ShelfAtlasAllocator()
     }
 
-    private val pages = ArrayList<ShelfPage>()
+    private val pages = ArrayList<AtlasPage>()
     private val keyToGlyph = HashMap<String, AtlasGlyph>()
 
-    /** LRU access order: most-recent at end. */
-    private val lruOrder = ArrayList<String>()
+    /** LRU access order: most-recent at end; LinkedHashSet gives O(1) touch/evict. */
+    private val lruOrder = LinkedHashSet<String>()
     private var released = false
+    private var uploadBuffer: ByteBuffer? = null
 
     val maxPages: Int get() = GlyphAtlasPolicy.maxPages(profile)
 
@@ -117,7 +153,10 @@ class GlyphAtlasCache(
         h: Int,
         pixels: ByteArray,
     ): AtlasGlyph? {
-        if (released || w <= 0 || h <= 0) return null
+        if (released || w <= 0 || h <= 0 || w > GlyphAtlasPolicy.PAGE_SIZE || h > GlyphAtlasPolicy.PAGE_SIZE) {
+            return null
+        }
+        if (validateUploadBuffer(w, h, pixels.size) == 0) return null
         keyToGlyph[key]?.let {
             touch(key)
             return it
@@ -125,7 +164,7 @@ class GlyphAtlasCache(
 
         // try existing pages
         for ((pi, page) in pages.withIndex()) {
-            val pos = page.place(w, h) ?: continue
+            val pos = page.allocator.place(w, h) ?: continue
             uploadToPage(page.textureId, pos.first, pos.second, w, h, pixels)
             val glyph = makeGlyph(pi, page.textureId, pos.first, pos.second, w, h)
             insert(key, glyph)
@@ -133,10 +172,15 @@ class GlyphAtlasCache(
         }
         // new page
         if (pages.size >= maxPages) evictOnePage()
-        val page = ShelfPage()
+        val page = AtlasPage()
         page.textureId = createPageTexture()
+        if (page.textureId == 0) return null
         pages += page
-        val pos = page.place(w, h) ?: return null
+        val pos =
+            page.allocator.place(w, h) ?: run {
+                pages.removeAt(pages.size - 1)
+                return null
+            }
         uploadToPage(page.textureId, pos.first, pos.second, w, h, pixels)
         val glyph = makeGlyph(pages.size - 1, page.textureId, pos.first, pos.second, w, h)
         insert(key, glyph)
@@ -157,12 +201,20 @@ class GlyphAtlasCache(
 
     /** Evict all pages on LOW_MEMORY. */
     fun trim() {
+        if (pages.isEmpty()) {
+            keyToGlyph.clear()
+            lruOrder.clear()
+            uploadBuffer = null
+            return
+        }
+        val textures = pages.mapNotNull { it.textureId.takeIf { id -> id != 0 } }.toIntArray()
+        pages.clear()
         keyToGlyph.clear()
         lruOrder.clear()
-        for (page in pages) {
-            if (page.textureId != 0) GLES20.glDeleteTextures(1, intArrayOf(page.textureId), 0)
+        uploadBuffer = null
+        if (textures.isNotEmpty() && EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT) {
+            GLES20.glDeleteTextures(textures.size, textures, 0)
         }
-        pages.clear()
     }
 
     /** Delete all GL_R8 textures on EGL teardown. */
@@ -182,32 +234,32 @@ class GlyphAtlasCache(
 
     private fun touch(key: String) {
         lruOrder.remove(key)
-        lruOrder += key
+        lruOrder.add(key)
     }
 
     private fun evictOnePage() {
         // drop the page holding the least-recently-used glyph key
         val victimKey = lruOrder.firstOrNull()
-        val victimPage = victimKey?.let { keyToGlyph[it]?.page }
-        if (victimPage != null && victimPage in pages.indices) {
-            val page = pages.removeAt(victimPage)
-            if (page.textureId != 0) GLES20.glDeleteTextures(1, intArrayOf(page.textureId), 0)
-            // remove keys referencing victim page; reindex pages after victimPage
-            val keys = keyToGlyph.keys.toList()
-            for (k in keys) {
-                val g = keyToGlyph[k] ?: continue
-                when {
-                    g.page == victimPage -> {
-                        keyToGlyph.remove(k)
-                        lruOrder.remove(k)
-                    }
+        val victimPage = victimKey?.let { keyToGlyph[it]?.page } ?: if (pages.isNotEmpty()) 0 else return
+        if (victimPage !in pages.indices) return
+        val page = pages.removeAt(victimPage)
+        if (page.textureId != 0 && EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT) {
+            GLES20.glDeleteTextures(1, intArrayOf(page.textureId), 0)
+        }
+        // remove keys referencing victim page; reindex pages after victimPage
+        val keys = keyToGlyph.keys.toList()
+        for (k in keys) {
+            val g = keyToGlyph[k] ?: continue
+            when {
+                g.page == victimPage -> {
+                    keyToGlyph.remove(k)
+                    lruOrder.remove(k)
+                }
 
-                    g.page > victimPage -> {
-                        keyToGlyph[k] = g.copy(page = g.page - 1)
-                    }
+                g.page > victimPage -> {
+                    keyToGlyph[k] = g.copy(page = g.page - 1)
                 }
             }
-            // page texture ids for shifted pages are preserved in ShelfPage objects
         }
     }
 
@@ -258,6 +310,13 @@ class GlyphAtlasCache(
         return tex
     }
 
+    /** Lazily grown direct buffer reused across uploads (no per-glyph allocation). */
+    private fun ensureUploadBuffer(bytesNeeded: Int): ByteBuffer {
+        val existing = uploadBuffer
+        if (existing != null && existing.capacity() >= bytesNeeded) return existing
+        return ByteBuffer.allocateDirect(bytesNeeded).order(ByteOrder.nativeOrder()).also { uploadBuffer = it }
+    }
+
     private fun uploadToPage(
         textureId: Int,
         x: Int,
@@ -266,24 +325,29 @@ class GlyphAtlasCache(
         h: Int,
         pixels: ByteArray,
     ) {
-        val buf =
-            java.nio.ByteBuffer
-                .allocateDirect(w * h)
-                .order(java.nio.ByteOrder.nativeOrder())
-        buf.put(pixels, 0, minOf(pixels.size, w * h))
+        val required = validateUploadBuffer(w, h, pixels.size)
+        if (required == 0) return
+        val buf = ensureUploadBuffer(required)
+        buf.clear()
+        buf.put(pixels, 0, required)
         buf.position(0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
-        GLES30.glTexSubImage2D(
-            GLES20.GL_TEXTURE_2D,
-            0,
-            x,
-            y,
-            w,
-            h,
-            GLES30.GL_RED,
-            GLES20.GL_UNSIGNED_BYTE,
-            buf,
-        )
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+        try {
+            GLES30.glTexSubImage2D(
+                GLES20.GL_TEXTURE_2D,
+                0,
+                x,
+                y,
+                w,
+                h,
+                GLES30.GL_RED,
+                GLES20.GL_UNSIGNED_BYTE,
+                buf,
+            )
+        } finally {
+            GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        }
     }
 }
