@@ -15,8 +15,8 @@ import com.google.android.filament.Scene
 import com.google.android.filament.Skybox
 import com.google.android.filament.Texture
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.max
+import kotlin.math.sqrt
 
 /** Pure-Kotlin luminance probe used to auto-set IBL intensity. */
 class AutoIblProbe {
@@ -30,11 +30,15 @@ class AutoIblProbe {
         var count = 0
         var i = 0
         while (i + 2 < rgbSamples.size) {
-            val r = rgbSamples[i].coerceIn(0f, 1f)
-            val g = rgbSamples[i + 1].coerceIn(0f, 1f)
-            val b = rgbSamples[i + 2].coerceIn(0f, 1f)
+            val r = rgbSamples[i]
+            val g = rgbSamples[i + 1]
+            val b = rgbSamples[i + 2]
+            if (!r.isFinite() || !g.isFinite() || !b.isFinite()) {
+                i += 3
+                continue
+            }
             // Rec.709 luma on linear values.
-            sum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+            sum += 0.2126 * r.coerceIn(0f, 1f) + 0.7152 * g.coerceIn(0f, 1f) + 0.0722 * b.coerceIn(0f, 1f)
             count++
             i += 3
         }
@@ -50,7 +54,7 @@ class AutoIblProbe {
         faces: Int = 6,
         out: FloatArray = FloatArray(faces * 3),
     ): FloatArray {
-        val l = level.coerceIn(0f, 1f)
+        val l = (if (level.isFinite()) level else 0.5f).coerceIn(0f, 1f)
         var i = 0
         while (i + 2 < out.size) {
             out[i] = l
@@ -88,7 +92,12 @@ class PbrLightRig(
     /** IBL intensity multiplier; getter returns the raw multiplier. */
     var iblIntensity: Float = AutoIblProbe.DEFAULT_IBL_INTENSITY
         set(value) {
-            field = value.coerceAtLeast(0f)
+            field =
+                if (value.isFinite()) {
+                    value.coerceAtLeast(0f)
+                } else {
+                    AutoIblProbe.DEFAULT_IBL_INTENSITY
+                }
             indirectLight?.intensity = field * IBL_LUX_SCALE
         }
 
@@ -105,7 +114,10 @@ class PbrLightRig(
         skyboxColorG: Float = 0.05f,
         skyboxColorB: Float = 0.06f,
     ) {
+        // A second build() must not leak the previous entities/textures.
+        if (sunEntity != 0 || indirectLight != null || skybox != null) release()
         this.iblIntensity = iblIntensity
+        val (sunX, sunY, sunZ) = sanitizeSunDirection(sunDirectionX, sunDirectionY, sunDirectionZ)
         val entities = IntArray(3)
         EntityManager.get().create(entities)
         sunEntity = entities[0]
@@ -117,7 +129,7 @@ class PbrLightRig(
             .Builder(LightManager.Type.SUN)
             .color(1.0f, 0.955f, 0.887f)
             .intensity(sunIntensity.coerceAtLeast(0f))
-            .direction(sunDirectionX, sunDirectionY, sunDirectionZ)
+            .direction(sunX, sunY, sunZ)
             .castShadows(true)
             .build(engine, sunEntity)
         scene.addEntity(sunEntity)
@@ -173,9 +185,9 @@ class PbrLightRig(
         rimLight: Float,
         iblMultiplier: Float,
     ) {
-        val key = keyLight.coerceIn(0f, 4f)
-        val fill = fillLight.coerceIn(0f, 4f)
-        val rim = rimLight.coerceIn(0f, 4f)
+        val key = keyLight.finiteOr(1f).coerceIn(0f, 4f)
+        val fill = fillLight.finiteOr(1f).coerceIn(0f, 4f)
+        val rim = rimLight.finiteOr(1f).coerceIn(0f, 4f)
         if (key != lastKey && sunEntity != 0) {
             LightManager
                 .Builder(LightManager.Type.SUN)
@@ -206,8 +218,23 @@ class PbrLightRig(
                 .build(engine, rimEntity)
             lastRim = rim
         }
-        iblIntensity = iblMultiplier.coerceIn(0f, 4f)
+        iblIntensity = iblMultiplier.finiteOr(1f).coerceIn(0f, 4f)
     }
+
+    /** NaN/Inf-safe sun direction: non-finite or zero-length falls back to the studio key. */
+    private fun sanitizeSunDirection(
+        x: Float,
+        y: Float,
+        z: Float,
+    ): Triple<Float, Float, Float> {
+        val len = sqrt(x * x + y * y + z * z)
+        if (!x.isFinite() || !y.isFinite() || !z.isFinite() || !len.isFinite() || len < 1e-6f) {
+            return Triple(-0.5f, -1.0f, -0.5f)
+        }
+        return Triple(x, y, z)
+    }
+
+    private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
 
     private fun buildStudioCubemap(): Texture? =
         runCatching {
@@ -224,10 +251,9 @@ class PbrLightRig(
             for (level in 0 until CUBEMAP_LEVELS) {
                 val size = maxOf(1, CUBEMAP_SIZE shr level)
                 for (face in 0 until 6) {
-                    val pixels = studioFacePixels(face, size)
-                    val buffer = ByteBuffer.allocateDirect(pixels.size * 4).order(ByteOrder.nativeOrder())
-                    pixels.forEach { buffer.putInt(it) }
-                    buffer.position(0)
+                    // Endian-independent RGBA byte order (no Int packing / R-B swap).
+                    val bytes = studioFaceRgbaBytes(face, size)
+                    val buffer = ByteBuffer.allocateDirect(bytes.size).put(bytes).apply { position(0) }
                     val descriptor =
                         Texture.PixelBufferDescriptor(
                             buffer,
@@ -244,40 +270,6 @@ class PbrLightRig(
             tex
         }.getOrNull()
 
-    private fun studioFacePixels(
-        face: Int,
-        size: Int,
-    ): IntArray {
-        // Faces: 0 +X, 1 -X, 2 +Y (overhead key), 3 -Y (dark floor), 4 +Z, 5 -Z.
-        val (r, g, b) =
-            when (face) {
-                2 -> Triple(1.0f, 0.97f, 0.90f)
-                3 -> Triple(0.08f, 0.07f, 0.06f)
-                0 -> Triple(0.55f, 0.60f, 0.68f)
-                1 -> Triple(0.85f, 0.90f, 1.0f)
-                4 -> Triple(0.70f, 0.70f, 0.72f)
-                else -> Triple(0.38f, 0.40f, 0.46f)
-            }
-        val out = IntArray(size * size)
-        for (y in 0 until size) {
-            for (x in 0 until size) {
-                // Cosine softbox falloff toward face edges (blurred by mip levels).
-                val u = (x + 0.5f) / size * 2f - 1f
-                val v = (y + 0.5f) / size * 2f - 1f
-                val falloff = 0.55f + 0.45f * maxOf(0f, 1f - ((u * u + v * v) / 2f).coerceAtMost(1f))
-                val rr = (r * falloff).coerceIn(0f, 1f)
-                val gg = (g * falloff).coerceIn(0f, 1f)
-                val bb = (b * falloff).coerceIn(0f, 1f)
-                out[y * size + x] =
-                    0xFF000000.toInt() or
-                    ((rr * 255f).toInt() shl 16) or
-                    ((gg * 255f).toInt() shl 8) or
-                    (bb * 255f).toInt()
-            }
-        }
-        return out
-    }
-
     /** Apply auto IBL intensity from environment samples. */
     fun applyAutoIbl(samples: FloatArray) {
         iblIntensity = autoIblProbe.probeLuminance(samples)
@@ -287,12 +279,17 @@ class PbrLightRig(
     val probe: AutoIblProbe get() = autoIblProbe
 
     fun release() {
-        scene.remove(sunEntity)
-        scene.remove(ambientEntity)
-        scene.remove(rimEntity)
-        if (sunEntity != 0) engine.destroy(sunEntity)
-        if (ambientEntity != 0) engine.destroy(ambientEntity)
-        if (rimEntity != 0) engine.destroy(rimEntity)
+        if (sunEntity != 0) scene.remove(sunEntity)
+        if (ambientEntity != 0) scene.remove(ambientEntity)
+        if (rimEntity != 0) scene.remove(rimEntity)
+        scene.indirectLight = null
+        scene.skybox = null
+        for (entity in intArrayOf(sunEntity, ambientEntity, rimEntity)) {
+            if (entity != 0) {
+                engine.destroy(entity)
+                EntityManager.get().destroy(entity)
+            }
+        }
         indirectLight?.let { engine.destroy(it) }
         studioCubemap?.let { engine.destroy(it) }
         skybox?.let { engine.destroy(it) }
@@ -302,10 +299,51 @@ class PbrLightRig(
         sunEntity = 0
         ambientEntity = 0
         rimEntity = 0
+        lastKey = Float.NaN
+        lastFill = Float.NaN
+        lastRim = Float.NaN
     }
 
     companion object {
         internal fun cubemapFaceOffset(face: Int): Triple<Int, Int, Int> = Triple(0, 0, face)
+
+        /** Per-face studio tint: 0 +X, 1 -X, 2 +Y (overhead key), 3 -Y (dark floor), 4 +Z, 5 -Z. */
+        internal fun studioFaceRgb(face: Int): Triple<Float, Float, Float> =
+            when (face) {
+                2 -> Triple(1.0f, 0.97f, 0.90f)
+                3 -> Triple(0.08f, 0.07f, 0.06f)
+                0 -> Triple(0.55f, 0.60f, 0.68f)
+                1 -> Triple(0.85f, 0.90f, 1.0f)
+                4 -> Triple(0.70f, 0.70f, 0.72f)
+                else -> Triple(0.38f, 0.40f, 0.46f)
+            }
+
+        /**
+         * RGBA8 bytes for one cubemap face in memory order [r, g, b, 0xFF].
+         * Endian-independent (unlike packing 0xAARRGGBB into an IntArray).
+         */
+        internal fun studioFaceRgbaBytes(
+            face: Int,
+            size: Int,
+        ): ByteArray {
+            val n = size.coerceAtLeast(1)
+            val (r, g, b) = studioFaceRgb(face)
+            val out = ByteArray(n * n * 4)
+            var idx = 0
+            for (y in 0 until n) {
+                for (x in 0 until n) {
+                    // Cosine softbox falloff toward face edges (blurred by mip levels).
+                    val u = (x + 0.5f) / n * 2f - 1f
+                    val v = (y + 0.5f) / n * 2f - 1f
+                    val falloff = 0.55f + 0.45f * maxOf(0f, 1f - ((u * u + v * v) / 2f).coerceAtMost(1f))
+                    out[idx++] = ((r * falloff).coerceIn(0f, 1f) * 255f).toInt().toByte()
+                    out[idx++] = ((g * falloff).coerceIn(0f, 1f) * 255f).toInt().toByte()
+                    out[idx++] = ((b * falloff).coerceIn(0f, 1f) * 255f).toInt().toByte()
+                    out[idx++] = 0xFF.toByte()
+                }
+            }
+            return out
+        }
 
         /** Lux scale applied to the unit IBL multiplier (matches build()). */
         const val IBL_LUX_SCALE: Float = 30_000f

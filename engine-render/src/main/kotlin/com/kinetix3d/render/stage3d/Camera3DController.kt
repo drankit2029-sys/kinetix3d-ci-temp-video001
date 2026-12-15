@@ -36,15 +36,16 @@ class Camera3DController(
         private set
 
     fun setFov(degrees: Float): Camera3DController =
-        apply { state = state.copy(fovDegrees = degrees.coerceIn(1f, 179f)) }
+        apply { state = state.copy(fovDegrees = degrees.finiteOr(state.fovDegrees).coerceIn(1f, 179f)) }
 
     fun orbit(
         yawDeltaDegrees: Float,
         pitchDeltaDegrees: Float,
     ): Camera3DController =
         apply {
-            val pitch = (state.orbitPitchDegrees + pitchDeltaDegrees).coerceIn(-89f, 89f)
-            val yaw = state.orbitYawDegrees + yawDeltaDegrees
+            val pitch =
+                (state.orbitPitchDegrees + pitchDeltaDegrees.finiteOr(0f)).coerceIn(-89f, 89f)
+            val yaw = state.orbitYawDegrees + yawDeltaDegrees.finiteOr(0f)
             state = state.copy(orbitYawDegrees = yaw, orbitPitchDegrees = pitch)
         }
 
@@ -52,11 +53,19 @@ class Camera3DController(
         yawDegrees: Float,
         pitchDegrees: Float,
     ): Camera3DController =
-        apply { state = state.copy(orbitYawDegrees = yawDegrees, orbitPitchDegrees = pitchDegrees.coerceIn(-89f, 89f)) }
+        apply {
+            state =
+                state.copy(
+                    orbitYawDegrees = yawDegrees.finiteOr(state.orbitYawDegrees),
+                    orbitPitchDegrees = pitchDegrees.finiteOr(state.orbitPitchDegrees).coerceIn(-89f, 89f),
+                )
+        }
 
-    fun dollyBy(delta: Float): Camera3DController = apply { state = state.copy(dolly = state.dolly + delta) }
+    fun dollyBy(delta: Float): Camera3DController =
+        apply { state = state.copy(dolly = state.dolly + delta.finiteOr(0f)) }
 
-    fun dollyTo(distanceOffset: Float): Camera3DController = apply { state = state.copy(dolly = distanceOffset) }
+    fun dollyTo(distanceOffset: Float): Camera3DController =
+        apply { state = state.copy(dolly = distanceOffset.finiteOr(state.dolly)) }
 
     /** Auto-frame a model bounds sphere; dolly resets to 0f (TASK-P0D §2.1). */
     fun frameBounds(
@@ -64,13 +73,13 @@ class Camera3DController(
         halfExtent: FloatArray,
     ): Camera3DController =
         apply {
-            val cx = center.getOrElse(0) { 0f }
-            val cy = center.getOrElse(1) { 0f }
-            val cz = center.getOrElse(2) { 0f }
-            val hx = halfExtent.getOrElse(0) { 0f }
-            val hy = halfExtent.getOrElse(1) { 0f }
-            val hz = halfExtent.getOrElse(2) { 0f }
-            val radius = sqrt(hx * hx + hy * hy + hz * hz).coerceAtLeast(0.1f)
+            val cx = center.getOrElse(0) { 0f }.finiteOr(0f)
+            val cy = center.getOrElse(1) { 0f }.finiteOr(0f)
+            val cz = center.getOrElse(2) { 0f }.finiteOr(0f)
+            val hx = halfExtent.getOrElse(0) { 0f }.finiteOr(0f)
+            val hy = halfExtent.getOrElse(1) { 0f }.finiteOr(0f)
+            val hz = halfExtent.getOrElse(2) { 0f }.finiteOr(0f)
+            val radius = sqrt(hx * hx + hy * hy + hz * hz).finiteOr(0.1f).coerceAtLeast(0.1f)
             val sinHalf = sin(Math.toRadians(state.fovDegrees.coerceIn(1f, 179f) * 0.5).toFloat()).coerceAtLeast(0.01f)
             val baseDistance = (radius / sinHalf).coerceAtLeast(radius * 1.5f) * 1.25f
             state =
@@ -91,15 +100,16 @@ class Camera3DController(
         far: Float,
     ): Camera3DController =
         apply {
+            val safeNear = near.finiteOr(state.near).coerceAtLeast(0.001f)
             state =
                 state.copy(
-                    near = near.coerceAtLeast(0.001f),
-                    far = far.coerceAtLeast(near.coerceAtLeast(0.001f) * 1.01f),
+                    near = safeNear,
+                    far = far.finiteOr(state.far).coerceAtLeast(safeNear * 1.01f),
                 )
         }
 
     /** Effective camera distance from target. */
-    fun distance(): Float = (state.baseDistance + state.dolly).coerceAtLeast(0.001f)
+    fun distance(): Float = (state.baseDistance + state.dolly).finiteOr(3f).coerceAtLeast(0.001f)
 
     /** World-space eye position. */
     fun eyePosition(): FloatArray {
@@ -129,22 +139,32 @@ class Camera3DController(
         aspect: Double,
     ) {
         val eye = eyePosition()
+        val safeAspect = if (aspect.isFinite()) aspect.coerceAtLeast(1e-4) else 1.0
         camera.lookAt(
-            eye[0].toDouble(),
-            eye[1].toDouble(),
-            eye[2].toDouble(),
-            state.targetX.toDouble(),
-            state.targetY.toDouble(),
-            state.targetZ.toDouble(),
+            eye[0].finiteOr(0f).toDouble(),
+            eye[1].finiteOr(0f).toDouble(),
+            eye[2].finiteOr(0f).toDouble(),
+            state.targetX.finiteOr(0f).toDouble(),
+            state.targetY.finiteOr(0f).toDouble(),
+            state.targetZ.finiteOr(0f).toDouble(),
             0.0,
             1.0,
             0.0,
         )
         camera.setProjection(
-            state.fovDegrees.toDouble(),
-            aspect.coerceAtLeast(1e-4),
-            state.near.toDouble(),
-            state.far.toDouble(),
+            state.fovDegrees
+                .finiteOr(60f)
+                .coerceIn(1f, 179f)
+                .toDouble(),
+            safeAspect,
+            state.near
+                .finiteOr(0.01f)
+                .coerceAtLeast(1e-4f)
+                .toDouble(),
+            state.far
+                .finiteOr(1000f)
+                .coerceAtLeast(state.near.finiteOr(0.01f) * 1.01f)
+                .toDouble(),
             com.google.android.filament.Camera.Fov.VERTICAL,
         )
     }
@@ -152,7 +172,7 @@ class Camera3DController(
     companion object {
         const val DEG2RAD: Float = (PI / 180.0).toFloat()
 
-        /** Column-major look-at view matrix. */
+        /** Column-major look-at view matrix (always strictly orthonormal). */
         fun lookAt(
             eye: FloatArray,
             center: FloatArray,
@@ -161,18 +181,39 @@ class Camera3DController(
             var fx = center[0] - eye[0]
             var fy = center[1] - eye[1]
             var fz = center[2] - eye[2]
-            val flen = sqrt(fx * fx + fy * fy + fz * fz).let { if (it == 0f) 1f else it }
-            fx /= flen
-            fy /= flen
-            fz /= flen
+            val flen = sqrt(fx * fx + fy * fy + fz * fz)
+            if (!flen.isFinite() || flen < 1e-6f) {
+                // eye == center (or non-finite): canonical forward.
+                fx = 0f
+                fy = 0f
+                fz = -1f
+            } else {
+                fx /= flen
+                fy /= flen
+                fz /= flen
+            }
             // s = f x up
             var sx = fy * up[2] - fz * up[1]
             var sy = fz * up[0] - fx * up[2]
             var sz = fx * up[1] - fy * up[0]
-            val slen = sqrt(sx * sx + sy * sy + sz * sz).let { if (it == 0f) 1f else it }
-            sx /= slen
-            sy /= slen
-            sz /= slen
+            var slen = sqrt(sx * sx + sy * sy + sz * sz)
+            if (!slen.isFinite() || slen < 1e-6f) {
+                // f parallel to up: pick an orthogonal fallback up and recompute.
+                val altUp = if (kotlin.math.abs(fy) < 0.9f) floatArrayOf(0f, 1f, 0f) else floatArrayOf(1f, 0f, 0f)
+                sx = fy * altUp[2] - fz * altUp[1]
+                sy = fz * altUp[0] - fx * altUp[2]
+                sz = fx * altUp[1] - fy * altUp[0]
+                slen = sqrt(sx * sx + sy * sy + sz * sz)
+            }
+            if (!slen.isFinite() || slen < 1e-6f) {
+                sx = 1f
+                sy = 0f
+                sz = 0f
+            } else {
+                sx /= slen
+                sy /= slen
+                sz /= slen
+            }
             // u = s x f
             val ux = sy * fz - sz * fy
             val uy = sz * fx - sx * fz
@@ -204,10 +245,14 @@ class Camera3DController(
             near: Float,
             far: Float,
         ): FloatArray {
-            val f = 1f / tan(fovDegrees.coerceIn(1f, 179f) * DEG2RAD / 2f)
-            val rangeInv = 1f / (near - far)
+            val safeFov = fovDegrees.finiteOr(60f).coerceIn(1f, 179f)
+            val safeAspect = aspect.finiteOr(1f).coerceAtLeast(1e-4f)
+            val safeNear = near.finiteOr(0.01f).coerceAtLeast(1e-4f)
+            val safeFar = far.finiteOr(1000f).coerceAtLeast(safeNear * 1.01f)
+            val f = 1f / tan(safeFov * DEG2RAD / 2f)
+            val rangeInv = 1f / (safeNear - safeFar)
             return floatArrayOf(
-                f / aspect,
+                f / safeAspect,
                 0f,
                 0f,
                 0f,
@@ -217,13 +262,15 @@ class Camera3DController(
                 0f,
                 0f,
                 0f,
-                (far + near) * rangeInv,
+                (safeFar + safeNear) * rangeInv,
                 -1f,
                 0f,
                 0f,
-                2f * far * near * rangeInv,
+                2f * safeFar * safeNear * rangeInv,
                 0f,
             )
         }
     }
 }
+
+private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
