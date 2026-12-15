@@ -11,6 +11,7 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class ProxyPreemptionController(
     private val thermalApiProvider: () -> ThermalAndMemoryApiManager,
@@ -18,7 +19,7 @@ class ProxyPreemptionController(
     private val renderViews = CopyOnWriteArrayList<WeakReference<KinetixRenderView>>()
     private val workers = CopyOnWriteArraySet<AllIntraProxyWorker>()
     private val throttled = AtomicBoolean(false)
-    private val exportActive = AtomicBoolean(false)
+    private val exportActive = ExportPreemptionCounter()
 
     @Volatile private var quirks: GpuCodecQuirks = GpuCodecQuirks()
 
@@ -31,6 +32,8 @@ class ProxyPreemptionController(
     }
 
     fun registerRenderView(view: KinetixRenderView) {
+        // Drop dead references and the same view registered twice; only one live ref per view.
+        renderViews.removeAll { ref -> ref.get() == null || ref.get() === view }
         renderViews.add(WeakReference(view))
     }
 
@@ -73,7 +76,7 @@ class ProxyPreemptionController(
     }
 
     fun canStartProxy(): Boolean {
-        if (quirks.disableProxyWorker || exportActive.get()) return false
+        if (quirks.disableProxyWorker || exportActive.isActive()) return false
         return when (thermalApiProvider().currentThermalStatus()) {
             ThermalStatus.NONE, ThermalStatus.LIGHT, ThermalStatus.UNKNOWN -> {
                 throttled.set(false)
@@ -97,7 +100,7 @@ class ProxyPreemptionController(
     }
 
     suspend fun beginExportPreemption(timeoutMs: Long = 1_500L) {
-        exportActive.set(true)
+        exportActive.acquire()
         workers.forEach { it.cancel() }
         withTimeoutOrNull(timeoutMs) {
             workers.forEach { it.await() }
@@ -109,10 +112,26 @@ class ProxyPreemptionController(
     }
 
     fun endExportPreemption() {
-        exportActive.set(false)
+        // Only the last overlapping export resumes the paused render views.
+        if (exportActive.release() != 0) return
         for (ref in renderViews) {
             val view = ref.get() ?: continue
             view.resumeAfterExport()
         }
     }
+}
+
+/**
+ * Ref-counted export preemption: overlapping begin/end pairs keep the state
+ * active until the last export releases, so an early finish can never
+ * un-pause render views still needed by a concurrent export.
+ */
+internal class ExportPreemptionCounter {
+    private val count = AtomicInteger(0)
+
+    fun acquire(): Int = count.incrementAndGet()
+
+    fun release(): Int = count.updateAndGet { (it - 1).coerceAtLeast(0) }
+
+    fun isActive(): Boolean = count.get() > 0
 }

@@ -206,6 +206,15 @@ class MainActivity : ComponentActivity() {
                     archiveCancelRequested.set(false)
                     archiveTransferStatusState.value = "Exporting project archive\u2026"
                     ioScope.launch {
+                        // Never delete a pre-existing SAF document the user chose to overwrite:
+                        // only a strictly empty/newly created one may be removed on cancel/error.
+                        val preExistingBytes =
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+                                        ?: -1L
+                                }.getOrDefault(-1L)
+                            }
                         try {
                             val state =
                                 archiveStateProvider?.invoke()
@@ -225,14 +234,18 @@ class MainActivity : ComponentActivity() {
                             }
                             archiveTransferStatusState.value = null
                         } catch (ce: kotlinx.coroutines.CancellationException) {
-                            runCatching {
-                                DocumentsContract.deleteDocument(context.contentResolver, uri)
+                            if (shouldDeleteSafDocument(preExistingBytes)) {
+                                runCatching {
+                                    DocumentsContract.deleteDocument(context.contentResolver, uri)
+                                }
                             }
                             archiveTransferStatusState.value = null
                             throw ce
                         } catch (t: Throwable) {
-                            runCatching {
-                                DocumentsContract.deleteDocument(context.contentResolver, uri)
+                            if (shouldDeleteSafDocument(preExistingBytes)) {
+                                runCatching {
+                                    DocumentsContract.deleteDocument(context.contentResolver, uri)
+                                }
                             }
                             archiveErrorMessageState.value = t.message ?: "Archive export failed"
                             archiveTransferStatusState.value = null
@@ -245,20 +258,22 @@ class MainActivity : ComponentActivity() {
                     archiveCancelRequested.set(false)
                     archiveTransferStatusState.value = "Importing project archive\u2026"
                     ioScope.launch {
+                        var targetDir: File? = null
                         try {
-                            val targetDir =
+                            val dir =
                                 withContext(Dispatchers.IO) {
                                     File(
                                         File(context.applicationInfo.dataDir, "files"),
                                         "projects/imported-${System.currentTimeMillis()}",
                                     ).apply { mkdirs() }
                                 }
+                            targetDir = dir
                             val result =
                                 withContext(Dispatchers.IO) {
                                     PortableProjectArchive.importArchiveFromUri(
                                         context = context.applicationContext,
                                         inputUri = uri,
-                                        targetProjectDir = targetDir,
+                                        targetProjectDir = dir,
                                         isCancelled = { archiveCancelRequested.get() },
                                         onOpenCloseable = { archiveCloseableRef.set(it) },
                                     )
@@ -269,9 +284,11 @@ class MainActivity : ComponentActivity() {
                             missingArchiveMediaIdsState.value = result.missingMediaAssetIds
                             archiveTransferStatusState.value = null
                         } catch (ce: kotlinx.coroutines.CancellationException) {
+                            withContext(Dispatchers.IO) { targetDir?.deleteRecursively() }
                             archiveTransferStatusState.value = null
                             throw ce
                         } catch (t: Throwable) {
+                            withContext(Dispatchers.IO) { targetDir?.deleteRecursively() }
                             archiveErrorMessageState.value = t.message ?: "Archive import failed"
                             archiveTransferStatusState.value = null
                         }
@@ -421,13 +438,15 @@ class MainActivity : ComponentActivity() {
                 },
                 onCancelExport = { ExportForegroundService.cancel(context) },
                 onOpenExport = { uri ->
-                    runCatching { context.startActivity(ExportUriHelper.buildViewIntent(context, uri)) }
+                    ExportUriHelper.buildViewIntent(context, uri)?.let { intent ->
+                        runCatching { context.startActivity(intent) }
+                    }
                 },
                 onShareExport = { uri ->
-                    runCatching {
-                        context.startActivity(
-                            Intent.createChooser(ExportUriHelper.buildShareIntent(context, uri), "Share export"),
-                        )
+                    ExportUriHelper.buildShareIntent(context, uri)?.let { intent ->
+                        runCatching {
+                            context.startActivity(Intent.createChooser(intent, "Share export"))
+                        }
                     }
                 },
                 projects = projects,
@@ -446,27 +465,28 @@ class MainActivity : ComponentActivity() {
                                         @Suppress("DEPRECATION")
                                         packageInfo.versionCode
                                     }
-                                DiagnosticReportBuilder.buildZip(
-                                    outputFile =
-                                        File(
-                                            context.filesDir,
-                                            "exports/kinetix-diag-${System.currentTimeMillis()}.zip",
-                                        ),
-                                    profile = deviceProfile,
-                                    quirks = quirks,
-                                    remoteConfig = kinetix.remoteConfigStore.config.value,
-                                    renderGuard = renderGuard,
-                                    events = kinetix.diagnosticRingBuffer.snapshot(),
-                                    appVersionName = versionName,
-                                    appVersionCode = versionCode,
-                                )
+                                val exportsDir = File(context.filesDir, "exports")
+                                DiagnosticReportBuilder
+                                    .buildZip(
+                                        outputFile =
+                                            File(
+                                                exportsDir,
+                                                "kinetix-diag-${System.currentTimeMillis()}.zip",
+                                            ),
+                                        profile = deviceProfile,
+                                        quirks = quirks,
+                                        remoteConfig = kinetix.remoteConfigStore.config.value,
+                                        renderGuard = renderGuard,
+                                        events = kinetix.diagnosticRingBuffer.snapshot(),
+                                        appVersionName = versionName,
+                                        appVersionCode = versionCode,
+                                    ).also { pruneOldDiagnosticZips(exportsDir) }
                             }
-                        context.startActivity(
-                            Intent.createChooser(
-                                ExportUriHelper.buildShareIntent(context, Uri.fromFile(zipFile).toString()),
-                                "Share Diagnostics",
-                            ),
-                        )
+                        ExportUriHelper.buildShareIntent(context, Uri.fromFile(zipFile).toString())?.let { intent ->
+                            runCatching {
+                                context.startActivity(Intent.createChooser(intent, "Share Diagnostics"))
+                            }
+                        }
                     }
                 },
                 onOpenProject = { projectId ->
@@ -688,7 +708,39 @@ private fun openAppSettings(context: Context) {
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             Uri.fromParts("package", context.packageName, null),
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    context.startActivity(intent)
+    // A missing settings handler must never crash the permission flow.
+    runCatching { context.startActivity(intent) }
+}
+
+/** Only a strictly empty (newly created) SAF document may be deleted on cancel/error. */
+internal fun shouldDeleteSafDocument(preExistingBytes: Long): Boolean = preExistingBytes == 0L
+
+/**
+ * Custom-asset detection for archive export: a literal is a custom asset when
+ * its path carries a .glb/.cube suffix or, for content:// SAF URIs whose
+ * extension only exists in DISPLAY_NAME/MIME, when [resolvedExtension] says so.
+ */
+internal fun isCustomAssetLiteral(
+    literal: String,
+    resolvedExtension: String?,
+): Boolean {
+    val lower = literal.lowercase()
+    if (lower.endsWith(".glb") || lower.endsWith(".cube")) return true
+    val extension = resolvedExtension?.trim()?.lowercase()?.removePrefix(".") ?: return false
+    return extension == "glb" || extension == "cube"
+}
+
+/** Keeps only the [keep] newest kinetix-diag-*.zip files so diagnostics never grow unbounded. */
+internal fun pruneOldDiagnosticZips(
+    directory: File,
+    keep: Int = 5,
+) {
+    val zips =
+        directory
+            .listFiles { file -> file.isFile && file.name.startsWith("kinetix-diag-") && file.name.endsWith(".zip") }
+            ?.sortedWith(compareByDescending<File> { it.lastModified() }.thenByDescending { it.name })
+            ?: return
+    zips.drop(keep).forEach { runCatching { it.delete() } }
 }
 
 private fun archiveSourceFor(
@@ -700,6 +752,22 @@ private fun archiveSourceFor(
     } else {
         FileArchiveStreamSource(File(uriString.removePrefix("file://")))
     }
+
+/**
+ * content:// custom assets often carry their extension only in DISPLAY_NAME or
+ * the MIME type, so ask [UriArchiveStreamSource] for its resolved extension.
+ */
+private fun isCustomAssetUri(
+    context: Context,
+    literal: String,
+): Boolean {
+    if (!literal.startsWith("content://")) return isCustomAssetLiteral(literal, null)
+    val extension =
+        runCatching {
+            UriArchiveStreamSource(context.applicationContext, Uri.parse(literal)).extension
+        }.getOrNull()
+    return isCustomAssetLiteral(literal, extension)
+}
 
 private fun archiveMediaSources(
     context: Context,
@@ -723,8 +791,7 @@ private fun archiveCustomAssetSources(
         graph.nodes.forEach { (nodeId, node) ->
             node.inputs.forEach { (inputKey, input) ->
                 val literal = (input as? NodeInput.Literal)?.value ?: return@forEach
-                val lower = literal.lowercase()
-                if (lower.endsWith(".glb") || lower.endsWith(".cube")) {
+                if (isCustomAssetUri(context, literal)) {
                     val key = PortableProjectArchive.customAssetKey(compId, ownerId, nodeId, inputKey)
                     sources[key] = archiveSourceFor(context, literal)
                 }
