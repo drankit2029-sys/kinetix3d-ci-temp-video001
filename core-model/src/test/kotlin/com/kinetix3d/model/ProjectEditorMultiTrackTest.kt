@@ -52,14 +52,14 @@ class ProjectEditorMultiTrackTest {
     fun addTrackNumbersVideoAndAudioIndependently() {
         var state = state()
         state = ProjectEditor.addTrack(state, TrackType.VIDEO)
-        assertEquals(listOf("V1", "A1", "V2"), state.activeComposition().tracks.map { it.trackId })
+        assertEquals(listOf("V2", "V1", "A1"), state.activeComposition().tracks.map { it.trackId })
         state = ProjectEditor.addTrack(state, TrackType.VIDEO)
         assertEquals(
             "V3",
             state
                 .activeComposition()
                 .tracks
-                .last()
+                .first()
                 .trackId,
         )
         assertEquals(
@@ -67,7 +67,7 @@ class ProjectEditorMultiTrackTest {
             state
                 .activeComposition()
                 .tracks
-                .last()
+                .first()
                 .type,
         )
         state = ProjectEditor.addTrack(state, TrackType.AUDIO)
@@ -126,7 +126,7 @@ class ProjectEditorMultiTrackTest {
                 )
         }
         val composition = state.activeComposition()
-        assertEquals(listOf("V1", "A1", "V2", "V3"), composition.tracks.map { it.trackId })
+        assertEquals(listOf("V3", "V2", "V1", "A1"), composition.tracks.map { it.trackId })
         val byTrack = composition.clips.values.groupBy { it.trackId }
         assertEquals(listOf("V1", "V2", "V3"), byTrack.keys.sorted())
         byTrack.values.forEach { assertEquals(1, it.size) }

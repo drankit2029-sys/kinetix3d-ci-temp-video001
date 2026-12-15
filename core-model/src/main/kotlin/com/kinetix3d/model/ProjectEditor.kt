@@ -521,7 +521,7 @@ object ProjectEditor {
         val linkedVideo = clip.copy(linkGroupId = linkGroup)
         val updatedComposition =
             composition.copy(
-                tracks = composition.tracks.add(TrackNode(audioTrackId, TrackType.AUDIO)),
+                tracks = insertTrackOrdered(composition.tracks, TrackNode(audioTrackId, TrackType.AUDIO)),
                 clips =
                     composition.clips
                         .putting(clipId, linkedVideo)
@@ -619,9 +619,20 @@ object ProjectEditor {
     }
 
     /**
-     * TASK-008A §4: appends a new track of [type] (`V<n>` / `A<n>`, numbered
+     * Inserts [track] in NLE stacking order: VIDEO (and any non-AUDIO) track at
+     * the head so video stacks V3, V2, V1 upward; AUDIO at the tail so audio
+     * stacks A1, A2, A3 downward.
+     */
+    fun insertTrackOrdered(
+        tracks: PersistentList<TrackNode>,
+        track: TrackNode,
+    ): PersistentList<TrackNode> = if (track.type == TrackType.AUDIO) tracks.add(track) else tracks.add(0, track)
+
+    /**
+     * TASK-008A §4: adds a new track of [type] (`V<n>` / `A<n>`, numbered
      * one past the highest existing index of that kind) to the active
-     * composition. Pure state transition (one undo step for callers).
+     * composition in NLE stacking order. Pure state transition (one undo step
+     * for callers).
      */
     fun addTrack(
         state: ProjectState,
@@ -629,7 +640,7 @@ object ProjectEditor {
     ): ProjectState {
         val composition = state.activeComposition()
         val track = TrackNode(trackId = nextTrackId(composition, type), type = type)
-        val updatedComposition = composition.copy(tracks = composition.tracks.add(track))
+        val updatedComposition = composition.copy(tracks = insertTrackOrdered(composition.tracks, track))
         return state.copy(
             compositions = state.compositions.putting(composition.compositionId, updatedComposition),
         )
@@ -773,10 +784,15 @@ object ProjectEditor {
                 }
 
                 else -> {
-                    composition.tracks
-                        .firstOrNull { it.type == targetType && !hasOverlap(it.trackId) }
-                        ?.trackId
-                        ?: nextTrackId(composition, targetType)
+                    val matchingFree =
+                        composition.tracks.filter { it.type == targetType && !hasOverlap(it.trackId) }
+                    val spillTrack =
+                        if (targetType != TrackType.AUDIO) {
+                            matchingFree.lastOrNull()
+                        } else {
+                            matchingFree.firstOrNull()
+                        }
+                    spillTrack?.trackId ?: nextTrackId(composition, targetType)
                 }
             }
         val trackExists = composition.tracks.any { it.trackId == targetTrackId }
@@ -798,7 +814,7 @@ object ProjectEditor {
                     if (trackExists) {
                         composition.tracks
                     } else {
-                        composition.tracks.add(TrackNode(trackId = targetTrackId, type = targetType))
+                        insertTrackOrdered(composition.tracks, TrackNode(trackId = targetTrackId, type = targetType))
                     },
                 clips = composition.clips.putting(clipId, clip),
             )
