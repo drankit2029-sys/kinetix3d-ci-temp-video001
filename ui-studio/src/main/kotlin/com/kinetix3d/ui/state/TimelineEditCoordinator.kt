@@ -26,6 +26,7 @@ import com.kinetix3d.model.KeyframeCurve
 import com.kinetix3d.model.MIN_CLIP_DURATION_US
 import com.kinetix3d.model.MediaAssetDescriptor
 import com.kinetix3d.model.NodeGraph
+import com.kinetix3d.model.NodeGraphTopologyHelper
 import com.kinetix3d.model.NodeInput
 import com.kinetix3d.model.NodeSchemaIds
 import com.kinetix3d.model.ParamChannel
@@ -39,6 +40,7 @@ import com.kinetix3d.model.TrackType
 import com.kinetix3d.model.TransformBlock
 import com.kinetix3d.model.TransformEdgeMode
 import com.kinetix3d.model.TransientOverrideMap
+import com.kinetix3d.model.Vec2
 import com.kinetix3d.render.BlendModeMapper
 import com.kinetix3d.render.ClipTimeRemapEvaluator
 import com.kinetix3d.render.ClipTransformMath
@@ -634,6 +636,7 @@ class TimelineEditCoordinator(
                 clips = composition.clips.putting(clipId, clip.copy(nodeGraph = updatedGraph)),
             )
         val updated = withComposition(composition, updatedComposition)
+        if (updated == demoState) return
         applyEdit(updated)
         onPersist(updated, status)
     }
@@ -716,7 +719,7 @@ class TimelineEditCoordinator(
                     listOf(
                         com.kinetix3d.model.Keyframe(0L, value, com.kinetix3d.model.Easing.Linear),
                         com.kinetix3d.model.Keyframe(
-                            clipDurationUs.coerceAtLeast(1_000_000L),
+                            clipDurationUs.coerceAtLeast(com.kinetix3d.ui.GraphEditorMath.MIN_KEYFRAME_GAP_US),
                             value,
                             com.kinetix3d.model.Easing.Linear,
                         ),
@@ -806,19 +809,9 @@ class TimelineEditCoordinator(
             }
         val targetId = (polygonNode.inputs["targetPolygonId"] as? NodeInput.Literal)?.value
         val newPolygons = if (targetId != null) composition.polygons.remove(targetId) else composition.polygons
-        val upstream = (polygonNode.inputs["clipSource"] as? NodeInput.FromNode)?.nodeId ?: NodeSchemaIds.GROUP_INPUT
-        var newNodes = clip.nodeGraph.nodes.remove(polygonNode.nodeId)
-        val output = newNodes[NodeSchemaIds.GROUP_OUTPUT]
-        if (output != null) {
-            newNodes =
-                newNodes.putting(
-                    output.nodeId,
-                    output.copy(
-                        inputs = output.inputs.putting("clipSource", NodeInput.FromNode(upstream)),
-                    ),
-                )
-        }
-        val updatedClip = clip.copy(nodeGraph = clip.nodeGraph.copy(nodes = newNodes))
+        // Rewire every downstream consumer (FX chain included) to the polygon's upstream.
+        val rewiredGraph = NodeGraphTopologyHelper.deleteNodeWithRewire(clip.nodeGraph, polygonNode.nodeId)
+        val updatedClip = clip.copy(nodeGraph = rewiredGraph)
         val updatedComp =
             composition.copy(
                 clips = composition.clips.putting(clipId, updatedClip),
@@ -851,6 +844,7 @@ class TimelineEditCoordinator(
                     val out = clip.nodeGraph.nodes[NodeSchemaIds.GROUP_OUTPUT]
                     ((out?.inputs?.get("clipSource")) as? NodeInput.FromNode)?.nodeId ?: NodeSchemaIds.GROUP_INPUT
                 }
+        val existingParams = existingPolygonNode?.params ?: persistentMapOf()
         val polygonNode =
             GraphNode(
                 nodeId = effectiveNodeId,
@@ -861,14 +855,31 @@ class TimelineEditCoordinator(
                         .putting("targetPolygonId", NodeInput.Literal(shape.polygonId)),
                 modeId = modeId,
                 params =
-                    (existingPolygonNode?.params ?: persistentMapOf())
-                        .putting("feather", ParamChannel.constant(shape.feather.coerceAtLeast(0f)))
-                        .putting("invert", ParamChannel.constant(if (invert) 1f else 0f))
-                        .putting("strokeWidth", ParamChannel.constant(0.01f)),
+                    existingParams
+                        .putting(
+                            "feather",
+                            preserveChannel(existingParams["feather"], shape.feather.coerceAtLeast(0f)),
+                        ).putting("invert", preserveChannel(existingParams["invert"], if (invert) 1f else 0f))
+                        .putting(
+                            "strokeWidth",
+                            preserveChannel(
+                                existingParams["strokeWidth"],
+                                existingParams["strokeWidth"]?.value ?: 0.01f,
+                            ),
+                        ),
+                enabled = existingPolygonNode?.enabled ?: true,
+                canvasPosition = existingPolygonNode?.canvasPosition ?: Vec2.ZERO,
             )
         var newNodes = clip.nodeGraph.nodes.putting(effectiveNodeId, polygonNode)
         val output = clip.nodeGraph.nodes[NodeSchemaIds.GROUP_OUTPUT]
-        if (output != null) {
+        // A downstream FX chain already consumes the polygon: keep GROUP_OUTPUT wired to it.
+        val hasDownstreamFx =
+            clip.nodeGraph.nodes.values.any { node ->
+                node.nodeId != effectiveNodeId &&
+                    node.nodeId != NodeSchemaIds.GROUP_OUTPUT &&
+                    node.inputs.values.any { it is NodeInput.FromNode && it.nodeId == effectiveNodeId }
+            }
+        if (output != null && (existingPolygonNode == null || !hasDownstreamFx)) {
             newNodes =
                 newNodes.putting(
                     output.nodeId,
@@ -890,6 +901,12 @@ class TimelineEditCoordinator(
         runCatching { Log.i("KinetixWorkflow", "event=mask_commit clipId=$clipId action=$action") }
         return true
     }
+
+    /** Keeps an existing curve/expression while updating only the static channel value. */
+    private fun preserveChannel(
+        existing: ParamChannel?,
+        value: Float,
+    ): ParamChannel = existing?.copy(value = value) ?: ParamChannel.constant(value)
 
     /**
      * Commits a finished speed-curve gesture (one Undo entry + one persist per

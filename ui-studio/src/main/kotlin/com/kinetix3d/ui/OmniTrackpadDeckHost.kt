@@ -112,10 +112,26 @@ internal fun OmniTrackpadDeckHost(
     val graphForCamera = clipNode?.nodeGraph ?: effectiveNodeGraph
     val camera = resolveStage3dCamera(graphForCamera)
     val polygonNode = graphForCamera.nodes.values.firstOrNull { it.schemaId == "kinetix.polygon" }
+    // Strict mask ownership: only the active clip's own target polygon may drive the pen.
     val polygonShape =
         (polygonNode?.inputs?.get("targetPolygonId") as? NodeInput.Literal)?.value?.let { comp.polygons[it] }
-            ?: comp.polygons.values.firstOrNull()
     val hasPolygon = polygonShape != null
+    val fillScale =
+        clipNode
+            ?.assetId
+            ?.let { holder.timeline.demoState.mediaPool[it] }
+            ?.let { asset ->
+                if (asset.width > 0 && asset.height > 0 && comp.settings.width > 0 && comp.settings.height > 0) {
+                    val rotated = asset.rotationDegrees % 180 != 0
+                    val mediaW = if (rotated) asset.height else asset.width
+                    val mediaH = if (rotated) asset.width else asset.height
+                    val compAspect = comp.settings.width.toFloat() / comp.settings.height.toFloat()
+                    val mediaAspect = mediaW.toFloat() / mediaH.toFloat()
+                    maxOf(compAspect / mediaAspect, mediaAspect / compAspect).coerceIn(1f, 4f)
+                } else {
+                    1f
+                }
+            } ?: 1f
     OmniTrackpadDeck(
         modifier = modifier,
         targetId = clipId,
@@ -142,13 +158,16 @@ internal fun OmniTrackpadDeckHost(
         onToggleUniformScaleLock = { holder.uniformScaleLockState.value = !holder.uniformScaleLockState.value },
         onModeChanged = { holder.activeTrackpadModeState.value = it },
         hasActivePolygon = hasPolygon,
+        initialPenFeather = polygonShape?.feather ?: 0f,
+        fillScale = fillScale,
         onPenVertexNudge = { dx, dy, feather, commit ->
             if (clipId.isNotEmpty() && polygonShape != null) {
                 val idx = holder.selectedPenVertexIndexState.value ?: 0
                 val verts = polygonShape.vertices.toMutableList()
                 if (idx in verts.indices) {
                     val v = verts[idx]
-                    verts[idx] = v.copy(x = v.x + dx, y = v.y + dy)
+                    // dx/dy are cumulative from gesture start, so the preview never snaps back.
+                    verts[idx] = v.copy(x = (v.x + dx).coerceIn(0f, 1f), y = (v.y + dy).coerceIn(0f, 1f))
                     val updated = polygonShape.copy(vertices = verts, feather = feather.coerceIn(0f, 0.12f))
                     if (commit) {
                         holder.timeline.commitPolygonContour(clipId, updated)

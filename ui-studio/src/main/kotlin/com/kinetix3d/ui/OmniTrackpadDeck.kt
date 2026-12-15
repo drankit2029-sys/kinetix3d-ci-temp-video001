@@ -139,6 +139,10 @@ fun OmniTrackpadDeck(
     onToggleUniformScaleLock: () -> Unit = {},
     onModeChanged: (OmniTrackpadMode) -> Unit = {},
     hasActivePolygon: Boolean = false,
+    /** Active polygon feather, seeded into PEN mode instead of resetting to 0. */
+    initialPenFeather: Float = 0f,
+    /** Aspect-fill scale for the Fill quick action (1 = identity). */
+    fillScale: Float = 1f,
     onPenVertexNudge: (dxNorm: Float, dyNorm: Float, feather: Float, commit: Boolean) -> Unit = { _, _, _, _ -> },
     onOpenMask: () -> Unit = {},
     onToggleTransformKeyframe: (String, Float, Long) -> Unit = { _, _, _ -> },
@@ -210,7 +214,7 @@ fun OmniTrackpadDeck(
         OmniTrackpadMode.PEN -> {
             seedX = 0f
             seedY = 0f
-            seedThirdAxis = 0f
+            seedThirdAxis = initialPenFeather.coerceIn(0f, 0.12f)
             deltaScale = 1f / 400f
             xPropertyPath = "vertex.pos.x"
             yPropertyPath = "vertex.pos.y"
@@ -218,8 +222,11 @@ fun OmniTrackpadDeck(
     }
 
     // real 3rd-axis state (per-mode property), committed once on pointer up / pill commit;
-    // keyed on (targetId, mode, initialTransform) so mode/clip switches and Undo re-seed cleanly
-    var thirdAxisValue by remember(targetId, mode, initialTransform) { mutableFloatStateOf(seedThirdAxis) }
+    // keyed on (targetId, mode, initialTransform, cameraFov, initialPenFeather) so mode/clip
+    // switches, camera changes and Undo re-seed cleanly
+    var thirdAxisValue by remember(targetId, mode, initialTransform, cameraFov, initialPenFeather) {
+        mutableFloatStateOf(seedThirdAxis)
+    }
 
     val haptics = hapticsAndInput ?: rememberHapticsAndInputApiManager()
     val thirdAxis = OmniTrackpadThirdAxis.getValue(mode)
@@ -233,8 +240,14 @@ fun OmniTrackpadDeck(
         } else {
             targetId
         }
-    var penFeather by remember { mutableFloatStateOf(0f) }
-    var liveY by remember { mutableFloatStateOf(seedY) }
+    var penFeather by remember(targetId, hasActivePolygon, initialPenFeather) {
+        mutableFloatStateOf(initialPenFeather.coerceIn(0f, 0.12f))
+    }
+    var liveX by remember(targetId, mode, seedX) { mutableFloatStateOf(seedX) }
+    var liveY by remember(targetId, mode, seedY) { mutableFloatStateOf(seedY) }
+    var penDragActive by remember(targetId, mode) { mutableStateOf(false) }
+    var penAccDx by remember(targetId, mode) { mutableFloatStateOf(0f) }
+    var penAccDy by remember(targetId, mode) { mutableFloatStateOf(0f) }
     val currentModeChanged by rememberUpdatedState(onModeChanged)
     LaunchedEffect(mode) { currentModeChanged(mode) }
 
@@ -309,6 +322,7 @@ fun OmniTrackpadDeck(
             playheadUsProvider = playheadUsProvider,
             onSeek = onSeekPlayhead,
             onToggleKeyframe = onToggleTransformKeyframe,
+            mode = mode,
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -434,11 +448,25 @@ fun OmniTrackpadDeck(
                 },
                 deltaScale = deltaScale,
                 uniformScaleLock = uniformScaleLock && mode == OmniTrackpadMode.SCALE,
-                onLiveReadout = { _, yv -> liveY = yv },
+                onLiveReadout = { xv, yv ->
+                    liveX = xv
+                    liveY = yv
+                },
                 seedProvider = { seedProviderForPad() },
                 onDelta = { dx, dy, _ ->
                     if (mode == OmniTrackpadMode.PEN && hasActivePolygon) {
-                        onPenVertexNudge(dx, dy, penFeather, false)
+                        penDragActive = true
+                        penAccDx += dx
+                        penAccDy += dy
+                        onPenVertexNudge(penAccDx, penAccDy, penFeather, false)
+                    }
+                },
+                onGestureEnd = {
+                    if (mode == OmniTrackpadMode.PEN && hasActivePolygon && penDragActive) {
+                        onPenVertexNudge(penAccDx, penAccDy, penFeather, true)
+                        penDragActive = false
+                        penAccDx = 0f
+                        penAccDy = 0f
                     }
                 },
             )
@@ -504,7 +532,8 @@ fun OmniTrackpadDeck(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            var sliderPos by remember(targetId) { mutableFloatStateOf(opacityValue) }
+            var sliderPos by remember(targetId, initialTransform.opacity) { mutableFloatStateOf(opacityValue) }
+            LaunchedEffect(opacityValue) { sliderPos = opacityValue }
             StudioCapsuleSlider(
                 label = "Opacity",
                 value = sliderPos,
@@ -529,22 +558,29 @@ fun OmniTrackpadDeck(
                 },
                 modifier = Modifier.weight(1f),
             )
-            PrecisionValuePill(label = "Op", valueText = "${(opacityValue * 100).toInt()}%", onCommit = { text ->
-                val v =
-                    text
-                        .removeSuffix("%")
-                        .toFloatOrNull()
-                        ?.div(100f)
-                        ?.coerceIn(0f, 1f)
-                if (v != null && targetId.isNotEmpty() && mode != OmniTrackpadMode.CAMERA &&
-                    mode != OmniTrackpadMode.PEN
-                ) {
-                    opacityValue = v
-                    transientMutationManager.set(OverrideKey(targetId, ClipTransformMath.PROP_OPACITY), v)
-                    val committed = transientMutationManager.commit()
-                    onCommitOverrides(TransientOverrideMap.of(committed))
-                }
-            })
+            PrecisionValuePill(
+                label = "Op",
+                valueText = "${(opacityValue * 100).toInt()}%",
+                onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+                onCommit = { text ->
+                    val v =
+                        text
+                            .removeSuffix("%")
+                            .toFloatOrNull()
+                            ?.div(100f)
+                            ?.coerceIn(0f, 1f)
+                    if (v != null && targetId.isNotEmpty() && mode != OmniTrackpadMode.CAMERA &&
+                        mode != OmniTrackpadMode.PEN
+                    ) {
+                        opacityValue = v
+                        sliderPos = v
+                        transientMutationManager.set(OverrideKey(targetId, ClipTransformMath.PROP_OPACITY), v)
+                        val committed = transientMutationManager.commit()
+                        onCommitOverrides(TransientOverrideMap.of(committed))
+                        onTransientOverridesChanged(TransientOverrideMap.EMPTY)
+                    }
+                },
+            )
             // inline opacity keyframe toggle
             KeyframeToggleButton(
                 initialTransform = initialTransform,
@@ -595,11 +631,14 @@ fun OmniTrackpadDeck(
             }
             QuickActionPill("Fill") {
                 if (targetId.isNotEmpty()) {
+                    val targetFill = fillScale.takeIf { it.isFinite() && it > 0f } ?: 1f
                     onCommitOverrides(
                         TransientOverrideMap.of(
                             mapOf(
-                                OverrideKey(targetId, ClipTransformMath.PROP_SCALE_X) to 1f,
-                                OverrideKey(targetId, ClipTransformMath.PROP_SCALE_Y) to 1f,
+                                OverrideKey(targetId, ClipTransformMath.PROP_SCALE_X) to targetFill,
+                                OverrideKey(targetId, ClipTransformMath.PROP_SCALE_Y) to targetFill,
+                                OverrideKey(targetId, ClipTransformMath.PROP_POS_X) to 0f,
+                                OverrideKey(targetId, ClipTransformMath.PROP_POS_Y) to 0f,
                             ),
                         ),
                     )
@@ -619,18 +658,43 @@ fun OmniTrackpadDeck(
             ThirdAxisChip(label = thirdAxis.label)
             PrecisionValuePill(
                 label = "X",
-                valueText = "%.2f".format(seedX),
+                valueText = "%.2f".format(liveX),
+                enabled = effectiveTargetId.isNotEmpty() && xPropertyPath.isNotEmpty(),
                 onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+                onCommit = { text ->
+                    val v = text.toFloatOrNull()
+                    if (v != null && v.isFinite() && effectiveTargetId.isNotEmpty() && xPropertyPath.isNotEmpty()) {
+                        transientMutationManager.set(OverrideKey(effectiveTargetId, xPropertyPath), v)
+                        val committed = transientMutationManager.commit()
+                        onCommitOverrides(TransientOverrideMap.of(committed))
+                        onTransientOverridesChanged(TransientOverrideMap.EMPTY)
+                    }
+                },
             )
             PrecisionValuePill(
                 label = "Y",
                 valueText = "%.2f".format(liveY),
+                enabled = effectiveTargetId.isNotEmpty() && yPropertyPath.isNotEmpty(),
                 onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+                onCommit = { text ->
+                    val v = text.toFloatOrNull()
+                    if (v != null && v.isFinite() && effectiveTargetId.isNotEmpty() && yPropertyPath.isNotEmpty()) {
+                        transientMutationManager.set(OverrideKey(effectiveTargetId, yPropertyPath), v)
+                        val committed = transientMutationManager.commit()
+                        onCommitOverrides(TransientOverrideMap.of(committed))
+                        onTransientOverridesChanged(TransientOverrideMap.EMPTY)
+                    }
+                },
             )
             PrecisionValuePill(
                 label = "Z",
                 valueText = "%.2f".format(thirdAxisValue),
+                enabled = effectiveTargetId.isNotEmpty() || (mode == OmniTrackpadMode.PEN && hasActivePolygon),
                 onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+                onCommit = { text ->
+                    val v = text.toFloatOrNull()
+                    if (v != null && v.isFinite()) emitThirdAxisUpdate(v, commit = true)
+                },
             )
         }
         Spacer(Modifier.height(2.dp))
@@ -709,13 +773,29 @@ private fun TrackpadKeyframeStripLeaf(
     playheadUsProvider: () -> Long,
     onSeek: (Long) -> Unit,
     onToggleKeyframe: (String, Float, Long) -> Unit,
+    mode: OmniTrackpadMode = OmniTrackpadMode.MOVE,
 ) {
-    val curve = initialTransform.curves[TransformCurveKeys.POS_X]
+    val channelKey =
+        when (mode) {
+            OmniTrackpadMode.MOVE -> TransformCurveKeys.POS_X
+            OmniTrackpadMode.PIVOT -> TransformCurveKeys.ANCHOR_X
+            OmniTrackpadMode.ROTATE -> TransformCurveKeys.ROTATION_DEG
+            OmniTrackpadMode.SCALE -> TransformCurveKeys.SCALE_X
+            else -> TransformCurveKeys.POS_X
+        }
+
+    fun resolvedChannel(resolved: com.kinetix3d.render.ResolvedClipTransform): Float =
+        when (channelKey) {
+            TransformCurveKeys.ANCHOR_X -> resolved.anchorX
+            TransformCurveKeys.ROTATION_DEG -> resolved.rotationZDeg
+            TransformCurveKeys.SCALE_X -> resolved.scaleX
+            else -> resolved.posX
+        }
     val provider by rememberUpdatedState(playheadUsProvider)
-    val derived by remember(initialTransform) {
+    val derived by remember(initialTransform, channelKey) {
         derivedStateOf {
             val t = provider()
-            val c = initialTransform.curves[TransformCurveKeys.POS_X]
+            val c = initialTransform.curves[channelKey]
             val near = if (c != null && !c.isEmpty) GraphEditorMath.hasKeyframeNear(c, t) else -1
             val prev = if (c != null && !c.isEmpty) GraphEditorMath.prevKeyframeTimeUs(c, t) else null
             val next = if (c != null && !c.isEmpty) GraphEditorMath.nextKeyframeTimeUs(c, t) else null
@@ -742,6 +822,7 @@ private fun TrackpadKeyframeStripLeaf(
         Box(
             Modifier
                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                .testTag("trackpad_strip_keyframe")
                 .clickable(role = Role.Button) {
                     val t = provider()
                     val resolved =
@@ -751,7 +832,7 @@ private fun TrackpadKeyframeStripLeaf(
                             "",
                             t,
                         )
-                    onToggleKeyframe(TransformCurveKeys.POS_X, resolved.posX, t)
+                    onToggleKeyframe(channelKey, resolvedChannel(resolved), t)
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
