@@ -8,6 +8,7 @@ package com.kinetix3d.ai
 
 import com.kinetix3d.platform.api.NpuAiInferenceApiManager
 import com.kinetix3d.platform.api.PreferredNpuBackend
+import kotlinx.coroutines.CancellationException
 
 /** Normalized RGB frame buffer (3 bytes/pixel: R, G, B) capped to <= 256x144. */
 class RgbFrameBuffer(
@@ -110,6 +111,8 @@ class AiBackendBridge(
     suspend fun resolveBackend(): PreferredNpuBackend =
         try {
             npuManager?.selectPreferredBackend() ?: PreferredNpuBackend.XNNPACK_CPU
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             PreferredNpuBackend.XNNPACK_CPU
         }
@@ -121,6 +124,8 @@ class AiBackendBridge(
             val available =
                 try {
                     delegate.isAvailable()
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (_: Exception) {
                     false
                 }
@@ -128,6 +133,8 @@ class AiBackendBridge(
                 val delegated =
                     try {
                         delegate.runMatte(frame, backend)
+                    } catch (ce: CancellationException) {
+                        throw ce
                     } catch (_: Exception) {
                         null
                     }

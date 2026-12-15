@@ -119,13 +119,20 @@ class VideoFrameSampler {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             return retriever.getScaledFrameAtTime(
                 timeUs,
+                MediaMetadataRetriever.OPTION_CLOSEST,
+                maxWidth,
+                maxHeight,
+            ) ?: retriever.getScaledFrameAtTime(
+                timeUs,
                 MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
                 maxWidth,
                 maxHeight,
             )
         }
         val source =
-            retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
+            retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: return null
         val scaled = Bitmap.createScaledBitmap(source, maxWidth, maxHeight, true)
         if (scaled !== source) source.recycle()
         return scaled
@@ -137,16 +144,8 @@ class VideoFrameSampler {
     ): LumaFrameBuffer {
         val width = minOf(bitmap.width, MAX_LUMA_WIDTH)
         val height = minOf(bitmap.height, MAX_LUMA_HEIGHT)
-        bitmap.getPixels(scratch, 0, bitmap.width, 0, 0, width, height)
-        val bytes = ByteArray(width * height)
-        for (i in 0 until width * height) {
-            val pixel = scratch[i]
-            val r = (pixel shr 16) and 0xFF
-            val g = (pixel shr 8) and 0xFF
-            val b = pixel and 0xFF
-            bytes[i] = (0.299 * r + 0.587 * g + 0.114 * b).toInt().coerceIn(0, 255).toByte()
-        }
-        return LumaFrameBuffer(width, height, bytes)
+        bitmap.getPixels(scratch, 0, width, 0, 0, width, height)
+        return argbToLuma(scratch, width, height)
     }
 
     private fun bitmapToRgb(
@@ -155,14 +154,47 @@ class VideoFrameSampler {
     ): RgbFrameBuffer {
         val width = minOf(bitmap.width, MAX_RGB_WIDTH)
         val height = minOf(bitmap.height, MAX_RGB_HEIGHT)
-        bitmap.getPixels(scratch, 0, bitmap.width, 0, 0, width, height)
+        bitmap.getPixels(scratch, 0, width, 0, 0, width, height)
+        return argbToRgb(scratch, width, height)
+    }
+
+    internal fun argbToLuma(
+        argb: IntArray,
+        width: Int,
+        height: Int,
+        stride: Int = width,
+    ): LumaFrameBuffer {
+        val bytes = ByteArray(width * height)
+        for (y in 0 until height) {
+            val row = y * stride
+            for (x in 0 until width) {
+                val pixel = argb[row + x]
+                val r = (pixel shr 16) and 0xFF
+                val g = (pixel shr 8) and 0xFF
+                val b = pixel and 0xFF
+                bytes[y * width + x] =
+                    (0.299 * r + 0.587 * g + 0.114 * b).toInt().coerceIn(0, 255).toByte()
+            }
+        }
+        return LumaFrameBuffer(width, height, bytes)
+    }
+
+    internal fun argbToRgb(
+        argb: IntArray,
+        width: Int,
+        height: Int,
+        stride: Int = width,
+    ): RgbFrameBuffer {
         val bytes = ByteArray(width * height * 3)
-        for (i in 0 until width * height) {
-            val pixel = scratch[i]
-            val offset = i * 3
-            bytes[offset] = ((pixel shr 16) and 0xFF).toByte()
-            bytes[offset + 1] = ((pixel shr 8) and 0xFF).toByte()
-            bytes[offset + 2] = (pixel and 0xFF).toByte()
+        for (y in 0 until height) {
+            val row = y * stride
+            for (x in 0 until width) {
+                val pixel = argb[row + x]
+                val offset = (y * width + x) * 3
+                bytes[offset] = ((pixel shr 16) and 0xFF).toByte()
+                bytes[offset + 1] = ((pixel shr 8) and 0xFF).toByte()
+                bytes[offset + 2] = (pixel and 0xFF).toByte()
+            }
         }
         return RgbFrameBuffer(width, height, bytes)
     }
