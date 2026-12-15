@@ -98,6 +98,7 @@ class DistortAndStyleKernels {
         mode: VectorifyMode,
         edgeThreshold: Float = 0.2f,
         dotScale: Float = 0.01f,
+        smoothRadiusPx: Float = 0f,
     ) {
         bind(inputTexture, outputFramebuffer, width, height, vectorifyQuad)
         val p = vectorifyQuad.programId
@@ -106,6 +107,7 @@ class DistortAndStyleKernels {
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMode"), mode.ordinal)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uEdgeThreshold"), edgeThreshold)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uDotScale"), dotScale)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uSmoothRadius"), smoothRadiusPx.coerceAtLeast(0f))
         GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / width, 1f / height)
         vectorifyQuad.draw()
         unbind()
@@ -113,9 +115,19 @@ class DistortAndStyleKernels {
 
     // ===================== copy-background =====================
 
+    /** All 4 declared kinetix.copy-background modes; ordinal is bound to the shader's uMode. */
+    enum class CopyBackgroundMode {
+        COPY_BACKGROUND,
+        LIQUID,
+        ACRYLIC,
+        LOUPE,
+    }
+
     /**
      * Samples [underlyingCompositeTextureId], falling back to [currentTexture] when 0.
-     * liquid / ior / fresnel refraction.
+     * [mode] selects one of the 4 ES 3.00 branches; [blurRadiusPx] is the COMP_HEIGHT_NORM
+     * radius resolved against the viewport height, and [tileOffsetX]/[tileScaleX] project
+     * tile-local UVs into composition space.
      */
     fun renderCopyBackground(
         currentTexture: Int,
@@ -125,9 +137,14 @@ class DistortAndStyleKernels {
         height: Int,
         blurRadius: Float,
         tint: Float,
-        liquid: Boolean,
-        ior: Float,
-        fresnel: Float,
+        mode: CopyBackgroundMode = CopyBackgroundMode.COPY_BACKGROUND,
+        ior: Float = 1.15f,
+        fresnel: Float = 0.35f,
+        blurRadiusPx: Float = resolveCopyBackgroundBlurRadiusPx(blurRadius, height),
+        tileOffsetX: Float = 0f,
+        tileOffsetY: Float = 0f,
+        tileScaleX: Float = 1f,
+        tileScaleY: Float = 1f,
     ) {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, outputFramebuffer)
         GLES20.glViewport(0, 0, width, height)
@@ -140,12 +157,25 @@ class DistortAndStyleKernels {
         GLES20.glUseProgram(p)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uCurrent"), 0)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uUnderlying"), 1)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uBlurRadius"), blurRadius)
+        GLES20.glUniform1f(
+            GLES20.glGetUniformLocation(p, "uBlurRadius"),
+            if (blurRadius.isFinite()) blurRadius.coerceIn(0f, MAX_COPY_BACKGROUND_BLUR_RADIUS) else 0f,
+        )
+        GLES20.glUniform1f(
+            GLES20.glGetUniformLocation(p, "uBlurRadiusPx"),
+            if (blurRadiusPx.isFinite()) blurRadiusPx.coerceIn(0f, MAX_COPY_BACKGROUND_BLUR_RADIUS_PX) else 0f,
+        )
         GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTint"), tint)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uLiquid"), if (liquid) 1 else 0)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uMode"), mode.ordinal)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uIor"), ior)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uFresnel"), fresnel)
         GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTexel"), 1f / width, 1f / height)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uTileOffset"), tileOffsetX, tileOffsetY)
+        GLES20.glUniform2f(
+            GLES20.glGetUniformLocation(p, "uTileScale"),
+            if (tileScaleX > 0f) tileScaleX else 1f,
+            if (tileScaleY > 0f) tileScaleY else 1f,
+        )
         copyBackgroundQuad.draw()
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
@@ -277,6 +307,31 @@ class DistortAndStyleKernels {
     }
 
     companion object {
+        const val DEFAULT_COPY_BACKGROUND_BLUR_RADIUS: Float = 0.015f
+        const val MAX_COPY_BACKGROUND_BLUR_RADIUS: Float = 0.06f
+        const val MAX_COPY_BACKGROUND_BLUR_RADIUS_PX: Float = 64f
+        const val DEFAULT_VECTORIFY_SMOOTH_RADIUS: Float = 0.004f
+        const val MAX_VECTORIFY_SMOOTH_RADIUS: Float = 0.03f
+
+        /** COMP_HEIGHT_NORM -> pixels for copy-background, clamped to [0, 64] px. */
+        fun resolveCopyBackgroundBlurRadiusPx(
+            rawBlurRadius: Float,
+            viewportHeight: Int,
+        ): Float {
+            if (!rawBlurRadius.isFinite()) return 0f
+            return (rawBlurRadius.coerceIn(0f, MAX_COPY_BACKGROUND_BLUR_RADIUS) * viewportHeight.coerceAtLeast(1))
+                .coerceIn(0f, MAX_COPY_BACKGROUND_BLUR_RADIUS_PX)
+        }
+
+        /** COMP_HEIGHT_NORM -> pixels for vectorify's bilateral pre-smooth. */
+        fun resolveVectorifySmoothRadiusPx(
+            rawSmoothRadius: Float,
+            viewportHeight: Int,
+        ): Float {
+            if (!rawSmoothRadius.isFinite()) return 0f
+            return rawSmoothRadius.coerceIn(0f, MAX_VECTORIFY_SMOOTH_RADIUS) * viewportHeight.coerceAtLeast(1)
+        }
+
         private const val COMMON = """precision highp float;
 in vec2 vUv;
 out vec4 fragColor;
@@ -382,13 +437,14 @@ void main(){
 """
 
         // ---- vectorify: cel, halftone, sobel, mosaic, Oklab quantization ----
-        private const val VECTORIFY_FRAG = """#version 300 es
+        internal const val VECTORIFY_FRAG = """#version 300 es
 $COMMON
 uniform sampler2D uTexture;
 uniform int uLevels;
 uniform int uMode;
 uniform float uEdgeThreshold;
 uniform float uDotScale;
+uniform float uSmoothRadius;
 uniform vec2 uTexel;
 vec3 srgbToLinear(vec3 c){ return pow(max(c, 0.0), vec3(2.2)); }
 vec3 linearToSrgb(vec3 c){ return pow(max(c, 0.0), vec3(1.0 / 2.2)); }
@@ -456,6 +512,23 @@ void main(){
     fragColor = premul(m.rgb, m.a);
     return;
   }
+  // STYLIZE (uMode == 5): edge-preserving bilateral pre-smooth before Oklab quantization.
+  // POSTERIZE (uMode == 6) and OKLAB (uMode == 4) stay unsmoothed so stylize and posterize remain distinct.
+  if (uMode == 5 && uSmoothRadius > 0.001) {
+    vec3 smoothed = vec3(0.0);
+    float wsum = 0.0;
+    for (int iy = -1; iy <= 1; iy++) {
+      for (int ix = -1; ix <= 1; ix++) {
+        vec2 offset = vec2(float(ix), float(iy)) * uTexel * uSmoothRadius;
+        vec3 samp = unpremul(texture(uTexture, clamp(vUv + offset, 0.0, 1.0))).rgb;
+        vec3 diff = samp - rgb;
+        float w = exp(-dot(diff, diff) * 18.0);
+        smoothed += samp * w;
+        wsum += w;
+      }
+    }
+    rgb = smoothed / max(wsum, 1e-4);
+  }
   // OKLAB quantization (and stylize/posterize fallback)
   vec3 lab = linearToOklab(srgbToLinear(rgb));
   float lv = float(levels);
@@ -467,42 +540,80 @@ void main(){
 }
 """
 
-        // ---- copy-background ----
+        // ---- copy-background: copy_background, liquid, acrylic, loupe ----
         internal const val COPY_BACKGROUND_FRAG = """#version 300 es
 $COMMON
 uniform sampler2D uCurrent;
 uniform sampler2D uUnderlying;
 uniform float uBlurRadius;
+uniform float uBlurRadiusPx;
 uniform float uTint;
-uniform int uLiquid;
+uniform int uMode;
 uniform float uIor;
 uniform float uFresnel;
 uniform vec2 uTexel;
+uniform vec2 uTileOffset;
+uniform vec2 uTileScale;
 void main(){
   vec4 cur = unpremul(texture(uCurrent, vUv));
-  vec2 uv = vUv;
-  if (uLiquid == 1) {
-    // liquid refraction using current alpha as a surface; ior refraction
-    vec2 centered = vUv - 0.5;
+  vec2 compUv = uTileOffset + vUv * uTileScale;
+  vec2 centered = compUv - 0.5;
+  if (uMode == 1) { // LIQUID: alpha-surface gradient refraction + composition-space fresnel rim
     float h = cur.a;
     vec2 normal = vec2(dFdx(h), dFdy(h));
     float ior = max(uIor, 1.0);
     vec2 refractOffset = normal * (1.0 / ior - 1.0);
-    uv = vUv + refractOffset * 0.1;
-    // fresnel rim
+    vec2 uv = vUv + refractOffset * 0.1;
     float fres = pow(1.0 - clamp(length(centered) * 2.0, 0.0, 1.0), 3.0) * uFresnel;
     vec3 base = unpremul(texture(uUnderlying, clamp(uv, 0.0, 1.0))).rgb;
     vec3 outRgb = mix(base, vec3(1.0), fres);
-    // recombine with current coverage
     float outA = cur.a;
     fragColor = vec4(outRgb * outA, outA);
     return;
   }
-  // sample underlying composite with slight blur
-  vec3 acc = vec3(0.0); float total = 0.0; float r = max(uBlurRadius, 0.0);
-  for (int i = -2; i <= 2; i++){
-    for (int j = -2; j <= 2; j++){
-      vec2 o = vec2(float(i), float(j)) * uTexel * r * 8.0;
+  if (uMode == 2) { // ACRYLIC: frosted Gaussian 5x5 (apron-safe stride), saturation boost, micro-grain
+    vec3 acc = vec3(0.0);
+    float wsum = 0.0;
+    for (int i = -2; i <= 2; i++) {
+      for (int j = -2; j <= 2; j++) {
+        vec2 o = vec2(float(i), float(j)) * uTexel * (uBlurRadiusPx * 0.5);
+        float w = exp(-dot(vec2(float(i), float(j)), vec2(float(i), float(j))) * 0.25);
+        acc += unpremul(texture(uUnderlying, clamp(vUv + o, 0.0, 1.0))).rgb * w;
+        wsum += w;
+      }
+    }
+    vec3 frosted = acc / max(wsum, 1e-4);
+    float gray = dot(frosted, vec3(0.2126, 0.7152, 0.0722));
+    frosted = mix(vec3(gray), frosted, 1.15);
+    float grain = fract(sin(dot(vUv, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+    frosted += grain * 0.035;
+    frosted += vec3(0.08 + uTint * 0.5);
+    vec3 outRgb = mix(frosted, cur.rgb, cur.a);
+    float outA = cur.a;
+    fragColor = vec4(outRgb * outA, outA);
+    return;
+  }
+  if (uMode == 3) { // LOUPE: magnifying lens with spherical pincushion in composition space
+    float zoom = 1.0 + clamp(uBlurRadius * 25.0 + 0.5, 0.25, 2.5);
+    float r2 = dot(centered, centered);
+    vec2 zoomedCompUv = centered / zoom * (1.0 - 0.08 * r2) + 0.5;
+    vec2 safeScale = max(uTileScale, vec2(1e-5));
+    vec2 sampleUv = clamp((zoomedCompUv - uTileOffset) / safeScale, 0.0, 1.0);
+    vec3 lensRgb = unpremul(texture(uUnderlying, sampleUv)).rgb;
+    float rim = smoothstep(0.4, 0.5, length(centered)) * (1.0 - smoothstep(0.5, 0.6, length(centered)));
+    lensRgb += vec3(rim * 0.18);
+    lensRgb = mix(lensRgb, lensRgb + vec3(uTint), clamp(abs(uTint), 0.0, 1.0));
+    vec3 outRgb = mix(lensRgb, cur.rgb, cur.a);
+    float outA = cur.a;
+    fragColor = vec4(outRgb * outA, outA);
+    return;
+  }
+  // COPY_BACKGROUND: 5x5 box blur backdrop with COMP_HEIGHT_NORM pixel-scaled stride
+  vec3 acc = vec3(0.0);
+  float total = 0.0;
+  for (int i = -2; i <= 2; i++) {
+    for (int j = -2; j <= 2; j++) {
+      vec2 o = vec2(float(i), float(j)) * uTexel * (uBlurRadiusPx * 0.5);
       acc += unpremul(texture(uUnderlying, clamp(vUv + o, 0.0, 1.0))).rgb;
       total += 1.0;
     }
@@ -510,7 +621,6 @@ void main(){
   vec3 backdrop = acc / max(total, 1.0);
   vec3 outRgb = mix(backdrop, backdrop + vec3(uTint), clamp(abs(uTint), 0.0, 1.0));
   float outA = cur.a;
-  // composite current over sampled backdrop
   outRgb = mix(outRgb, cur.rgb, cur.a);
   fragColor = vec4(outRgb * outA, outA);
 }

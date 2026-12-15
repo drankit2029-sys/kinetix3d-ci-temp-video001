@@ -54,8 +54,12 @@ class BlurAndGlowKernels {
         height: Int,
         radiusPx: Float,
         mipLevels: Int,
+        stretchX: Float = 1f,
+        stretchY: Float = 1f,
     ): Boolean {
         val levels = mipLevels.coerceIn(1, 6)
+        val sx = stretchX.coerceAtLeast(0.05f)
+        val sy = stretchY.coerceAtLeast(0.05f)
         var srcTex = inputTexture
         var srcW = width
         var srcH = height
@@ -77,8 +81,8 @@ class BlurAndGlowKernels {
                 w,
                 h,
                 offset = 0.5f + radiusPx * 0.5f * level / levels,
-                halfPixelX = 1f / (srcW * 2f),
-                halfPixelY = 1f / (srcH * 2f),
+                halfPixelX = 1f / (srcW * 2f) * sx,
+                halfPixelY = 1f / (srcH * 2f) * sy,
             )
             downscaled += h2
             acquired += h2
@@ -102,8 +106,8 @@ class BlurAndGlowKernels {
                 targetW = downscaled[level - 1].width
                 targetH = downscaled[level - 1].height
             }
-            val halfX = 1f / (upW * 2f)
-            val halfY = 1f / (upH * 2f)
+            val halfX = 1f / (upW * 2f) * sx
+            val halfY = 1f / (upH * 2f) * sy
             val off = 0.5f + radiusPx * 0.5f * (level + 1) / levels
             if (level == 0) {
                 kawaseUp(upSrc, outputFramebuffer, targetW, targetH, off, halfX, halfY)
@@ -270,7 +274,17 @@ class BlurAndGlowKernels {
 
     // ===================== optical mip glow =====================
 
-    /** optical_mip / saber glow with mipLevels + tint. */
+    /** All 6 declared kinetix.glow modes; ordinal is bound to the shader's uMode. */
+    enum class GlowMode {
+        OPTICAL_MIP,
+        OUTER_EDGE,
+        INNER,
+        SABER,
+        ANAMORPHIC_STREAK,
+        FILM_HALATION,
+    }
+
+    /** Glow with mipLevels + tint; [mode] selects one of the 6 ES 3.00 shader branches. */
     fun renderGlow(
         inputTexture: Int,
         outputFramebuffer: Int,
@@ -285,10 +299,11 @@ class BlurAndGlowKernels {
         tintG: Float,
         tintB: Float,
         tintA: Float,
-        saber: Boolean,
+        mode: GlowMode = GlowMode.OPTICAL_MIP,
     ): Boolean {
         val bright = pool.acquire(width, height) ?: return false
-        // extract bright pixels
+        // extract bright pixels (resolution-scaled texel step keeps edge/streak taps stable at 720p..4K)
+        val texelScale = maxOf(1f, height.toFloat() / 1080f)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bright.framebufferId)
         GLES20.glViewport(0, 0, width, height)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -297,7 +312,12 @@ class BlurAndGlowKernels {
         GLES20.glUseProgram(ep)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(ep, "uTexture"), 0)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(ep, "uThreshold"), threshold)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(ep, "uSaber"), if (saber) 1 else 0)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(ep, "uMode"), mode.ordinal)
+        GLES20.glUniform2f(
+            GLES20.glGetUniformLocation(ep, "uTexel"),
+            texelScale / width.coerceAtLeast(1),
+            texelScale / height.coerceAtLeast(1),
+        )
         glowExtractQuad.draw()
 
         // blur the bright buffer with kawase mip pyramid
@@ -315,6 +335,8 @@ class BlurAndGlowKernels {
                 height = height,
                 radiusPx = radiusPx,
                 mipLevels = mipLevels,
+                stretchX = if (mode == GlowMode.ANAMORPHIC_STREAK) 3.0f else 1.0f,
+                stretchY = if (mode == GlowMode.ANAMORPHIC_STREAK) 0.25f else 1.0f,
             )
         if (!ok) {
             pool.release(bright)
@@ -335,7 +357,7 @@ class BlurAndGlowKernels {
         GLES20.glUniform1i(GLES20.glGetUniformLocation(cp, "uGlow"), 1)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(cp, "uIntensity"), intensity)
         GLES20.glUniform4f(GLES20.glGetUniformLocation(cp, "uTint"), tintR, tintG, tintB, tintA)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(cp, "uSaber"), if (saber) 1 else 0)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(cp, "uMode"), mode.ordinal)
         glowCombineQuad.draw()
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
@@ -551,41 +573,115 @@ void main(){
 }
 """
 
-        private const val GLOW_EXTRACT_FRAG = """#version 300 es
+        internal const val GLOW_EXTRACT_FRAG = """#version 300 es
 $COMMON
 uniform sampler2D uTexture;
 uniform float uThreshold;
-uniform int uSaber;
+uniform int uMode;
+uniform vec2 uTexel;
+const vec3 LUMA_W = vec3(0.2126, 0.7152, 0.0722);
+float lumaAt(vec2 off){
+  return dot(unpremul(texture(uTexture, clamp(vUv + off, 0.0, 1.0))).rgb, LUMA_W);
+}
 void main(){
   vec4 c = texture(uTexture, vUv);
   vec3 rgb = unpremul(c).rgb;
-  float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+  float lumaV = dot(rgb, LUMA_W);
   float a = c.a;
-  // saber: rim/edge energy boost
-  float mask = smoothstep(uThreshold, uThreshold + 0.2, luma);
-  if (uSaber == 1) mask = max(mask, smoothstep(uThreshold, uThreshold + 0.05, luma));
-  float outA = a * mask;
+  // mode 0 OPTICAL_MIP: soft luminance knee, premultiplied output
+  float mask = smoothstep(uThreshold, uThreshold + 0.2, lumaV);
+  if (uMode == 1) {          // OUTER_EDGE: 4-tap alpha silhouette gradient + luma-edge fallback
+    float avgA = 0.25 * (
+        texture(uTexture, clamp(vUv + vec2(uTexel.x, 0.0), 0.0, 1.0)).a +
+        texture(uTexture, clamp(vUv - vec2(uTexel.x, 0.0), 0.0, 1.0)).a +
+        texture(uTexture, clamp(vUv + vec2(0.0, uTexel.y), 0.0, 1.0)).a +
+        texture(uTexture, clamp(vUv - vec2(0.0, uTexel.y), 0.0, 1.0)).a);
+    float lumaGrad = abs(lumaAt(vec2(uTexel.x, 0.0)) - lumaAt(vec2(-uTexel.x, 0.0)))
+                   + abs(lumaAt(vec2(0.0, uTexel.y)) - lumaAt(vec2(0.0, -uTexel.y)));
+    float edge = max(abs(a - avgA) * 2.5, lumaGrad);
+    mask = smoothstep(uThreshold * 0.25, uThreshold * 0.25 + 0.2, edge);
+  } else if (uMode == 2) {   // INNER: interior boundary energy with opaque inverse-edge fallback
+    float minA = min(
+        min(texture(uTexture, clamp(vUv + vec2(uTexel.x, 0.0), 0.0, 1.0)).a,
+            texture(uTexture, clamp(vUv - vec2(uTexel.x, 0.0), 0.0, 1.0)).a),
+        min(texture(uTexture, clamp(vUv + vec2(0.0, uTexel.y), 0.0, 1.0)).a,
+            texture(uTexture, clamp(vUv - vec2(0.0, uTexel.y), 0.0, 1.0)).a));
+    float lumaMin = min(
+        min(lumaAt(vec2(uTexel.x, 0.0)), lumaAt(vec2(-uTexel.x, 0.0))),
+        min(lumaAt(vec2(0.0, uTexel.y)), lumaAt(vec2(0.0, -uTexel.y))));
+    float invEdge = max(1.0 - minA, max(0.0, lumaV - lumaMin));
+    mask = clamp(invEdge, 0.0, 1.0) * a;
+  } else if (uMode == 3) {   // SABER: tight neon knee + 4-tap luma rim boost
+    mask = smoothstep(uThreshold, uThreshold + 0.05, lumaV);
+    float rim = abs(lumaAt(vec2(uTexel.x, 0.0)) - lumaAt(vec2(-uTexel.x, 0.0)))
+              + abs(lumaAt(vec2(0.0, uTexel.y)) - lumaAt(vec2(0.0, -uTexel.y)));
+    mask = max(mask, clamp(rim * 1.5, 0.0, 1.0));
+  } else if (uMode == 4) {   // ANAMORPHIC_STREAK: 5-tap horizontal highlight pre-gather
+    float gather = 0.0;
+    for (int i = -2; i <= 2; i++) {
+      gather += smoothstep(uThreshold, uThreshold + 0.12, lumaAt(vec2(float(i) * uTexel.x, 0.0)));
+    }
+    mask = gather * 0.2;
+  } else if (uMode == 5) {   // FILM_HALATION: highlight isolation into 35mm backscatter
+    float hi = smoothstep(uThreshold, uThreshold + 0.15, lumaV);
+    mask = hi;
+    rgb = rgb * vec3(1.0, 0.32, 0.08);
+  }
+  float outA = a * clamp(mask, 0.0, 1.0);
   fragColor = premul(rgb, outA);
 }
 """
 
-        private const val GLOW_COMBINE_FRAG = """#version 300 es
+        internal const val GLOW_COMBINE_FRAG = """#version 300 es
 $COMMON
 uniform sampler2D uBase;
 uniform sampler2D uGlow;
 uniform float uIntensity;
 uniform vec4 uTint;
-uniform int uSaber;
+uniform int uMode;
 void main(){
   vec4 base = texture(uBase, vUv);
   vec4 glow = texture(uGlow, vUv);
   vec3 baseRgb = unpremul(base).rgb;
   vec3 glowRgb = unpremul(glow).rgb * uTint.rgb;
   float glowA = glow.a * uTint.a;
+  if (uMode == 1) {          // OUTER_EDGE: attenuate core, boost exterior halo, expand alpha
+    vec3 premulOut = base.rgb * (1.0 - 0.35 * base.a * glowA) + glowRgb * uIntensity * glowA * 1.25;
+    float outA = clamp(base.a + glowA * uIntensity * (1.0 - base.a), 0.0, 1.0);
+    fragColor = vec4(premulOut, outA);
+    return;
+  }
+  if (uMode == 2) {          // INNER: strictly clipped inside base.a
+    vec3 premulOut = base.rgb + glowRgb * uIntensity * glowA * base.a;
+    fragColor = vec4(premulOut, base.a);
+    return;
+  }
+  if (uMode == 3) {          // SABER: white-hot core + saturated halo
+    vec3 core = mix(glowRgb, vec3(1.0), clamp(glowA * 1.5, 0.0, 0.85));
+    vec3 premulOut = base.rgb + core * uIntensity * glowA;
+    float outA = clamp(base.a + glowA * uIntensity, 0.0, 1.0);
+    fragColor = vec4(premulOut, outA);
+    return;
+  }
+  if (uMode == 4) {          // ANAMORPHIC_STREAK: cool cinema tint with screen-blend anti-clipping
+    vec3 streakTint = vec3(0.85, 0.95, 1.15);
+    vec3 streak = glowRgb * streakTint * uIntensity;
+    vec3 screenOut = 1.0 - (1.0 - clamp(baseRgb, 0.0, 1.0)) * (1.0 - clamp(streak, 0.0, 1.0));
+    vec3 premulOut = mix(base.rgb + streak * glowA, screenOut, 0.55);
+    float outA = clamp(base.a + glowA * uIntensity * (1.0 - base.a), 0.0, 1.0);
+    fragColor = vec4(premulOut, outA);
+    return;
+  }
+  if (uMode == 5) {          // FILM_HALATION: warm red-orange backscatter composite
+    vec3 halation = vec3(1.0, 0.32, 0.08) * glowA * uIntensity;
+    vec3 premulOut = base.rgb + halation * (1.0 - base.rgb * 0.35);
+    float outA = clamp(base.a + glowA * uIntensity * (1.0 - base.a), 0.0, 1.0);
+    fragColor = vec4(premulOut, outA);
+    return;
+  }
+  // OPTICAL_MIP: additive optical bloom preserving base alpha
   vec3 outRgb = baseRgb + glowRgb * uIntensity * glowA;
-  float outA = clamp(base.a + glowA * uIntensity * 0.0, 0.0, 1.0);
-  outA = base.a; // base alpha preserved; glow adds light
-  fragColor = premul(outRgb, outA);
+  fragColor = premul(outRgb, base.a);
 }
 """
     }
