@@ -40,7 +40,6 @@ import com.kinetix3d.model.DeviceCapabilityProfile
 import com.kinetix3d.model.GpuCodecQuirks
 import com.kinetix3d.model.ProjectFileCodec
 import com.kinetix3d.model.ProjectState
-import com.kinetix3d.model.TrackType
 import com.kinetix3d.platform.HardwareCapabilityProfiler
 import com.kinetix3d.platform.PlatformApiProvider
 import com.kinetix3d.platform.project.LoadResult
@@ -70,15 +69,16 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import com.kinetix3d.render.export.RateControlMode as EngineRateControlMode
@@ -87,6 +87,9 @@ import com.kinetix3d.ui.RateControlMode as UiRateControlMode
 class ExportForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
+
+    /** Monotonic run gate: only the newest export may publish state or stop the service. */
+    private val exportRunGate = ExportRunGate()
 
     /** Process-scoped offscreen GL session; null in non-Kinetix hosts (tests). */
     private val offscreenCache: OffscreenReaderCache?
@@ -172,6 +175,8 @@ class ExportForegroundService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
+        // Always track the newest startId: a finishing stale job must never stop this one.
+        exportRunGate.recordStartId(startId)
         if (intent?.action == ACTION_CANCEL) {
             cancelRequested = true
             mutableState.value = ExportState.Cancelled
@@ -179,13 +184,13 @@ class ExportForegroundService : Service() {
                 job?.cancel()
             } else {
                 stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                stopSelf(startId)
             }
             return START_NOT_STICKY
         }
         val request = intent?.toExportRequest()
         if (request == null) {
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         android.util.Log.d(
@@ -221,9 +226,21 @@ class ExportForegroundService : Service() {
             )
         cancelRequested = false
         timedOut = false
-        job?.cancel()
+        // Per-export EMA/progress state: a new export must never inherit the last ETA.
+        emaFrameMs = 0.0
+        lastProgressEmitMs = 0L
+        lastProgressValue = 0f
+        val generation = exportRunGate.begin()
+        // Generation-scoped cancellation: a stale run is cancelled even after
+        // cancelRequested was reset for the new one.
+        val isJobCancelled = { cancelRequested || !exportRunGate.isCurrent(generation) }
+        val priorJob = job
+        priorJob?.cancel()
         job =
             scope.launch {
+                // Serialize overlap: the prior run fully unwinds (preemption end,
+                // state writes gated by generation) before this one begins.
+                priorJob?.cancelAndJoin()
                 val kinetix = application as? KinetixApplication
                 var outputRef: File? = null
                 try {
@@ -305,7 +322,16 @@ class ExportForegroundService : Service() {
                             ExportFormat.MP4_HEVC,
                             ExportFormat.MP4_AV1,
                             -> {
-                                exportVideo(request, profile, output, kinetix, audioClips, project, duckingByClipId)
+                                exportVideo(
+                                    request,
+                                    profile,
+                                    output,
+                                    kinetix,
+                                    audioClips,
+                                    project,
+                                    duckingByClipId,
+                                    isJobCancelled,
+                                )
                             }
 
                             ExportFormat.WAV_STEM -> {
@@ -315,17 +341,18 @@ class ExportForegroundService : Service() {
                                     audioClips,
                                     project,
                                     duckingByClipId,
+                                    isJobCancelled,
                                 )
                             }
 
                             ExportFormat.IMAGE_SEQUENCE_PNG,
                             ExportFormat.IMAGE_SEQUENCE_WEBP,
                             -> {
-                                exportImageSequence(request, output, profile, project)
+                                exportImageSequence(request, output, profile, project, isJobCancelled)
                             }
 
                             ExportFormat.GIF -> {
-                                exportGif(request, output, profile, project)
+                                exportGif(request, output, profile, project, isJobCancelled)
                             }
                         }
                     val api = PlatformApiProvider.create(this@ExportForegroundService, profile)
@@ -336,17 +363,22 @@ class ExportForegroundService : Service() {
                             request.format.mimeType(),
                         )
                     android.util.Log.d("KinetixExport", "done frames=$frames uri=$uri")
-                    mutableState.value = ExportState.Success(uri.toString(), frames)
-                    notifyCompletion(uri.toString(), frames)
+                    if (exportRunGate.isCurrent(generation)) {
+                        mutableState.value = ExportState.Success(uri.toString(), frames)
+                        notifyCompletion(uri.toString(), frames)
+                    }
                 } catch (throwable: Throwable) {
-                    if (throwable is CancellationException || cancelRequested) {
+                    if (throwable is CancellationException || isJobCancelled()) {
                         android.util.Log.d("KinetixExport", "cancelled")
-                        mutableState.value =
-                            if (timedOut) {
-                                ExportState.Failure("Export time limit reached")
-                            } else {
-                                ExportState.Cancelled
-                            }
+                        // A stale run never overwrites the state of the run that replaced it.
+                        if (exportRunGate.isCurrent(generation)) {
+                            mutableState.value =
+                                if (timedOut) {
+                                    ExportState.Failure("Export time limit reached")
+                                } else {
+                                    ExportState.Cancelled
+                                }
+                        }
                     } else {
                         android.util.Log.e("KinetixExport", "export failed", throwable)
                         mutableState.value = ExportState.Failure(throwable.message ?: "Export failed")
@@ -356,12 +388,11 @@ class ExportForegroundService : Service() {
                     // Zero-leak cleanup on success/cancel/timeout/failure (TASK-P0D §3.1).
                     outputRef?.let { runCatching { it.delete() } }
                     request.projectSnapshotPath?.let { runCatching { File(it).delete() } }
-                    android.util.Log.d("KinetixExport", "finally (isCurrent=${job === coroutineContext[Job]})")
                     withContext(NonCancellable) {
                         runCatching { kinetix?.proxyPreemptionController?.endExportPreemption() }
-                        if (job === coroutineContext[Job]) {
+                        if (exportRunGate.isCurrent(generation)) {
                             stopForeground(STOP_FOREGROUND_REMOVE)
-                            stopSelf()
+                            stopSelf(exportRunGate.latestStartId)
                         }
                     }
                 }
@@ -382,6 +413,7 @@ class ExportForegroundService : Service() {
         cancelRequested = true
         mutableState.value = ExportState.Failure("Export time limit reached")
         job?.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
     }
 
@@ -397,6 +429,7 @@ class ExportForegroundService : Service() {
         audioClips: List<AudioClipSource>,
         project: ProjectState?,
         duckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
+        isCancelled: () -> Boolean = { cancelRequested },
     ): Int =
         withContext(Dispatchers.Default) {
             val preferred =
@@ -406,17 +439,19 @@ class ExportForegroundService : Service() {
                     else -> ExportVideoCodec.H264
                 }
             val thermalMonitor = AndroidThermalMonitor(this@ExportForegroundService)
-            var thermalProfile = thermalMonitor.currentExportProfile()
+            // Live profile shared between the listener thread and the pacing callback.
+            val thermalProfileRef = AtomicReference(thermalMonitor.currentExportProfile())
             val thermalListener =
                 thermalMonitor.registerLiveListener { level ->
-                    thermalProfile =
+                    thermalProfileRef.set(
                         com.kinetix3d.media.ThermalThrottlePolicy
-                            .profileFor(level)
+                            .profileFor(level),
+                    )
                 }
-            var adjusted = applyThermalExportProfile(request, thermalProfile)
+            var adjusted = applyThermalExportProfile(request, thermalProfileRef.get())
             android.util.Log.d(
                 "KinetixExport",
-                "thermal level=${thermalProfile.level} fps=${adjusted.fps} " +
+                "thermal level=${thermalProfileRef.get().level} fps=${adjusted.fps} " +
                     "res=${adjusted.width}x${adjusted.height} br=${adjusted.bitRate} pause=${adjusted.shouldPause}",
             )
             val baseQuirks = kinetix?.quirks?.value ?: GpuCodecQuirks()
@@ -430,7 +465,7 @@ class ExportForegroundService : Service() {
                 PtsIndexRepository(File(getExternalFilesDir(null) ?: filesDir, "proxies"))
             try {
                 // CRITICAL pause/resume: wait (never throw) until back to <= MODERATE.
-                while (adjusted.shouldPause && !cancelRequested) {
+                while (adjusted.shouldPause && !isCancelled()) {
                     val notice = adjusted.userNotice ?: "Paused to cool down — resuming automatically"
                     updateNotification(0f, notice)
                     mutableState.value =
@@ -439,11 +474,10 @@ class ExportForegroundService : Service() {
                             thermalWarning = true,
                             thermalNotice = notice,
                         )
-                    Thread.sleep(250L)
-                    thermalProfile = thermalMonitor.currentExportProfile()
-                    adjusted = applyThermalExportProfile(request, thermalProfile)
+                    delay(250L)
+                    adjusted = applyThermalExportProfile(request, thermalProfileRef.get())
                 }
-                if (cancelRequested) throw java.util.concurrent.CancellationException("Export cancelled")
+                if (isCancelled()) throw CancellationException("Export cancelled")
                 val rateControl = request.rateControl.toEngine()
                 val probe =
                     EncoderProbe { mime, w, h, fps, bitrate, profileId, rc ->
@@ -504,17 +538,19 @@ class ExportForegroundService : Service() {
                         ptsIndexRepository = ptsIndexRepository,
                     ).export(
                         onProgress = { progress ->
-                            if (adjusted.interFrameDelayMs > 0L) {
-                                Thread.sleep(adjusted.interFrameDelayMs)
+                            // Live-recomputed pacing: thermal level can rise mid-export.
+                            val liveAdjusted = applyThermalExportProfile(request, thermalProfileRef.get())
+                            if (liveAdjusted.interFrameDelayMs > 0L) {
+                                Thread.sleep(liveAdjusted.interFrameDelayMs)
                             }
-                            emitRunningProgress(request, progress, adjusted)
-                            if (adjusted.userNotice != null) {
-                                updateNotification(progress, adjusted.userNotice)
+                            emitRunningProgress(request, progress, liveAdjusted)
+                            if (liveAdjusted.userNotice != null) {
+                                updateNotification(progress, liveAdjusted.userNotice)
                             } else {
                                 updateNotification(progress)
                             }
                         },
-                        isCancelled = { cancelRequested },
+                        isCancelled = isCancelled,
                     )
                 result.frames
             } finally {
@@ -529,6 +565,7 @@ class ExportForegroundService : Service() {
         audioClips: List<AudioClipSource>,
         project: ProjectState?,
         duckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
+        isCancelled: () -> Boolean = { cancelRequested },
     ): Int =
         withContext(Dispatchers.IO) {
             val mixer = OfflineAudioMixer(context = applicationContext)
@@ -543,12 +580,10 @@ class ExportForegroundService : Service() {
                         startUs = request.startUs,
                         endUs = request.startUs + request.durationUs,
                         onBlockPcm16 = { bytes, offset, length ->
-                            if (cancelRequested) throw CancellationException("Export cancelled")
+                            if (isCancelled()) throw CancellationException("Export cancelled")
                             writer.writePcm16Bytes(bytes, offset, length)
                             writtenFrames += length / 4
-                            val progress =
-                                (writtenFrames.toFloat() / (request.durationUs / 1_000_000.0 * 48_000.0).toFloat())
-                                    .coerceIn(0f, 0.99f)
+                            val progress = computeWavProgress(writtenFrames, request.durationUs)
                             val now = System.currentTimeMillis()
                             if (now - lastWavProgressEmitMs >= 100L || progress >= 0.99f) {
                                 lastWavProgressEmitMs = now
@@ -560,16 +595,14 @@ class ExportForegroundService : Service() {
                                     )
                             }
                         },
-                        isCancelled = { cancelRequested },
+                        isCancelled = isCancelled,
                     )
                 } else if (audioClips.isNotEmpty()) {
                     mixer.mix(audioClips, request.startUs, request.durationUs) { block ->
-                        if (cancelRequested) throw CancellationException("Export cancelled")
+                        if (isCancelled()) throw CancellationException("Export cancelled")
                         writer.writeSamples(block)
                         writtenFrames += block.size / 2
-                        val progress =
-                            (writtenFrames.toFloat() / (request.durationUs / 1_000_000.0 * 48_000.0).toFloat())
-                                .coerceIn(0f, 0.99f)
+                        val progress = computeWavProgress(writtenFrames, request.durationUs)
                         mutableState.value =
                             ExportState.Running(
                                 progress,
@@ -587,6 +620,7 @@ class ExportForegroundService : Service() {
         output: File,
         profile: DeviceCapabilityProfile,
         project: ProjectState?,
+        isCancelled: () -> Boolean = { cancelRequested },
     ): Int {
         val offscreen = offscreenCache
         return withContext(offscreen?.dispatcher ?: Dispatchers.IO) {
@@ -625,7 +659,7 @@ class ExportForegroundService : Service() {
                             outputDir = frameDir,
                             frameCount = frameCount,
                             format = sequenceFormat,
-                            isCancelled = { cancelRequested },
+                            isCancelled = isCancelled,
                             frameProvider = { index ->
                                 mutableState.value =
                                     ExportState.Running(
@@ -657,7 +691,7 @@ class ExportForegroundService : Service() {
                     zipDirectory(frameDir, output)
                     result.framesWritten
                 } finally {
-                    if (offscreen == null) runCatching { reader?.close() }
+                    if (offscreen == null) runCatching { reader?.close() } else offscreen.readerFinished(reader)
                     runCatching { retriever?.release() }
                 }
             } finally {
@@ -672,6 +706,7 @@ class ExportForegroundService : Service() {
         output: File,
         profile: DeviceCapabilityProfile,
         project: ProjectState?,
+        isCancelled: () -> Boolean = { cancelRequested },
     ): Int {
         val offscreen = offscreenCache
         return withContext(offscreen?.dispatcher ?: Dispatchers.IO) {
@@ -696,7 +731,7 @@ class ExportForegroundService : Service() {
                                 frameCount = frameCount,
                                 fps = request.fps.toInt().coerceIn(1, 24),
                                 outputStream = stream,
-                                isCancelled = { cancelRequested },
+                                isCancelled = isCancelled,
                                 onProgress = { done ->
                                     mutableState.value =
                                         ExportState.Running(
@@ -734,7 +769,7 @@ class ExportForegroundService : Service() {
                     check(writtenFrames > 0) { "GIF export wrote 0 frames" }
                     writtenFrames
                 } finally {
-                    if (offscreen == null) runCatching { reader?.close() }
+                    if (offscreen == null) runCatching { reader?.close() } else offscreen.readerFinished(reader)
                     runCatching { retriever?.release() }
                 }
             } finally {
@@ -767,29 +802,15 @@ class ExportForegroundService : Service() {
         project: ProjectState?,
     ): List<AudioClipSource> {
         if (!request.includeAudio) return emptyList()
-        val fromProject =
-            project
-                ?.let { state ->
-                    val comp = state.compositions[state.activeCompId] ?: return@let emptyList()
-                    comp.clips.values
-                        .filter { clip ->
-                            val track = comp.trackById(clip.trackId)
-                            track?.type == TrackType.AUDIO ||
-                                state.mediaPool[clip.assetId]?.kind == com.kinetix3d.model.AssetKind.AUDIO
-                        }.mapNotNull { clip ->
-                            val asset = clip.assetId?.let { state.mediaPool[it] } ?: return@mapNotNull null
-                            AudioClipSource(
-                                clipId = clip.clipId,
-                                sourcePath = asset.uri,
-                                timelineInUs = clip.timelineInUs,
-                                timelineOutUs = clip.timelineOutUs,
-                                sourceInUs = clip.sourceInUs,
-                                sourceOutUs = clip.sourceOutUs,
-                                gain = 1f,
-                            )
-                        }
-                }.orEmpty()
-        if (fromProject.isNotEmpty()) return fromProject
+        if (project != null) {
+            // Single source of truth: honours mute/solo and never un-mutes a non-empty project.
+            return ExportProjectPlanBuilder.audioClipsFromProject(
+                project = project,
+                fallbackSourcePath = request.sourcePath,
+                startUs = request.startUs,
+                durationUs = request.durationUs,
+            )
+        }
         // Single-source fallback: mix the export window of the active source.
         return listOf(
             AudioClipSource(
@@ -829,10 +850,10 @@ class ExportForegroundService : Service() {
     // ------------------------------------------------------------------
 
     override fun onDestroy() {
+        // Never block the main thread on a running export: cancel asynchronously
+        // and let the job's finally perform its zero-leak cleanup.
         cancelRequested = true
-        runBlocking {
-            withTimeoutOrNull(1_500L) { job?.cancelAndJoin() }
-        }
+        job?.cancel()
         scope.cancel()
         super.onDestroy()
     }
@@ -870,21 +891,24 @@ class ExportForegroundService : Service() {
         uri: String,
         frames: Int,
     ) {
+        // Never build a notification PendingIntent from a raw file:// URI.
         val viewIntent = ExportUriHelper.buildViewIntent(this, uri)
         val pending =
-            PendingIntent.getActivity(
-                this,
-                2,
-                viewIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
+            viewIntent?.let {
+                PendingIntent.getActivity(
+                    this,
+                    2,
+                    it,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            }
         val notification =
             NotificationCompat
                 .Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentTitle("Export complete")
                 .setContentText("$frames frames")
-                .setContentIntent(pending)
+                .apply { if (pending != null) setContentIntent(pending) }
                 .setAutoCancel(true)
                 .build()
         getSystemService(NotificationManager::class.java).notify(COMPLETION_ID, notification)
@@ -969,7 +993,8 @@ class ExportForegroundService : Service() {
         fun cancel(context: Context) {
             val intent =
                 Intent(context, ExportForegroundService::class.java).setAction(ACTION_CANCEL)
-            context.startService(intent)
+            // Backgrounded apps may not start services (API 26+): a cancel tap must never crash.
+            runCatching { context.startService(intent) }
         }
 
         private fun Intent.toExportRequest(): ExportRequest? {
@@ -1061,4 +1086,36 @@ internal fun applyThermalExportProfile(
         interFrameDelayMs = thermal.interFrameDelayMs,
         thermalWarning = thermal.thermalWarning,
     )
+}
+
+/** WAV stem progress with a hard guard against durationUs <= 0 (NaN/Infinity). */
+internal fun computeWavProgress(
+    writtenFrames: Int,
+    durationUs: Long,
+): Float {
+    if (durationUs <= 0L) return 0f
+    val totalFrames = durationUs / 1_000_000.0 * 48_000.0
+    if (totalFrames <= 0.0) return 0f
+    return (writtenFrames / totalFrames.toFloat()).coerceIn(0f, 0.99f)
+}
+
+/**
+ * Monotonic export-run gate: only the newest run may publish state or stop the
+ * service, and [latestStartId] always tracks the newest start command so a
+ * stale run can never stop a freshly arrived one.
+ */
+internal class ExportRunGate {
+    private val generation = AtomicLong(0L)
+
+    @Volatile
+    var latestStartId: Int = 0
+        private set
+
+    fun recordStartId(startId: Int) {
+        latestStartId = startId
+    }
+
+    fun begin(): Long = generation.incrementAndGet()
+
+    fun isCurrent(runGeneration: Long): Boolean = generation.get() == runGeneration
 }

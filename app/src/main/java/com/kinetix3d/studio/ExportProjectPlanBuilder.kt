@@ -139,18 +139,21 @@ object ExportProjectPlanBuilder {
         return parsed ?: (videoTrackCount - trackIndex).coerceAtLeast(1)
     }
 
-    private fun audioClipsFromProject(
+    internal fun audioClipsFromProject(
         project: ProjectState,
         fallbackSourcePath: String,
         startUs: Long,
         durationUs: Long,
     ): List<AudioClipSource> {
         val comp = project.activeComposition()
-        val anySolo = comp.tracks.any { it.isSolo }
+        // Solo is scoped to audio-bearing tracks: soloing V1 must not silence A1.
+        val audioTracks = comp.tracks.filter { it.type == TrackType.AUDIO }
+        val anyAudioSolo = audioTracks.any { it.isSolo }
         val fromProject =
             comp.clips.values.mapNotNull { clip ->
                 val track = comp.trackById(clip.trackId) ?: return@mapNotNull null
-                if (track.isMuted || (anySolo && !track.isSolo)) return@mapNotNull null
+                if (track.isMuted) return@mapNotNull null
+                if (track.type == TrackType.AUDIO && anyAudioSolo && !track.isSolo) return@mapNotNull null
                 val asset = clip.assetId?.let { project.mediaPool[it] } ?: return@mapNotNull null
                 val isAudio = track.type == TrackType.AUDIO || asset.kind == AssetKind.AUDIO
                 if (!isAudio) return@mapNotNull null

@@ -156,11 +156,7 @@ class KinetixApplication : Application() {
             }
         }
         appScope.launch {
-            quirks.collect { resolved ->
-                resolved.maxHwDecodersOverride?.let { override ->
-                    decoderPool.updateCapacity(override)
-                }
-            }
+            quirks.collect { reconcileDecoderCapacity() }
         }
     }
 
@@ -170,11 +166,22 @@ class KinetixApplication : Application() {
     @Synchronized
     private fun applyResolvedProfile(profile: DeviceCapabilityProfile) {
         mutableDeviceProfile.value = profile
-        decoderPool.updateCapacity(profile.maxHwDecoders.coerceAtLeast(1))
+        reconcileDecoderCapacity()
         val newApi = PlatformApiProvider.create(this, profile)
         platformApiOrNull = newApi
         attachThermalListener(newApi)
         mutablePlatformApiFlow.value = newApi
+    }
+
+    /**
+     * Single serialized capacity reconciliation: the kill-switch override wins
+     * while present and clears back to the live profile once it becomes null.
+     */
+    @Synchronized
+    private fun reconcileDecoderCapacity() {
+        val capacity =
+            (quirks.value.maxHwDecodersOverride ?: mutableDeviceProfile.value.maxHwDecoders).coerceAtLeast(1)
+        decoderPool.updateCapacity(capacity)
     }
 
     @Synchronized
@@ -224,6 +231,7 @@ class KinetixApplication : Application() {
 
     override fun onTerminate() {
         detachThermalListener()
+        offscreenReaderCache.shutdown()
         decoderPool.close()
         appScope.cancel()
         super.onTerminate()
