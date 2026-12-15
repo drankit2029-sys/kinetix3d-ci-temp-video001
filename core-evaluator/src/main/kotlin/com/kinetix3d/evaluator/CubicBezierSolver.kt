@@ -82,7 +82,7 @@ object CubicBezierSolver {
             }
             u = next
         }
-        return u.coerceIn(0f, 1f)
+        return bisect(cx1, cx2, p, low, high)
     }
 
     /** Evaluates the x component at curve parameter [u] (not at progress). */
@@ -135,10 +135,13 @@ object CubicBezierSolver {
         control2: Float,
         u: Float,
     ): Float {
-        val oneMinusU = 1f - u
-        return 3f * oneMinusU * oneMinusU * u * control1 +
-            3f * oneMinusU * u * u * control2 +
-            u * u * u
+        val ud = u.toDouble()
+        val oneMinusU = 1.0 - ud
+        val res =
+            3.0 * oneMinusU * oneMinusU * ud * control1.toDouble() +
+                3.0 * oneMinusU * ud * ud * control2.toDouble() +
+                ud * ud * ud
+        return if (res.isFinite()) res.toFloat() else 0f
     }
 
     private fun sanitizeProgress(progress: Float): Float =
