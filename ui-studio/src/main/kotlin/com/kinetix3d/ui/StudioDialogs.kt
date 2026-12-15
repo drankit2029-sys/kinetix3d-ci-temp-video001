@@ -388,7 +388,14 @@ internal fun syncNodeGraphFromClip(
     val (fxIds, blendMode) = activeGraph?.let(::extractFxRackSelection) ?: (emptyList<String>() to null)
     nodeGraph.selectedEffectsState.value = fxIds
     if (blendMode != null) nodeGraph.compositeBlendModeState.intValue = blendMode
+    if (activeGraph == null) nodeGraph.compositeBlendModeState.intValue = 0
     nodeGraph.nodeStudioGraphState.value = activeGraph
+    nodeGraph.transientMutationManager.clearAll()
+    nodeGraph.glslCompileErrorState.value = null
+    val selected = nodeGraph.selectedNodeStudioIdState.value
+    if (selected != null && activeGraph?.nodes?.containsKey(selected) != true) {
+        nodeGraph.selectedNodeStudioIdState.value = null
+    }
 }
 
 /**
@@ -1298,6 +1305,7 @@ internal fun StudioDialogHost(
     PresetShareCardSheet(
         visible = holder.showPresetShareSheetState.value,
         graph = effectiveNodeGraph,
+        pluginRegistry = nodeGraph.pluginRegistry,
         onDismiss = { holder.showPresetShareSheetState.value = false },
         onImportPayload = { payload ->
             val lockTarget =
@@ -1311,6 +1319,7 @@ internal fun StudioDialogHost(
             } else {
                 val importedGraph = PresetShareCardUiHelper.toNodeGraph(payload)
                 nodeGraph.applyPreset(importedGraph)
+                holder.resyncSelectionAndTransientState(importedGraph)
                 lockTarget?.let { clipId ->
                     holder.timeline.updateClipNodeGraph(clipId, importedGraph, "Preset applied")
                 }

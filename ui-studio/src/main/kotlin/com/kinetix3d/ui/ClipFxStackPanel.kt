@@ -47,7 +47,6 @@ import com.kinetix3d.media.ScheduledClip
 import com.kinetix3d.model.AudioClipPayload
 import com.kinetix3d.model.BlendMode
 import com.kinetix3d.model.Color4f
-import com.kinetix3d.model.KinetixOperatorCatalog
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeGraphTopologyHelper
 import com.kinetix3d.model.ParamChannel
@@ -76,11 +75,13 @@ fun ClipFxStackPanel(
     onAddEffectClick: () -> Unit = { holder.showOperatorSearchState.value = true },
 ) {
     val colors = LocalKinetixColors.current
+    val registry = holder.nodeGraph.pluginRegistry
     val chain = remember(effectiveNodeGraph) { NodeGraphTopologyHelper.orderedEffectChain(effectiveNodeGraph) }
-    var pickerInitial by remember { mutableStateOf<Color4f?>(null) }
-    var pickerPreview by remember { mutableStateOf<((Color4f) -> Unit)?>(null) }
-    var pickerCommit by remember { mutableStateOf<((Color4f) -> Unit)?>(null) }
-    var moreMenuNodeId by remember { mutableStateOf<String?>(null) }
+    val selectedClipId = holder.selectedClipIdState.value
+    var pickerInitial by remember(selectedClipId) { mutableStateOf<Color4f?>(null) }
+    var pickerPreview by remember(selectedClipId) { mutableStateOf<((Color4f) -> Unit)?>(null) }
+    var pickerCommit by remember(selectedClipId) { mutableStateOf<((Color4f) -> Unit)?>(null) }
+    var moreMenuNodeId by remember(selectedClipId) { mutableStateOf<String?>(null) }
 
     fun targetClipId(): String? =
         resolveFxTargetClipId(
@@ -260,8 +261,10 @@ fun ClipFxStackPanel(
                 } else {
                     node.nodeId == selectedNodeId
                 }
+            val schemaDisplayName =
+                registry.byId(node.schemaId)?.displayName ?: node.schemaId
             StudioCollapsibleSection(
-                title = KinetixOperatorCatalog.byId(node.schemaId)?.displayName ?: node.schemaId,
+                title = schemaDisplayName,
                 modifier = Modifier.testTag("fx_stack_card_${node.nodeId}"),
                 initiallyExpanded = defaultExpanded,
                 statusText = if (!node.enabled) "BYPASSED" else null,
@@ -271,9 +274,9 @@ fun ClipFxStackPanel(
                         icon = if (node.enabled) StudioIcons.EyeOpen else StudioIcons.EyeClosed,
                         contentDescription =
                             if (node.enabled) {
-                                "Bypass ${KinetixOperatorCatalog.byId(node.schemaId)?.displayName ?: node.schemaId}"
+                                "Bypass $schemaDisplayName"
                             } else {
-                                "Enable ${KinetixOperatorCatalog.byId(node.schemaId)?.displayName ?: node.schemaId}"
+                                "Enable $schemaDisplayName"
                             },
                         onClick = {
                             guardedMutation {
@@ -329,6 +332,7 @@ fun ClipFxStackPanel(
                                     moreMenuNodeId = null
                                     guardedMutation {
                                         holder.nodeGraph.resetNodeParams(effectiveNodeGraph, node.nodeId)
+                                        clearTransient()
                                         persistUpdatedGraph("FX reset")
                                     }
                                 },
@@ -354,6 +358,9 @@ fun ClipFxStackPanel(
                                     moreMenuNodeId = null
                                     guardedMutation {
                                         holder.nodeGraph.deleteNodeRewiring(effectiveNodeGraph, node.nodeId)
+                                        holder.resyncSelectionAndTransientState(
+                                            holder.nodeGraph.nodeStudioGraphState.value,
+                                        )
                                         persistUpdatedGraph("FX deleted")
                                     }
                                 },
@@ -365,6 +372,8 @@ fun ClipFxStackPanel(
                 OperatorInspectorPanel(
                     node = node,
                     playheadUsProvider = { clipLocalTimeUsFor(holder, targetClipId().orEmpty()) },
+                    pluginRegistry = holder.nodeGraph.pluginRegistry,
+                    onCancelPreviewOverrides = { clearTransient() },
                     onSelectNode = { holder.nodeGraph.selectedNodeStudioIdState.value = it },
                     onToggleBypass = { id ->
                         guardedMutation {
@@ -375,6 +384,7 @@ fun ClipFxStackPanel(
                     onDeleteNode = { id ->
                         guardedMutation {
                             holder.nodeGraph.deleteNodeRewiring(effectiveNodeGraph, id)
+                            holder.resyncSelectionAndTransientState(holder.nodeGraph.nodeStudioGraphState.value)
                             persistUpdatedGraph("FX deleted")
                         }
                     },
@@ -388,6 +398,7 @@ fun ClipFxStackPanel(
                     onResetParams = { id ->
                         guardedMutation {
                             holder.nodeGraph.resetNodeParams(effectiveNodeGraph, id)
+                            clearTransient()
                             persistUpdatedGraph("FX reset")
                         }
                     },
@@ -411,7 +422,12 @@ fun ClipFxStackPanel(
                     },
                     onCommitChannels = { nodeId, channels: Map<String, ParamChannel> ->
                         guardedMutation {
-                            holder.nodeGraph.updateNodeParams(effectiveNodeGraph, nodeId, channels)
+                            holder.nodeGraph.updateNodeParamsPreservingAutomation(
+                                effectiveNodeGraph,
+                                nodeId,
+                                channels,
+                                playheadUs = clipLocalTimeUsFor(holder, targetClipId().orEmpty()),
+                            )
                             persistUpdatedGraph("FX updated")
                             clearTransient()
                         }

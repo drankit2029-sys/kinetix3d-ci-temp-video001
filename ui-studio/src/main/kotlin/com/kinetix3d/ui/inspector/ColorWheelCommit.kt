@@ -6,6 +6,7 @@
 
 package com.kinetix3d.ui.inspector
 
+import com.kinetix3d.model.KinetixPluginRegistry
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeGraphTopologyHelper
 import com.kinetix3d.model.ParamChannel
@@ -15,6 +16,7 @@ internal fun upsertColorWheel(
     graph: NodeGraph,
     wheelKey: String,
     rgb: ColorWheelRgb,
+    registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
 ): NodeGraph {
     val channels =
         mapOf(
@@ -36,6 +38,7 @@ internal fun upsertColorWheel(
             schemaId = "kinetix.color-suite",
             modeId = "cdl",
             newNodeId = newNodeId,
+            registry = registry,
         )
     val created = spliced.nodes[newNodeId] ?: return graph
     var merged = created.params

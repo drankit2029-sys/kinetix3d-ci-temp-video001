@@ -58,7 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.model.GraphNode
-import com.kinetix3d.model.KinetixOperatorCatalog
+import com.kinetix3d.model.KinetixPluginRegistry
 import com.kinetix3d.model.NodeBreakdownFormatter
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeGraphTopologyHelper
@@ -115,6 +115,7 @@ object PresetShareCardUiHelper {
         graph: NodeGraph,
         remixedFrom: String? = null,
         useAppScheme: Boolean = false,
+        pluginRegistry: KinetixPluginRegistry = KinetixPluginRegistry.default,
     ): PresetEncodeState =
         try {
             val normalizedHandle = normalizeHandle(creatorHandle)
@@ -141,6 +142,7 @@ object PresetShareCardUiHelper {
                     title = title,
                     creatorHandle = normalizedHandle,
                     remixedFrom = normalizedRemix,
+                    registry = pluginRegistry,
                 )
             PresetEncodeState.Ready(
                 shareUrl = shareUrl,
@@ -152,17 +154,23 @@ object PresetShareCardUiHelper {
             PresetEncodeState.Error(e.message ?: "Could not encode preset share card")
         }
 
-    fun parseImportInput(rawInput: String): PresetDecodeState {
+    fun parseImportInput(
+        rawInput: String,
+        pluginRegistry: KinetixPluginRegistry = KinetixPluginRegistry.default,
+    ): PresetDecodeState {
         if (rawInput.isBlank()) return PresetDecodeState.Idle
         return PresetShareCardCodec.decode(rawInput.trim()).fold(
-            onSuccess = { payload -> PresetDecodeState.Preview(payload, summaryLines(payload)) },
+            onSuccess = { payload -> PresetDecodeState.Preview(payload, summaryLines(payload, pluginRegistry)) },
             onFailure = { failure ->
                 PresetDecodeState.Error(failure.message ?: "Invalid preset link")
             },
         )
     }
 
-    private fun summaryLines(payload: PresetShareCardPayload): List<String> {
+    private fun summaryLines(
+        payload: PresetShareCardPayload,
+        pluginRegistry: KinetixPluginRegistry = KinetixPluginRegistry.default,
+    ): List<String> {
         val lines = mutableListOf<String>()
         lines += "Title: ${payload.title}"
         lines += "Creator: ${payload.creatorHandle}"
@@ -171,7 +179,7 @@ object PresetShareCardUiHelper {
         if (payload.nodes.isNotEmpty()) {
             val chain =
                 payload.nodes.joinToString(" -> ") { entry ->
-                    KinetixOperatorCatalog.byId(entry.schemaId)?.displayName ?: entry.schemaId
+                    pluginRegistry.byId(entry.schemaId)?.displayName ?: entry.schemaId
                 }
             lines += "Chain: $chain"
         }
@@ -228,6 +236,7 @@ fun PresetShareCardSheet(
     onImportPayload: (PresetShareCardPayload) -> Unit,
     modifier: Modifier = Modifier,
     onTextInputOrModalActiveChange: (Boolean) -> Unit = {},
+    pluginRegistry: KinetixPluginRegistry = KinetixPluginRegistry.default,
 ) {
     val context = LocalContext.current
     val activeChangeState = rememberUpdatedState(onTextInputOrModalActiveChange)
@@ -261,16 +270,20 @@ fun PresetShareCardSheet(
     var importInput by remember(visible) { mutableStateOf("") }
 
     val encodeState =
-        remember(title, creatorHandle, remixedFrom, graph) {
+        remember(title, creatorHandle, remixedFrom, graph, pluginRegistry, pluginRegistry.revision) {
             PresetShareCardUiHelper.buildShareCard(
                 title = title,
                 creatorHandle = creatorHandle,
                 graph = graph,
                 remixedFrom = remixedFrom.ifBlank { null },
                 useAppScheme = true,
+                pluginRegistry = pluginRegistry,
             )
         }
-    val decodeState = remember(importInput) { PresetShareCardUiHelper.parseImportInput(importInput) }
+    val decodeState =
+        remember(importInput, pluginRegistry, pluginRegistry.revision) {
+            PresetShareCardUiHelper.parseImportInput(importInput, pluginRegistry)
+        }
 
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     var pngError by remember(visible) { mutableStateOf<String?>(null) }

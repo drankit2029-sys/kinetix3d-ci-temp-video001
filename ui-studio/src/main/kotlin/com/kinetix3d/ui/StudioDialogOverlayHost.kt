@@ -107,7 +107,7 @@ import com.kinetix3d.model.GraphNode
 import com.kinetix3d.model.HardwareTier
 import com.kinetix3d.model.Keyframe
 import com.kinetix3d.model.KeyframeCurve
-import com.kinetix3d.model.KinetixOperatorCatalog
+import com.kinetix3d.model.KinetixPluginRegistry
 import com.kinetix3d.model.MediaAssetDescriptor
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeGraphTopologyHelper
@@ -291,7 +291,10 @@ internal fun StudioOverlaySheets(
     AddFxBrowserSheetHost(
         visible = holder.showAddFxSheetState.value,
         onDismiss = { holder.showAddFxSheetState.value = false },
-        items = remember { addFxOperatorItems() },
+        items =
+            remember(nodeGraph.pluginRegistry, nodeGraph.pluginRegistry.revision) {
+                addFxOperatorItems(nodeGraph.pluginRegistry)
+            },
         isLocked = addFxLockTarget != null && holder.timeline.isClipOnLockedTrack(addFxLockTarget),
         onLockedAttempt = { holder.postStatusBanner("Unlock track to edit") },
         onInsertOperator = { item ->
@@ -698,8 +701,11 @@ internal fun PresetManagerOverlayHost(
 }
 
 /** Operator catalog rows rendered by the + Add FX browser. */
-private fun addFxOperatorItems(): List<AddFxOperatorItem> =
-    KinetixOperatorCatalog.all
+internal fun addFxOperatorItems(
+    registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
+): List<AddFxOperatorItem> {
+    val schemas = registry.all()
+    return schemas
         .filter { it.category != OperatorCategory.GROUP }
         .map { schema ->
             AddFxOperatorItem(
@@ -709,6 +715,7 @@ private fun addFxOperatorItems(): List<AddFxOperatorItem> =
                 modeBadge = schema.modes.firstOrNull()?.label,
             )
         }
+}
 
 private fun addFxCategoryLabel(category: OperatorCategory): String =
     when (category) {

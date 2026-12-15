@@ -362,9 +362,15 @@ private fun ColorMaskPillContent(
             nodeId = suiteNode?.nodeId ?: "color-suite-pill2",
             wheels = wheels,
             isLocked = isLocked,
+            onCancel = {
+                holder.nodeGraph.transientMutationManager.clearTarget(suiteNode?.nodeId ?: "color-suite-pill2")
+                holder.renderViewState.value?.setTransientOverrides(
+                    holder.nodeGraph.transientMutationManager.snapshot(),
+                )
+            },
             onCommit = { wheelKey, value ->
                 holder.commitClipNodeGraph(targetClipId, effectiveNodeGraph, "color wheel $wheelKey") { base ->
-                    upsertColorWheel(base, wheelKey, value)
+                    upsertColorWheel(base, wheelKey, value, registry = holder.nodeGraph.pluginRegistry)
                 }
             },
             onLockedAttempt = lockedAttempt,
@@ -407,9 +413,9 @@ internal fun NodeInspectorPanelFor(
     val targetClipId =
         resolveFxTargetClipId(holder.timeline.demoState, holder.selectedClipIdState.value, activeClipProvider())
     val isLocked = targetClipId?.let { holder.timeline.isClipOnLockedTrack(it) } == true
-    var pickerInitial by remember { mutableStateOf<Color4f?>(null) }
-    var pickerPreview by remember { mutableStateOf<((Color4f) -> Unit)?>(null) }
-    var pickerCommit by remember { mutableStateOf<((Color4f) -> Unit)?>(null) }
+    var pickerInitial by remember(targetClipId, inspectedNode.nodeId) { mutableStateOf<Color4f?>(null) }
+    var pickerPreview by remember(targetClipId, inspectedNode.nodeId) { mutableStateOf<((Color4f) -> Unit)?>(null) }
+    var pickerCommit by remember(targetClipId, inspectedNode.nodeId) { mutableStateOf<((Color4f) -> Unit)?>(null) }
     val guarded: (() -> Unit) -> Unit = { block ->
         if (isLocked) {
             holder.postStatusBanner("Unlock track to edit")
@@ -422,14 +428,19 @@ internal fun NodeInspectorPanelFor(
         OperatorInspectorPanel(
             node = inspectedNode,
             playheadUsProvider = { clipLocalTimeUsFor(holder, targetClipId.orEmpty()) },
+            pluginRegistry = holder.nodeGraph.pluginRegistry,
+            onCancelPreviewOverrides = {
+                holder.nodeGraph.transientMutationManager.clearTarget(inspectedNode.nodeId)
+                holder.renderViewState.value?.setTransientOverrides(
+                    holder.nodeGraph.transientMutationManager.snapshot(),
+                )
+            },
             onSelectNode = { holder.nodeGraph.selectedNodeStudioIdState.value = it },
             onToggleBypass = { id -> guarded { holder.nodeGraph.toggleBypass(effectiveNodeGraph, id) } },
             onDeleteNode = { id ->
                 guarded {
                     holder.nodeGraph.deleteNodeRewiring(effectiveNodeGraph, id)
-                    if (holder.nodeGraph.selectedNodeStudioIdState.value == id) {
-                        holder.nodeGraph.selectedNodeStudioIdState.value = null
-                    }
+                    holder.resyncSelectionAndTransientState(holder.nodeGraph.nodeStudioGraphState.value)
                 }
             },
             onMoveNode = { id, delta -> guarded { holder.nodeGraph.reorderEffect(effectiveNodeGraph, id, delta) } },
@@ -447,7 +458,14 @@ internal fun NodeInspectorPanelFor(
                     }
                 }
             },
-            onResetParams = { id -> guarded { holder.nodeGraph.resetNodeParams(effectiveNodeGraph, id) } },
+            onResetParams = { id ->
+                guarded {
+                    holder.nodeGraph.resetNodeParams(effectiveNodeGraph, id)
+                    holder.renderViewState.value?.setTransientOverrides(
+                        holder.nodeGraph.transientMutationManager.snapshot(),
+                    )
+                }
+            },
             onModeChanged = {
                 id,
                 modeId,
@@ -465,7 +483,14 @@ internal fun NodeInspectorPanelFor(
                 )
             },
             onCommitChannels = { nodeId, channels ->
-                guarded { holder.nodeGraph.updateNodeParams(effectiveNodeGraph, nodeId, channels) }
+                guarded {
+                    holder.nodeGraph.updateNodeParamsPreservingAutomation(
+                        effectiveNodeGraph,
+                        nodeId,
+                        channels,
+                        playheadUs = clipLocalTimeUsFor(holder, targetClipId.orEmpty()),
+                    )
+                }
                 holder.nodeGraph.transientMutationManager.clearAll()
                 holder.renderViewState.value?.setTransientOverrides(com.kinetix3d.model.TransientOverrideMap.EMPTY)
             },
@@ -500,6 +525,10 @@ internal fun NodeInspectorPanelFor(
                     pickerInitial = null
                     pickerPreview = null
                     pickerCommit = null
+                    holder.nodeGraph.transientMutationManager.clearTarget(inspectedNode.nodeId)
+                    holder.renderViewState.value?.setTransientOverrides(
+                        holder.nodeGraph.transientMutationManager.snapshot(),
+                    )
                 },
                 onApply = { color ->
                     pickerCommit?.invoke(color)

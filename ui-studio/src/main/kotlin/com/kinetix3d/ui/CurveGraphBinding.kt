@@ -14,8 +14,8 @@ import com.kinetix3d.model.ClipNode
 import com.kinetix3d.model.Easing
 import com.kinetix3d.model.Keyframe
 import com.kinetix3d.model.KeyframeCurve
-import com.kinetix3d.model.KinetixOperatorCatalog
 import com.kinetix3d.model.KinetixOperatorSchema
+import com.kinetix3d.model.KinetixPluginRegistry
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeSchemaIds
 import com.kinetix3d.model.OverrideKey
@@ -60,13 +60,16 @@ object CurveGraphBinding {
      * Float/Int/Vec2/Vec3/Color4f components (so a node with even one authored
      * param never hides its remaining catalog parameters).
      */
-    fun listEditableParams(graph: NodeGraph): List<CurveParamTarget> {
+    fun listEditableParams(
+        graph: NodeGraph,
+        registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
+    ): List<CurveParamTarget> {
         val out = mutableListOf<CurveParamTarget>()
         for (node in graph.nodes.values) {
             if (node.schemaId == NodeSchemaIds.GROUP_INPUT || node.schemaId == NodeSchemaIds.GROUP_OUTPUT) {
                 continue
             }
-            val schema = KinetixOperatorCatalog.byId(node.schemaId)
+            val schema = registry.byId(node.schemaId)
             val displayName = schema?.displayName ?: node.schemaId
             val seenKeys = mutableSetOf<String>()
             for ((key, channel) in node.params) {
@@ -134,12 +137,13 @@ object CurveGraphBinding {
         graph: NodeGraph,
         target: CurveParamTarget,
         clipDurationUs: Long,
+        registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
     ): KeyframeCurve<Float> {
         val node = graph.nodes[target.nodeId]
         val channel = node?.params?.get(target.paramKey)
         val curve = channel?.curve
         if (curve != null && curve.keyframes.size >= 2) return curve
-        val staticVal = channel?.value ?: catalogFloatDefault(node?.schemaId, target.paramKey) ?: 0f
+        val staticVal = channel?.value ?: catalogFloatDefault(node?.schemaId, target.paramKey, registry) ?: 0f
         return flatCurve(staticVal, clipDurationUs)
     }
 
@@ -235,6 +239,7 @@ object CurveGraphBinding {
         clip: ClipNode?,
         graph: NodeGraph?,
         keyframedOnly: Boolean = false,
+        registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
     ): List<CurveParamTarget> {
         val targets =
             buildList {
@@ -242,7 +247,7 @@ object CurveGraphBinding {
                     addAll(listTransformTargets(clip.clipId, clip.transform))
                 }
                 if (graph != null) {
-                    addAll(listEditableParams(graph))
+                    addAll(listEditableParams(graph, registry))
                 }
                 if (clip != null) {
                     addAll(listAudioTargets(clip))
@@ -455,8 +460,9 @@ object CurveGraphBinding {
     private fun catalogFloatDefault(
         schemaId: String?,
         paramKey: String,
+        registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
     ): Float? {
-        val schema = schemaId?.let { KinetixOperatorCatalog.byId(it) } ?: return null
+        val schema = schemaId?.let { registry.byId(it) } ?: return null
         val baseKey = paramKey.substringBefore('.')
         val subKey = paramKey.substringAfter('.', missingDelimiterValue = "")
         val spec = schema.params.firstOrNull { it.key == paramKey || it.key == baseKey } ?: return null

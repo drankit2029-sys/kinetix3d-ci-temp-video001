@@ -13,14 +13,13 @@ import androidx.compose.runtime.mutableStateOf
 import com.kinetix3d.model.GraphNode
 import com.kinetix3d.model.Keyframe
 import com.kinetix3d.model.KeyframeCurve
+import com.kinetix3d.model.KinetixPluginRegistry
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeGraphTopologyHelper
 import com.kinetix3d.model.NodeInput
-import com.kinetix3d.model.NodeSchemaIds
 import com.kinetix3d.model.OperatorSearchIndex
 import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.ParamChannel
-import com.kinetix3d.model.ParamSpec
 import com.kinetix3d.model.Stage3DAndSimSchemas
 import com.kinetix3d.model.TransientMutationManager
 import com.kinetix3d.model.Vec2
@@ -29,6 +28,7 @@ import com.kinetix3d.render.glsl.GlslValidationResult
 import com.kinetix3d.ui.GlslCompileErrorUi
 import com.kinetix3d.ui.Stage3DCamera
 import com.kinetix3d.ui.Stage3DViewportMath
+import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentMap
 import kotlin.math.abs
@@ -36,6 +36,7 @@ import kotlin.math.abs
 @Stable
 class NodeGraphCoordinator(
     glslDraft: String = DEFAULT_GLSL_SNIPPET,
+    val pluginRegistry: KinetixPluginRegistry = KinetixPluginRegistry.default,
 ) {
     /** FX rack selection (drives the demo graph). */
     val selectedEffectsState = mutableStateOf<List<String>>(emptyList())
@@ -48,7 +49,24 @@ class NodeGraphCoordinator(
 
     val selectedNodeStudioIdState = mutableStateOf<String?>(null)
 
-    val operatorSearchIndex: OperatorSearchIndex = OperatorSearchIndex.fromCatalog()
+    private var cachedSearchRevision: Long = -1L
+    private var cachedSearchIndex: OperatorSearchIndex? = null
+
+    /**
+     * Mode-aware operator index rebuilt lazily whenever [pluginRegistry]'s
+     * monotonic [KinetixPluginRegistry.revision] changes, so late
+     * `@KinetixPlugin` registrations surface in Deep Search without a restart.
+     */
+    val operatorSearchIndex: OperatorSearchIndex
+        get() {
+            val rev = pluginRegistry.revision
+            val existing = cachedSearchIndex
+            if (existing != null && cachedSearchRevision == rev) return existing
+            val built = OperatorSearchIndex(pluginRegistry)
+            cachedSearchRevision = rev
+            cachedSearchIndex = built
+            return built
+        }
 
     // ---- Preset package (KPRS .kpreset) ----
     val showPresetManagerState = mutableStateOf(false)
@@ -76,6 +94,9 @@ class NodeGraphCoordinator(
     fun onSelectEffects(effects: List<String>) {
         nodeStudioGraphState.value = null
         selectedEffectsState.value = effects
+        transientMutationManager.clearAll()
+        glslCompileErrorState.value = null
+        selectedNodeStudioIdState.value = null
     }
 
     fun clearEffects() = onSelectEffects(emptyList())
@@ -83,6 +104,10 @@ class NodeGraphCoordinator(
     /** Applies a KPRS preset bundle to the Node Studio graph. */
     fun applyPreset(graph: NodeGraph) {
         nodeStudioGraphState.value = graph
+        transientMutationManager.clearAll()
+        glslCompileErrorState.value = null
+        val selected = selectedNodeStudioIdState.value
+        if (selected != null && !graph.nodes.containsKey(selected)) selectedNodeStudioIdState.value = null
     }
 
     // ---- Node Studio graph mutations (operate on the effective graph) ----
@@ -175,6 +200,8 @@ class NodeGraphCoordinator(
         effective: NodeGraph,
         nodeId: String,
     ) {
+        if (selectedNodeStudioIdState.value == nodeId) selectedNodeStudioIdState.value = null
+        transientMutationManager.clearTarget(nodeId)
         mutateGraph(effective) { g ->
             val pruned =
                 g.nodes
@@ -211,7 +238,13 @@ class NodeGraphCoordinator(
         nodeId: String,
     ) {
         mutateGraph(effective) { graph ->
-            NodeGraphTopologyHelper.spliceNodePreservingUpstream(graph, toNodeId, toSocket, nodeId)
+            NodeGraphTopologyHelper.spliceNodePreservingUpstream(
+                graph,
+                toNodeId,
+                toSocket,
+                nodeId,
+                registry = pluginRegistry,
+            )
         }
     }
 
@@ -230,6 +263,7 @@ class NodeGraphCoordinator(
                 toSocket = toSocket,
                 nodeId = nodeId,
                 newPosition = worldPosition,
+                registry = pluginRegistry,
             )
         }
     }
@@ -239,6 +273,8 @@ class NodeGraphCoordinator(
         effective: NodeGraph,
         nodeId: String,
     ) {
+        if (selectedNodeStudioIdState.value == nodeId) selectedNodeStudioIdState.value = null
+        transientMutationManager.clearTarget(nodeId)
         mutateGraph(effective) { graph -> NodeGraphTopologyHelper.deleteNodeWithRewire(graph, nodeId) }
     }
 
@@ -267,62 +303,54 @@ class NodeGraphCoordinator(
         }
     }
 
-    /** Reset [nodeId]'s params to schema defaults (scalar/component channels). */
+    /**
+     * Updates static/keyframed scalar values in [params] without wiping existing
+     * [ParamChannel.curve] or [ParamChannel.expression] automation. When a channel
+     * already has a non-empty curve and [playheadUs] >= 0, upserts a keyframe at
+     * [playheadUs] (snapping within ±16_667 us).
+     */
+    fun updateNodeParamsPreservingAutomation(
+        effective: NodeGraph,
+        nodeId: String,
+        params: Map<String, ParamChannel>,
+        playheadUs: Long? = null,
+        removeKeys: Set<String> = emptySet(),
+    ) {
+        mutateGraph(effective) { g ->
+            val node = g.nodes[nodeId] ?: return@mutateGraph g
+            val merged =
+                mergeParamsPreservingAutomation(
+                    currentParams = node.params,
+                    params = params,
+                    playheadUs = playheadUs,
+                    removeKeys = removeKeys,
+                )
+            g.copy(nodes = g.nodes.put(nodeId, node.copy(params = merged)))
+        }
+    }
+
+    /** Reset [nodeId]'s params to schema defaults (stale split companion keys pruned). */
     fun resetNodeParams(
         effective: NodeGraph,
         nodeId: String,
     ) {
         val node = effective.nodes[nodeId] ?: return
-        val schema =
-            com.kinetix3d.model.KinetixOperatorCatalog
-                .byId(node.schemaId) ?: return
-        val defaults = HashMap<String, ParamChannel>()
-        for (spec in schema.params) {
-            when (spec) {
-                is ParamSpec.FloatParam -> {
-                    defaults[spec.key] = ParamChannel.constant(spec.default.safeParamDefault())
-                }
-
-                is ParamSpec.IntParam -> {
-                    defaults[spec.key] = ParamChannel.constant(spec.default.toFloat().safeParamDefault())
-                }
-
-                is ParamSpec.BoolParam -> {
-                    defaults[spec.key] = ParamChannel.constant(if (spec.default) 1f else 0f)
-                }
-
-                is ParamSpec.Vec2Param -> {
-                    defaults[spec.key] =
-                        ParamChannel.constant(spec.defaultX.safeParamDefault(), spec.defaultY.safeParamDefault())
-                }
-
-                is ParamSpec.Vec3Param -> {
-                    defaults[spec.key] =
-                        ParamChannel.constant(spec.defaultX.safeParamDefault(), spec.defaultY.safeParamDefault())
-                    defaults["${spec.key}.z"] = ParamChannel.constant(spec.defaultZ.safeParamDefault())
-                }
-
-                is ParamSpec.Color4fParam -> {
-                    defaults["${spec.key}.r"] = ParamChannel.constant(spec.defaultR.safeParamDefault())
-                    defaults["${spec.key}.g"] = ParamChannel.constant(spec.defaultG.safeParamDefault())
-                    defaults["${spec.key}.b"] = ParamChannel.constant(spec.defaultB.safeParamDefault())
-                    defaults["${spec.key}.a"] = ParamChannel.constant(spec.defaultA.safeParamDefault())
-                    defaults[spec.key] = ParamChannel.constant(spec.defaultR.safeParamDefault())
-                }
-
-                is ParamSpec.QuaternionParam,
-                is ParamSpec.SplineVerticesParam,
-                -> {
-                    Unit
-                }
-            }
-        }
+        val schema = pluginRegistry.byId(node.schemaId) ?: return
+        val defaults = pluginRegistry.defaultParamsFor(node.schemaId)
         if (defaults.isEmpty()) return
-        updateNodeParams(effective, nodeId, defaults)
+        transientMutationManager.clearTarget(nodeId)
+        val schemaKeys = schema.params.map { it.key }
+        mutateGraph(effective) { g ->
+            val current = g.nodes[nodeId] ?: return@mutateGraph g
+            // Every schema-owned key (base or component suffix) is replaced by its
+            // default; foreign keys (custom knobs) survive the reset untouched.
+            val foreign =
+                current.params.filterKeys { key ->
+                    schemaKeys.none { base -> key == base || key.startsWith("$base.") }
+                }
+            g.copy(nodes = g.nodes.put(nodeId, current.copy(params = (foreign + defaults).toPersistentMap())))
+        }
     }
-
-    /** Non-finite schema defaults must never leak NaN/Infinity into committed params. */
-    private fun Float.safeParamDefault(): Float = if (isFinite()) this else 0f
 
     /**
      * Toggle a keyframe on [paramKey] at [timeUs]: removes the nearest keyframe
@@ -407,7 +435,9 @@ class NodeGraphCoordinator(
         nodeId: String,
         delta: Int,
     ) {
-        mutateGraph(effective) { graph -> NodeGraphTopologyHelper.reorderEffectInChain(graph, nodeId, delta) }
+        mutateGraph(effective) { graph ->
+            NodeGraphTopologyHelper.reorderEffectInChain(graph, nodeId, delta, pluginRegistry)
+        }
     }
 
     /**
@@ -430,6 +460,7 @@ class NodeGraphCoordinator(
                 newNodeId = id,
                 anchorNodeId = anchorNodeId,
                 densityPx = densityPx,
+                registry = pluginRegistry,
             )
         return id
     }
@@ -531,6 +562,63 @@ class NodeGraphCoordinator(
     companion object {
         /** Keyframe toggle snap tolerance (±1 frame @ 60fps). */
         const val KEYFRAME_SNAP_TOLERANCE_US: Long = 16_667L
+
+        /**
+         * Pure merge used by [updateNodeParamsPreservingAutomation] and the GLSL
+         * sandbox commit: static values update in place while existing curve and
+         * expression automation survive. Non-finite incoming channels are dropped,
+         * [removeKeys] are pruned first, and a non-empty curve upserts a keyframe at
+         * [playheadUs] unless the commit is a Vec2 Y-only edit.
+         */
+        fun mergeParamsPreservingAutomation(
+            currentParams: PersistentMap<String, ParamChannel>,
+            params: Map<String, ParamChannel>,
+            playheadUs: Long? = null,
+            removeKeys: Set<String> = emptySet(),
+        ): PersistentMap<String, ParamChannel> {
+            var merged = currentParams
+            removeKeys.forEach { merged = merged.remove(it) }
+            for ((key, incoming) in params) {
+                if (!incoming.value.isFinite() || !incoming.valueY.isFinite()) continue
+                val existing = merged[key]
+                val preservesAutomation =
+                    existing != null &&
+                        (existing.curve != null || existing.expression != null) &&
+                        incoming.curve == null &&
+                        incoming.expression == null
+                if (!preservesAutomation) {
+                    merged = merged.put(key, incoming)
+                    continue
+                }
+                var curve = existing.curve
+                if (curve != null && !curve.isEmpty) {
+                    val yOnlyEdit =
+                        incoming.valueY != existing.valueY &&
+                            abs(incoming.value - existing.value) <= 1e-6f
+                    if (!yOnlyEdit && playheadUs != null && playheadUs >= 0L) {
+                        val nearIndex =
+                            curve.keyframes.indexOfFirst {
+                                abs(it.timeUs - playheadUs) <= KEYFRAME_SNAP_TOLERANCE_US
+                            }
+                        val keyframes =
+                            if (nearIndex >= 0) {
+                                curve.keyframes.toMutableList().also {
+                                    it[nearIndex] = it[nearIndex].copy(value = incoming.value)
+                                }
+                            } else {
+                                (curve.keyframes + Keyframe(playheadUs, incoming.value)).sortedBy { it.timeUs }
+                            }
+                        curve = curve.copy(keyframes = keyframes)
+                    }
+                }
+                merged =
+                    merged.put(
+                        key,
+                        existing.copy(value = incoming.value, valueY = incoming.valueY, curve = curve),
+                    )
+            }
+            return merged
+        }
 
         /** Stage3D camera channels owned by [resetStage3dCameraOnly]. */
         private val CAMERA_CHANNEL_KEYS: Set<String> = setOf("orbitYaw", "orbitPitch", "dolly", "fov")

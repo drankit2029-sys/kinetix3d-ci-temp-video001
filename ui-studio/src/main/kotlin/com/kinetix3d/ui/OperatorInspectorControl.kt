@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.Color4f
 import com.kinetix3d.model.GraphNode
-import com.kinetix3d.model.KinetixOperatorCatalog
 import com.kinetix3d.model.KinetixOperatorSchema
 import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.ParamChannel
@@ -81,6 +80,7 @@ internal fun InspectorControl(
     onToggleKeyframe: (String, String, Float) -> Unit,
     onColorPickRequest: (Color4f, (Color4f) -> Unit, (Color4f) -> Unit) -> Unit,
     onTextInputOrModalActiveChange: (Boolean) -> Unit,
+    onCancelPreviewOverrides: () -> Unit = {},
 ) {
     when (control) {
         is InspectorControlSpec.SliderControl -> {
@@ -95,8 +95,19 @@ internal fun InspectorControl(
                 max = control.max,
                 currentValue = current,
                 isInt = false,
-                keyframeTint = keyframeTint(node, control.key, playheadUsProvider),
-                showKeyframe = true,
+                showKeyframe = false,
+                keyframeSlot = {
+                    KeyframeDiamondButton(
+                        node = node,
+                        paramKey = control.key,
+                        label = control.label,
+                        playheadUsProvider = playheadUsProvider,
+                        onToggleKeyframe = { onToggleKeyframe(node.nodeId, control.key, current) },
+                    )
+                },
+                defaultValue = spec?.let { OperatorInspectorModel.defaultValue(it) } ?: control.default,
+                formatValue = { OperatorInspectorModel.formatParamValue(it, control.unit) },
+                onCancel = onCancelPreviewOverrides,
                 onPreview = { v ->
                     onPreviewOverrides(mapOf(OverrideKey(node.nodeId, control.key) to v))
                 },
@@ -130,8 +141,19 @@ internal fun InspectorControl(
                 max = control.max.toFloat(),
                 currentValue = current,
                 isInt = true,
-                keyframeTint = keyframeTint(node, control.key, playheadUsProvider),
-                showKeyframe = true,
+                showKeyframe = false,
+                keyframeSlot = {
+                    KeyframeDiamondButton(
+                        node = node,
+                        paramKey = control.key,
+                        label = control.label,
+                        playheadUsProvider = playheadUsProvider,
+                        onToggleKeyframe = { onToggleKeyframe(node.nodeId, control.key, current) },
+                    )
+                },
+                defaultValue = control.default.toFloat(),
+                formatValue = { OperatorInspectorModel.formatParamValue(it, null, isInt = true) },
+                onCancel = onCancelPreviewOverrides,
                 onPreview = { v ->
                     onPreviewOverrides(mapOf(OverrideKey(node.nodeId, control.key) to v.roundToInt().toFloat()))
                 },
@@ -351,8 +373,9 @@ internal fun InspectorControl(
 
         is InspectorControlSpec.Vec2Control -> {
             val channel = node.params[control.key]
+            val splitY = node.params["${control.key}.y"]
             val x = channel?.value ?: control.defaultX
-            val y = channel?.valueY ?: control.defaultY
+            val y = splitY?.value ?: channel?.valueY ?: control.defaultY
             Column(verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap)) {
                 Text(
                     text = control.label,
@@ -374,8 +397,10 @@ internal fun InspectorControl(
                         max = maxOf(control.defaultX, x) + 1f,
                         currentValue = x,
                         isInt = false,
-                        keyframeTint = KEYFRAME_TINT_NONE,
                         showKeyframe = false,
+                        defaultValue = control.defaultX,
+                        formatValue = { OperatorInspectorModel.formatParamValue(it, control.unit) },
+                        onCancel = onCancelPreviewOverrides,
                         onPreview = { v -> onPreviewOverrides(mapOf(OverrideKey(node.nodeId, control.key) to v)) },
                         onCommit = { v ->
                             onCommitChannels(node.nodeId, mapOf(control.key to ParamChannel.constant(v, y)))
@@ -398,18 +423,37 @@ internal fun InspectorControl(
                         max = maxOf(control.defaultY, y) + 1f,
                         currentValue = y,
                         isInt = false,
-                        keyframeTint = KEYFRAME_TINT_NONE,
                         showKeyframe = false,
+                        defaultValue = control.defaultY,
+                        formatValue = { OperatorInspectorModel.formatParamValue(it, control.unit) },
+                        onCancel = onCancelPreviewOverrides,
                         onPreview = { v ->
                             onPreviewOverrides(mapOf(OverrideKey(node.nodeId, "${control.key}.y") to v))
                         },
                         onCommit = { v ->
-                            onCommitChannels(node.nodeId, mapOf(control.key to ParamChannel.constant(x, v)))
+                            onCommitChannels(
+                                node.nodeId,
+                                if (splitY != null) {
+                                    mapOf(
+                                        control.key to ParamChannel.constant(x, v),
+                                        "${control.key}.y" to ParamChannel.constant(v),
+                                    )
+                                } else {
+                                    mapOf(control.key to ParamChannel.constant(x, v))
+                                },
+                            )
                         },
                         onReset = {
                             onCommitChannels(
                                 node.nodeId,
-                                mapOf(control.key to ParamChannel.constant(x, control.defaultY)),
+                                if (splitY != null) {
+                                    mapOf(
+                                        control.key to ParamChannel.constant(x, control.defaultY),
+                                        "${control.key}.y" to ParamChannel.constant(control.defaultY),
+                                    )
+                                } else {
+                                    mapOf(control.key to ParamChannel.constant(x, control.defaultY))
+                                },
                             )
                         },
                         onToggleKeyframe = {},
@@ -421,8 +465,9 @@ internal fun InspectorControl(
 
         is InspectorControlSpec.Vec3Control -> {
             val channel = node.params[control.key]
+            val splitY = node.params["${control.key}.y"]
             val x = channel?.value ?: control.defaultX
-            val y = channel?.valueY ?: control.defaultY
+            val y = splitY?.value ?: channel?.valueY ?: control.defaultY
             val z = node.params["${control.key}.z"]?.value ?: control.defaultZ
             Column(verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap)) {
                 Text(
@@ -442,9 +487,11 @@ internal fun InspectorControl(
                         label = "${control.label}.x",
                         value = x,
                         unit = control.unit,
+                        defaultValue = control.defaultX,
                         onPreviewOverrides = onPreviewOverrides,
                         onCommitChannels = onCommitChannels,
                         channelsFor = { v -> mapOf(control.key to ParamChannel.constant(v, y)) },
+                        onCancel = onCancelPreviewOverrides,
                         onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
                     )
                     VecComponentSlider(
@@ -454,9 +501,20 @@ internal fun InspectorControl(
                         value = y,
                         unit = control.unit,
                         overrideKey = "${control.key}.y",
+                        defaultValue = control.defaultY,
                         onPreviewOverrides = onPreviewOverrides,
                         onCommitChannels = onCommitChannels,
-                        channelsFor = { v -> mapOf(control.key to ParamChannel.constant(x, v)) },
+                        channelsFor = { v ->
+                            if (splitY != null) {
+                                mapOf(
+                                    control.key to ParamChannel.constant(x, v),
+                                    "${control.key}.y" to ParamChannel.constant(v),
+                                )
+                            } else {
+                                mapOf(control.key to ParamChannel.constant(x, v))
+                            }
+                        },
+                        onCancel = onCancelPreviewOverrides,
                         onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
                     )
                     VecComponentSlider(
@@ -466,9 +524,11 @@ internal fun InspectorControl(
                         value = z,
                         unit = control.unit,
                         overrideKey = "${control.key}.z",
+                        defaultValue = control.defaultZ,
                         onPreviewOverrides = onPreviewOverrides,
                         onCommitChannels = onCommitChannels,
                         channelsFor = { v -> mapOf("${control.key}.z" to ParamChannel.constant(v)) },
+                        onCancel = onCancelPreviewOverrides,
                         onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
                     )
                 }
@@ -497,9 +557,11 @@ internal fun InspectorControl(
                             value = v,
                             unit = UnitType.DEGREES,
                             overrideKey = "${control.key}.$axis",
+                            defaultValue = 0f,
                             onPreviewOverrides = onPreviewOverrides,
                             onCommitChannels = onCommitChannels,
                             channelsFor = { nv -> mapOf("${control.key}.$axis" to ParamChannel.constant(nv)) },
+                            onCancel = onCancelPreviewOverrides,
                             onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
                         )
                     }
