@@ -157,7 +157,11 @@ internal fun resolvePenSeedShape(
     polygons: Map<String, com.kinetix3d.model.PolygonShape>,
 ): com.kinetix3d.model.PolygonShape? {
     val polygonNode =
-        clip?.nodeGraph?.nodes?.values?.firstOrNull { it.schemaId == "kinetix.polygon" } ?: return null
+        clip
+            ?.nodeGraph
+            ?.nodes
+            ?.values
+            ?.firstOrNull { it.schemaId == "kinetix.polygon" } ?: return null
     val targetId =
         (polygonNode.inputs["targetPolygonId"] as? com.kinetix3d.model.NodeInput.Literal)?.value ?: return null
     return polygons[targetId]
