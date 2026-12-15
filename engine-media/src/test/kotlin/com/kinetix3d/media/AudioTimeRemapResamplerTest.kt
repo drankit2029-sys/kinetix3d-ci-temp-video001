@@ -220,6 +220,7 @@ class AudioTimeRemapResamplerTest {
         val curve = KeyframeCurve(listOf(Keyframe(0L, 0.5f), Keyframe(1_000_000L, 2f)))
         val remap = TimeRemapSpec.VelocityBezierCurve(curve)
         val integrator = SpeedRampIntegrator.fromCurve(curve)
+
         fun expectedRate(playheadUs: Long): Double {
             val deltaUs = 20_000L
             val fromUs = (playheadUs - deltaUs).coerceAtLeast(0L)
@@ -228,6 +229,7 @@ class AudioTimeRemapResamplerTest {
             val toSource = integrator.mapProgressToSource(toUs.toFloat() / 1_000_000f).toDouble()
             return (toSource - fromSource) * 1_000_000.0 / (toUs - fromUs).toDouble()
         }
+
         fun rateAt(playheadUs: Long): Double =
             AudioTimeRemapEvaluator.instantaneousRateAt(
                 timelineInUs = 0L,

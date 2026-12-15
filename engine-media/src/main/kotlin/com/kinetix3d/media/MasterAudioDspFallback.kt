@@ -232,14 +232,13 @@ object MasterAudioDspFallback {
                 val envDb = 20f * log10(compState[0].coerceAtLeast(1e-6f))
                 val overDb = envDb - safeThreshold
                 val grDb =
-                    when {
-                        overDb <= -kneeDb / 2f -> 0f
-                        overDb < kneeDb / 2f -> {
-                            val x = overDb + kneeDb / 2f
-                            (1f / safeRatio.coerceAtLeast(1f) - 1f) * x * x / (2f * kneeDb)
-                        }
-
-                        else -> overDb / safeRatio.coerceAtLeast(1f) - overDb
+                    if (overDb <= -kneeDb / 2f) {
+                        0f
+                    } else if (overDb < kneeDb / 2f) {
+                        val x = overDb + kneeDb / 2f
+                        (1f / safeRatio.coerceAtLeast(1f) - 1f) * x * x / (2f * kneeDb)
+                    } else {
+                        overDb / safeRatio.coerceAtLeast(1f) - overDb
                     }
                 val target = grDb.coerceAtMost(0f)
                 compState[1] = coeff * compState[1] + (1f - coeff) * target

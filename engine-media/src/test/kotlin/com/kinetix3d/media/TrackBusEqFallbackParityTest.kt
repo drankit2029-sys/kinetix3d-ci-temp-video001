@@ -34,7 +34,12 @@ class TrackBusEqFallbackParityTest {
         }
     }
 
-    private fun shelf(rate: Float, freq: Float, gainDb: Float, high: Boolean): RbjBiquad {
+    private fun shelf(
+        rate: Float,
+        freq: Float,
+        gainDb: Float,
+        high: Boolean,
+    ): RbjBiquad {
         val a = 10f.pow(gainDb / 40f)
         val w0 = 2f * PI.toFloat() * freq / rate
         val cosW = cos(w0)
@@ -78,20 +83,12 @@ class TrackBusEqFallbackParityTest {
         return out
     }
 
-    private fun rms(samples: FloatArray): Float {
-        var sum = 0.0
-        for (s in samples) sum += s.toDouble() * s
-        return sqrt(sum / samples.size).toFloat()
-    }
+    private fun rms(samples: FloatArray): Float = sqrt(samples.sumOf { it.toDouble() * it } / samples.size).toFloat()
 
     private fun maxDiff(
         a: FloatArray,
         b: FloatArray,
-    ): Float {
-        var diff = 0f
-        for (i in a.indices) diff = maxOf(diff, abs(a[i] - b[i]))
-        return diff
-    }
+    ): Float = a.indices.maxOfOrNull { abs(a[it] - b[it]) } ?: 0f
 
     @Test
     fun `flat EQ is bit exact identity and leaves state zero`() {
@@ -166,12 +163,8 @@ class TrackBusEqFallbackParityTest {
         val original = samples.copyOf()
         MasterAudioDspFallback.applyEq(samples, 100, 6f, 0f, 0f, 48_000f, 2, FloatArray(12))
         var prefixChanged = false
-        for (i in 0 until 200) {
-            if (samples[i] != original[i]) prefixChanged = true
-        }
-        for (i in 200 until samples.size) {
-            assertEquals(original[i], samples[i], "tail sample $i must be untouched")
-        }
+        for (i in 0 until 200) if (samples[i] != original[i]) prefixChanged = true
+        for (i in 200 until samples.size) assertEquals(original[i], samples[i], "tail sample $i must be untouched")
         assertTrue(prefixChanged, "processed prefix must change")
     }
 
@@ -263,9 +256,18 @@ class TrackBusEqFallbackParityTest {
         MasterAudioDspFallback.processMasterBlock(
             master,
             frames,
-            Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN,
+            Float.NaN,
+            Float.NaN,
+            Float.NaN,
+            Float.NaN,
+            Float.NaN,
             true,
-            Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN,
+            Float.NaN,
+            Float.NaN,
+            Float.NaN,
+            Float.NaN,
+            Float.NaN,
+            Float.NaN,
             masterEqState,
             compState,
         )

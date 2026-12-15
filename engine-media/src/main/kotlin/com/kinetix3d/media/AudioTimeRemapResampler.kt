@@ -60,9 +60,7 @@ object AudioTimeRemapEvaluator {
             when (val remap = timeRemap) {
                 is TimeRemapSpec.ConstantRate -> {
                     val safeRate = if (remap.rate.isFinite() && remap.rate > 0f) remap.rate.toDouble() else 1.0
-                    ((playheadUs - timelineInUs).coerceAtLeast(0L) * safeRate)
-                        .toLong()
-                        .coerceIn(0L, sourceSpanUs)
+                    ((playheadUs - timelineInUs).coerceAtLeast(0L) * safeRate).toLong().coerceIn(0L, sourceSpanUs)
                 }
 
                 is TimeRemapSpec.VelocityBezierCurve -> {
@@ -166,7 +164,6 @@ class AudioTimeRemapResampler(
         const val DEFAULT_CAPACITY_FRAMES: Int = 49_152
         const val MIN_RATE: Double = 0.05
         const val MAX_RATE: Double = 16.0
-
         private const val CHANNELS = 2
         private const val RATE_EVAL_FRAMES = 64
     }
@@ -201,14 +198,13 @@ class AudioTimeRemapResampler(
      * Appends [frameCount] interleaved stereo frames from [src], clamping
      * non-finite samples to 0f and copying only what fits. Returns frames pushed.
      */
-    fun pushStereoFrames(src: FloatArray, srcOffsetFloats: Int = 0, frameCount: Int): Int {
+    fun pushStereoFrames(
+        src: FloatArray,
+        srcOffsetFloats: Int = 0,
+        frameCount: Int,
+    ): Int {
         val offset = srcOffsetFloats.coerceIn(0, src.size)
-        val frames =
-            minOf(
-                frameCount.coerceAtLeast(0),
-                freeInputFrames(),
-                (src.size - offset) / CHANNELS,
-            )
+        val frames = minOf(frameCount.coerceAtLeast(0), freeInputFrames(), (src.size - offset) / CHANNELS)
         var write = (headFrame + bufferedFrames) % capacity
         var read = offset
         repeat(frames) {
@@ -226,7 +222,10 @@ class AudioTimeRemapResampler(
      * Reverses stereo frame pairs (L,R) in place inside [src] - never swapping
      * L with R - then pushes them into the ring.
      */
-    fun pushReversedChunk(src: FloatArray, frameCount: Int): Int {
+    fun pushReversedChunk(
+        src: FloatArray,
+        frameCount: Int,
+    ): Int {
         val frames = frameCount.coerceAtLeast(0).coerceAtMost(src.size / CHANNELS)
         var low = 0
         var high = frames - 1
@@ -244,7 +243,10 @@ class AudioTimeRemapResampler(
     }
 
     /** Upper bound of input frames needed to produce [outFrames] at [maxRate]. */
-    fun sourceFramesNeeded(outFrames: Int, maxRate: Double): Int {
+    fun sourceFramesNeeded(
+        outFrames: Int,
+        maxRate: Double,
+    ): Int {
         val safeRate = sanitizeRate(maxRate)
         val lookahead = if (quality == ResampleQuality.CUBIC) 3 else 2
         return ceil(outFrames.coerceAtLeast(0) * safeRate).toInt() + lookahead
@@ -264,8 +266,7 @@ class AudioTimeRemapResampler(
         val safeRate = sanitizeRate(rate)
         val offset = dstOffsetFloats.coerceIn(0, dst.size)
         val maxFrames = minOf(maxOutFrames.coerceAtLeast(0), (dst.size - offset) / CHANNELS)
-        val cubic = quality == ResampleQuality.CUBIC
-        val lookahead = if (cubic) 2 else 1
+        val lookahead = if (quality == ResampleQuality.CUBIC) 2 else 1
         var written = 0
         while (written < maxFrames) {
             while (fracPos >= 1.0 && bufferedFrames > 0) {
@@ -281,7 +282,7 @@ class AudioTimeRemapResampler(
             val r1 = buf[i1 * CHANNELS + 1]
             val l2 = buf[i2 * CHANNELS]
             val r2 = buf[i2 * CHANNELS + 1]
-            if (cubic) {
+            if (quality == ResampleQuality.CUBIC) {
                 val l3 = buf[i3 * CHANNELS]
                 val r3 = buf[i3 * CHANNELS + 1]
                 val t = fracPos
