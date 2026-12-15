@@ -56,7 +56,7 @@ object DiagnosticPiiRedactor {
 
     private val QUERY_SECRET =
         Regex(
-            """([?&](?:token|access_token|api_key|apikey|key|secret|password|passwd|pwd|""" +
+            """(?<![A-Za-z0-9_])((?:token|access_token|api_key|apikey|key|secret|password|passwd|pwd|""" +
                 """sig|signature|auth|session|code)=)[^&#\s]+""",
             RegexOption.IGNORE_CASE,
         )

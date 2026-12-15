@@ -257,12 +257,15 @@ class Task018OpsSecurityHardeningTest {
     fun piiRedactorScrubsAuthSchemesAndQuerySecrets() {
         val input =
             "authorization: bearer abc123.def; BASIC dXNlcjpwYXNz; " +
-                "GET /v1?token=supersecret&api_key=deadbeef&keep=ok"
+                "GET /v1?token=supersecret&api_key=deadbeef&keep=ok token=spacedsecret"
         val redacted = DiagnosticPiiRedactor.redact(input)
         assertFalse(redacted.contains("abc123.def"))
         assertFalse(redacted.contains("dXNlcjpwYXNz"))
         assertFalse(redacted.contains("supersecret"))
         assertFalse(redacted.contains("deadbeef"))
+        assertFalse(redacted.contains("spacedsecret"))
+        assertTrue(redacted.contains("?token=<REDACTED_TOKEN>"))
+        assertTrue(redacted.contains("&api_key=<REDACTED_TOKEN>"))
         assertTrue(redacted.contains("token=<REDACTED_TOKEN>"))
         assertTrue(redacted.contains("keep=ok"))
     }
