@@ -5,6 +5,7 @@ import android.opengl.GLES30
 import com.kinetix3d.evaluator.ArcLengthTable
 import com.kinetix3d.evaluator.FollowPathEvaluator
 import com.kinetix3d.evaluator.PolygonEvaluator
+import com.kinetix3d.model.PolygonShape
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -67,12 +68,18 @@ class CurveDeformKernel {
         height: Int,
         sourceTextureId: Int = 0,
         outputFramebuffer: Int = 0,
+        tileOffsetX: Float = 0f,
+        tileOffsetY: Float = 0f,
+        tileScaleX: Float = 1f,
+        tileScaleY: Float = 1f,
     ) {
         if (!ensureCreated()) return
         ensureLut(table, polygonVersion)
 
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, outputFramebuffer)
         GLES20.glViewport(0, 0, width, height)
+        GLES30.glClearColor(0f, 0f, 0f, 0f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
         GLES20.glUseProgram(program)
 
         val uArcLut = GLES20.glGetUniformLocation(program, "uArcLut")
@@ -80,6 +87,8 @@ class CurveDeformKernel {
         val uDeformStrength = GLES20.glGetUniformLocation(program, "uDeformStrength")
         val uViewport = GLES20.glGetUniformLocation(program, "uViewport")
         val uSource = GLES20.glGetUniformLocation(program, "uSource")
+        val uTileOffset = GLES20.glGetUniformLocation(program, "uTileOffset")
+        val uTileScale = GLES20.glGetUniformLocation(program, "uTileScale")
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, if (cpuFallback) 0 else lutTexture)
@@ -87,6 +96,12 @@ class CurveDeformKernel {
         GLES20.glUniform1i(uLutSamples, lutSamples)
         GLES20.glUniform1f(uDeformStrength, if (cpuFallback) 0f else deformStrength)
         GLES20.glUniform2f(uViewport, width.toFloat(), height.toFloat())
+        GLES20.glUniform2f(uTileOffset, tileOffsetX, tileOffsetY)
+        GLES20.glUniform2f(
+            uTileScale,
+            if (tileScaleX > 0f) tileScaleX else 1f,
+            if (tileScaleY > 0f) tileScaleY else 1f,
+        )
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, sourceTextureId)
@@ -311,6 +326,72 @@ class CurveDeformKernel {
     companion object {
         const val GRID = 64
         const val LUT_SAMPLES = 512
+
+        /**
+         * Deterministic 64-bit FNV-1a + SplitMix64 hash over every field that affects the
+         * curve-deform LUT: polygonId, closed, and each vertex's position, Bezier handles and
+         * corner radius. Any vertex/handle drag therefore invalidates [ensureLut].
+         */
+        fun computePolygonVersion(shape: PolygonShape): Long {
+            var h = -3750763034362895579L // FNV-1a 64-bit offset basis (0xcbf29ce484222325)
+
+            fun mix(v: Long) {
+                h = (h xor v) * 1099511628211L
+            }
+
+            fun mixFloat(f: Float) {
+                val bits = if (f == 0f) 0 else f.toBits() // canonicalize -0.0f == +0.0f and canonical NaN
+                mix(bits.toLong() and 0xFFFF_FFFFL)
+            }
+
+            mix(shape.polygonId.length.toLong())
+            for (i in shape.polygonId.indices) mix(shape.polygonId[i].code.toLong())
+            mix(if (shape.closed) 1L else 0L)
+            mix(shape.vertices.size.toLong())
+            for (v in shape.vertices) {
+                mixFloat(v.x)
+                mixFloat(v.y)
+                mixFloat(v.inX)
+                mixFloat(v.inY)
+                mixFloat(v.outX)
+                mixFloat(v.outY)
+                mixFloat(v.cornerRadius)
+            }
+            h = h xor (h ushr 33)
+            h *= -49064778989728563L
+            h = h xor (h ushr 33)
+            return if (h == Long.MIN_VALUE) h xor 1L else h
+        }
+
+        /** Composition-space point to tile-local clip space, mirroring CURVE_DEFORM_VERT. */
+        fun projectToTileClip(
+            compX: Float,
+            compY: Float,
+            tileOffsetX: Float = 0f,
+            tileOffsetY: Float = 0f,
+            tileScaleX: Float = 1f,
+            tileScaleY: Float = 1f,
+        ): Pair<Float, Float> {
+            val sx = if (tileScaleX > 1e-5f) tileScaleX else 1f
+            val sy = if (tileScaleY > 1e-5f) tileScaleY else 1f
+            val tileX = (compX - tileOffsetX) / sx
+            val tileY = (compY - tileOffsetY) / sy
+            return Pair(tileX * 2f - 1f, tileY * 2f - 1f)
+        }
+
+        /** Composition-space UV to tile-local UV, mirroring the CURVE_DEFORM_VERT vUv mapping. */
+        fun mapCompUvToTileUv(
+            compU: Float,
+            compV: Float,
+            tileOffsetX: Float = 0f,
+            tileOffsetY: Float = 0f,
+            tileScaleX: Float = 1f,
+            tileScaleY: Float = 1f,
+        ): Pair<Float, Float> {
+            val sx = if (tileScaleX > 1e-5f) tileScaleX else 1f
+            val sy = if (tileScaleY > 1e-5f) tileScaleY else 1f
+            return Pair((compU - tileOffsetX) / sx, (compV - tileOffsetY) / sy)
+        }
 
         /**
          * Builds a 512x3 RGBA32F LUT (row 0=pos, row 1=tangent, row 2=normal).
