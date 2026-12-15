@@ -399,6 +399,7 @@ fun DualModeGraphEditor(
                     onSpringChanged = { onEasingChanged(it) },
                     onSpringCommit = { seg -> onSegmentEasingCommit(selectedSegmentIndex, seg) },
                     haptics = haptics,
+                    enabled = effectiveCanMutate,
                 )
             }
         }
@@ -619,6 +620,13 @@ private fun GraphTimeRuler(
 
 private enum class GraphDragTarget { NONE, KEYFRAME, OUT_HANDLE, IN_HANDLE }
 
+/** Plotted Y value of [k]: velocity (dv/dt) in VELOCITY mode, else the authored value. */
+private fun keyframePlotY(
+    curve: KeyframeCurve<Float>,
+    k: Keyframe<Float>,
+    mode: GraphEditorMode,
+): Float = if (mode == GraphEditorMode.VELOCITY) GraphEditorMath.sampleVelocityCurve(curve, k.timeUs) else k.value
+
 @Composable
 private fun GraphCanvas(
     modifier: Modifier,
@@ -711,7 +719,6 @@ private fun GraphCanvas(
                             fun timeForX(x: Float): Long = ((x / w).coerceIn(0f, 1f) * duration).toLong()
                             when (event.type) {
                                 PointerEventType.Press -> {
-                                    change.consume()
                                     pendingCurve = null
                                     drag.target = GraphDragTarget.NONE
                                     if (!currentCanMutate) continue
@@ -734,9 +741,9 @@ private fun GraphCanvas(
                                         val k0 = liveCurve.keyframes[segIdx]
                                         val k1 = liveCurve.keyframes[segIdx + 1]
                                         val x0 = xForTime(k0.timeUs)
-                                        val y0 = valueToYLocal(k0.value, h, yMin, yMax)
+                                        val y0 = valueToYLocal(keyframePlotY(liveCurve, k0, currentMode), h, yMin, yMax)
                                         val x1 = xForTime(k1.timeUs)
-                                        val y1 = valueToYLocal(k1.value, h, yMin, yMax)
+                                        val y1 = valueToYLocal(keyframePlotY(liveCurve, k1, currentMode), h, yMin, yMax)
                                         val handles = GraphEditorMath.computeBezierHandles(x0, y0, x1, y1, segEasing, h)
                                         val outPos =
                                             androidx.compose.ui.geometry
@@ -782,7 +789,8 @@ private fun GraphCanvas(
                                         var bestDist = hitRadiusPx
                                         liveCurve.keyframes.forEachIndexed { idx, k ->
                                             val px = xForTime(k.timeUs)
-                                            val py = valueToYLocal(k.value, h, yMin, yMax)
+                                            val py =
+                                                valueToYLocal(keyframePlotY(liveCurve, k, currentMode), h, yMin, yMax)
                                             val d =
                                                 kotlin.math
                                                     .hypot(
@@ -813,6 +821,7 @@ private fun GraphCanvas(
                                             currentOnSelectSegment(seg)
                                         }
                                     }
+                                    if (drag.target != GraphDragTarget.NONE) change.consume()
                                 }
 
                                 PointerEventType.Move -> {
@@ -834,9 +843,21 @@ private fun GraphCanvas(
                                                             1,
                                                     ]
                                                 val x0 = xForTime(k0.timeUs)
-                                                val y0 = valueToYLocal(k0.value, h, yMin, yMax)
+                                                val y0 =
+                                                    valueToYLocal(
+                                                        keyframePlotY(liveCurve, k0, currentMode),
+                                                        h,
+                                                        yMin,
+                                                        yMax,
+                                                    )
                                                 val x1 = xForTime(k1.timeUs)
-                                                val y1 = valueToYLocal(k1.value, h, yMin, yMax)
+                                                val y1 =
+                                                    valueToYLocal(
+                                                        keyframePlotY(liveCurve, k1, currentMode),
+                                                        h,
+                                                        yMin,
+                                                        yMax,
+                                                    )
                                                 val (updatedBezier, snapped) =
                                                     GraphEditorMath.bezierFromHandleDrag(
                                                         x0,
@@ -865,7 +886,13 @@ private fun GraphCanvas(
                                             val idx = drag.keyIndex
                                             if (idx in liveCurve.keyframes.indices) {
                                                 val newTime = timeForX(change.position.x)
-                                                val newValue = yToValueLocal(change.position.y, h, yMin, yMax)
+                                                val newValue =
+                                                    if (currentMode == GraphEditorMode.VELOCITY) {
+                                                        // Velocity pixels are dv/dt, never Keyframe.value.
+                                                        liveCurve.keyframes[idx].value
+                                                    } else {
+                                                        yToValueLocal(change.position.y, h, yMin, yMax)
+                                                    }
                                                 val updatedCurve =
                                                     GraphEditorMath.retimeAndSetKeyframe(
                                                         liveCurve,
@@ -884,7 +911,7 @@ private fun GraphCanvas(
                                 }
 
                                 PointerEventType.Release -> {
-                                    change.consume()
+                                    if (drag.target != GraphDragTarget.NONE || pendingCurve != null) change.consume()
                                     val src =
                                         if (drag.target == GraphDragTarget.OUT_HANDLE ||
                                             drag.target == GraphDragTarget.IN_HANDLE
@@ -918,7 +945,7 @@ private fun GraphCanvas(
         }
         // Y tick labels drawn as small rects fallback (text in overlays handled by parent); draw tick lines
         val keys = curve.keyframes
-        if (keys.size >= 2) {
+        if (keys.isNotEmpty()) {
             val duration = clipDurationUs.coerceAtLeast(1L)
 
             fun xFor(t: Long): Float = (t.toFloat() / duration) * w
@@ -960,9 +987,9 @@ private fun GraphCanvas(
                     val k0 = keys[seg]
                     val k1 = keys[seg + 1]
                     val x0 = xFor(k0.timeUs)
-                    val y0 = yFor(k0.value)
+                    val y0 = yFor(keyframePlotY(curve, k0, mode))
                     val x1 = xFor(k1.timeUs)
-                    val y1 = yFor(k1.value)
+                    val y1 = yFor(keyframePlotY(curve, k1, mode))
                     val handles = GraphEditorMath.computeBezierHandles(x0, y0, x1, y1, e, h)
                     drawLine(
                         graphColors.accentPrimary.copy(alpha = 0.5f),
@@ -995,10 +1022,20 @@ private fun GraphCanvas(
                     }
                 }
             }
+            if (keys.size == 1) {
+                // single keyframe: constant-value guide so the curve stays on screen
+                val onlyY = yFor(keyframePlotY(curve, keys[0], mode))
+                drawLine(
+                    graphColors.accentPrimary.copy(alpha = 0.55f),
+                    Offset(0f, onlyY),
+                    Offset(w, onlyY),
+                    strokeWidth = 1.8.dp.toPx(),
+                )
+            }
             // diamonds
             keys.forEachIndexed { i, k ->
                 val px = xFor(k.timeUs)
-                val py = yFor(k.value)
+                val py = yFor(keyframePlotY(curve, k, mode))
                 val r = 5.dp.toPx()
                 val diamond = Path()
                 diamond.moveTo(px, py - r)
@@ -1032,11 +1069,12 @@ private fun GraphCanvas(
 }
 
 @Composable
-private fun SpringXyPad(
+internal fun SpringXyPad(
     easing: Easing.Spring,
     onSpringChanged: (Easing.Spring) -> Unit,
     onSpringCommit: (Easing.Spring) -> Unit = onSpringChanged,
     haptics: HapticsAndInputApiManager,
+    enabled: Boolean = true,
 ) {
     val density = LocalDensity.current.density
     // Local preview state: drags update only this (plus the live-preview
@@ -1068,6 +1106,7 @@ private fun SpringXyPad(
     val settleSeconds = GraphEditorMath.settleSeconds(config)
     val currentOnSpringChanged by rememberUpdatedState(onSpringChanged)
     val currentOnSpringCommit by rememberUpdatedState(onSpringCommit)
+    val currentEnabled by rememberUpdatedState(enabled)
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("SPRING XY", color = LocalKinetixColors.current.inkPrimary, style = studioTimecodeStyle())
@@ -1077,15 +1116,20 @@ private fun SpringXyPad(
                     .fillMaxWidth()
                     .height(120.dp)
                     .background(LocalKinetixColors.current.canvas, RoundedCornerShape(StudioShapeTokens.radiusSm))
+                    .testTag("spring_xy_pad")
                     .pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {
                                 val event = awaitPointerEvent()
+                                // Locked track: keep looping (never return) so unlocking re-enables the pad.
+                                if (!currentEnabled) continue
                                 val change = event.changes.firstOrNull() ?: continue
                                 val w = size.width.toFloat()
                                 val h = size.height.toFloat()
                                 if (w <= 0f || h <= 0f) continue
-                                if (event.type == PointerEventType.Press || event.type == PointerEventType.Move) {
+                                if (event.type == PointerEventType.Press ||
+                                    (event.type == PointerEventType.Move && change.pressed)
+                                ) {
                                     change.consume()
                                     val nx = (change.position.x / w).coerceIn(0f, 1f)
                                     val ny = (change.position.y / h).coerceIn(0f, 1f)

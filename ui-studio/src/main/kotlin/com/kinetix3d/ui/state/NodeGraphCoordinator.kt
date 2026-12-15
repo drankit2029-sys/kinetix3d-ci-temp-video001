@@ -17,6 +17,7 @@ import com.kinetix3d.model.KinetixPluginRegistry
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeGraphTopologyHelper
 import com.kinetix3d.model.NodeInput
+import com.kinetix3d.model.NodeSchemaIds
 import com.kinetix3d.model.OperatorSearchIndex
 import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.ParamChannel
@@ -143,9 +144,9 @@ class NodeGraphCoordinator(
     }
 
     /**
-     * Cycle-guarded connect. Returns false without mutating state when the edge
-     * would create a cycle (or the target does not exist), so callers can skip
-     * persistence/undo for rejected wires.
+     * Cycle- and type-guarded connect. Returns false without mutating state when
+     * either endpoint is missing, the sockets are incompatible, or the edge would
+     * create a cycle, so callers can skip persistence/undo for rejected wires.
      */
     fun connect(
         effective: NodeGraph,
@@ -154,7 +155,19 @@ class NodeGraphCoordinator(
         toNodeId: String,
         toSocket: String,
     ): Boolean {
+        if (effective.nodes[fromNodeId] == null) return false
         if (effective.nodes[toNodeId] == null) return false
+        if (!NodeGraphTopologyHelper.areSocketsCompatible(
+                effective,
+                fromNodeId,
+                fromSocket,
+                toNodeId,
+                toSocket,
+                pluginRegistry,
+            )
+        ) {
+            return false
+        }
         if (NodeGraphTopologyHelper.wouldCreateCycle(effective, fromNodeId, toNodeId)) return false
         mutateGraph(effective) { g ->
             val target = g.nodes[toNodeId] ?: return@mutateGraph g
@@ -190,6 +203,13 @@ class NodeGraphCoordinator(
         effective: NodeGraph,
         nodeId: String,
     ) {
+        val existing = effective.nodes[nodeId] ?: return
+        // NS-04: IO boundary nodes are immutable - never toggle their bypass.
+        if (nodeId == NodeSchemaIds.GROUP_INPUT || nodeId == NodeSchemaIds.GROUP_OUTPUT ||
+            existing.schemaId == NodeSchemaIds.GROUP_INPUT || existing.schemaId == NodeSchemaIds.GROUP_OUTPUT
+        ) {
+            return
+        }
         mutateGraph(effective) { g ->
             val node = g.nodes[nodeId] ?: return@mutateGraph g
             g.copy(nodes = g.nodes.put(nodeId, node.copy(enabled = !node.enabled)))
