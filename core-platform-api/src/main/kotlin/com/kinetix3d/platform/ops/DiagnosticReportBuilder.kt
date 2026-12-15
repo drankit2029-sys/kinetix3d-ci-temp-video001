@@ -16,6 +16,7 @@ import com.kinetix3d.model.RemoteKillSwitchConfig
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.zip.ZipEntry
@@ -38,8 +39,9 @@ object DiagnosticReportBuilder {
         appVersionName: String,
         appVersionCode: Int,
     ): File {
-        outputFile.parentFile?.mkdirs()
-        val tmp = File(outputFile.parentFile, "${outputFile.name}.tmp")
+        outputFile.absoluteFile.parentFile?.mkdirs()
+        val parent = outputFile.absoluteFile.parentFile
+        val tmp = File.createTempFile("kinetix-${outputFile.name}.", ".tmp", parent)
         var success = false
         try {
             val entries =
@@ -65,7 +67,14 @@ object DiagnosticReportBuilder {
                     zip.close()
                 }
             }
-            if (!tmp.renameTo(outputFile)) {
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    outputFile.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (atomicMoveFailure: IOException) {
                 Files.move(
                     tmp.toPath(),
                     outputFile.toPath(),
