@@ -135,24 +135,29 @@ fun sanitizeBspPresetName(raw: String): String {
     return if (result.isBlank()) "" else result
 }
 
-/** Classifies a window size in dp into one of the seven [WorkspaceFormFactor] buckets. */
+/**
+ * Classifies a window size in dp into one of the seven [WorkspaceFormFactor] buckets.
+ *
+ * TASK-020 §3.4: kept in lockstep with [com.kinetix3d.ui.classifyStudioFormFactor]
+ * for every shared bucket while preserving the tablet-portrait bucket that only
+ * the workspace model has (900x1000 -> TABLET_PORTRAIT).
+ */
 fun classifyWorkspaceFormFactor(
     widthDp: Int,
     heightDp: Int,
 ): WorkspaceFormFactor {
     val width = widthDp.coerceAtLeast(0)
     val height = heightDp.coerceAtLeast(0)
-    if (width >= 1440 && width >= height) return WorkspaceFormFactor.DESKTOP_EXPANDED
-    if (width > height && height < 500) return WorkspaceFormFactor.PHONE_LANDSCAPE
-    if (width > height && width >= 840) return WorkspaceFormFactor.TABLET_LANDSCAPE
+    if (width >= 1440 && height >= 480 && width >= height) return WorkspaceFormFactor.DESKTOP_EXPANDED
+    if (width > height && height < 480 && width >= 480) return WorkspaceFormFactor.PHONE_LANDSCAPE
+    if (width >= 840 && height >= 480 && width > height) return WorkspaceFormFactor.TABLET_LANDSCAPE
     val aspect = maxOf(width, height).toFloat() / minOf(width, height).coerceAtLeast(1)
-    if (width in 600..839 && height >= 500 && aspect <= 1.28f) return WorkspaceFormFactor.FOLDABLE_UNFOLDED
-    if (width > height) {
-        return if (width >= 600) WorkspaceFormFactor.TABLET_LANDSCAPE else WorkspaceFormFactor.PHONE_LANDSCAPE
+    if (width in 600..839 && height >= 480 && (width >= height || aspect <= 1.28f)) {
+        return WorkspaceFormFactor.FOLDABLE_UNFOLDED
     }
     if (width >= 600 && height >= width) return WorkspaceFormFactor.TABLET_PORTRAIT
-    if (width < 400 || height < 520) return WorkspaceFormFactor.COMPACT_PORTRAIT
-    return WorkspaceFormFactor.STANDARD_PORTRAIT
+    if (width in 360..599 && height >= 480) return WorkspaceFormFactor.STANDARD_PORTRAIT
+    return WorkspaceFormFactor.COMPACT_PORTRAIT
 }
 
 /** Number of leaves (visible panes) in this tree. */
@@ -174,6 +179,25 @@ fun WorkspaceBspNode.findLeaf(paneId: String): WorkspaceBspNode.Leaf? =
     when (this) {
         is WorkspaceBspNode.Leaf -> if (this.paneId == paneId) this else null
         is WorkspaceBspNode.Split -> first.findLeaf(paneId) ?: second.findLeaf(paneId)
+    }
+
+/**
+ * True when a [type] pane sits on the bottom edge of this tree. HORIZONTAL splits
+ * place both children on the same bottom edge; VERTICAL splits only keep the
+ * second (lower) child there.
+ */
+fun WorkspaceBspNode.isPaneAtBottomEdge(type: WorkspacePaneType): Boolean =
+    when (this) {
+        is WorkspaceBspNode.Leaf -> {
+            this.type == type
+        }
+
+        is WorkspaceBspNode.Split -> {
+            when (axis) {
+                BspSplitAxis.HORIZONTAL -> first.isPaneAtBottomEdge(type) || second.isPaneAtBottomEdge(type)
+                BspSplitAxis.VERTICAL -> second.isPaneAtBottomEdge(type)
+            }
+        }
     }
 
 /** Finds a split by its stable split id. */
@@ -425,7 +449,10 @@ fun WorkspaceBspNode.collapseSplit(
     keepFirst: Boolean,
 ): WorkspaceBspNode =
     when (this) {
-        is WorkspaceBspNode.Leaf -> this
+        is WorkspaceBspNode.Leaf -> {
+            this
+        }
+
         is WorkspaceBspNode.Split -> {
             if (this.splitId == splitId) {
                 if (keepFirst) first else second

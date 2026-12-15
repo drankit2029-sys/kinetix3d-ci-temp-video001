@@ -481,6 +481,7 @@ internal fun StudioSidePanel(
     onExportWithFlush: ((ExportRequest) -> Unit)? = null,
     timingCardExpandedState: MutableState<Boolean>? = null,
     onGraphChanged: () -> Unit = {},
+    reserveBottomNavInset: Boolean = true,
 ) {
     val timeline = holder.timeline
     val export = holder.export
@@ -686,6 +687,7 @@ internal fun StudioSidePanel(
                         holder = holder,
                         effectiveNodeGraph = effectiveNodeGraph,
                         activeClipProvider = activeClipProvider,
+                        reserveBottomNavInset = reserveBottomNavInset,
                     )
                 }
 

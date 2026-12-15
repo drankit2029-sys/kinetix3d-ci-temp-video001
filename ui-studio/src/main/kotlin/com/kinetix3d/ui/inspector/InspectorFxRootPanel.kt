@@ -436,7 +436,16 @@ internal fun NodeInspectorPanelFor(
                 )
             },
             onSelectNode = { holder.nodeGraph.selectedNodeStudioIdState.value = it },
-            onToggleBypass = { id -> guarded { holder.nodeGraph.toggleBypass(effectiveNodeGraph, id) } },
+            onToggleBypass = { id ->
+                if (isLocked) {
+                    holder.postStatusBanner("Unlock track to edit")
+                } else {
+                    val before = holder.nodeGraph.nodeStudioGraphState.value
+                    holder.nodeGraph.toggleBypass(effectiveNodeGraph, id)
+                    val after = holder.nodeGraph.nodeStudioGraphState.value
+                    if (after !== before && after != before) onGraphChanged()
+                }
+            },
             onDeleteNode = { id ->
                 guarded {
                     holder.nodeGraph.deleteNodeRewiring(effectiveNodeGraph, id)

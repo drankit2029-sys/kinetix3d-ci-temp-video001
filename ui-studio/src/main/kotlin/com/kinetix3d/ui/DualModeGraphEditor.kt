@@ -37,6 +37,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -147,7 +148,12 @@ fun DualModeGraphEditor(
     val haptics = hapticsAndInput ?: rememberHapticsAndInputApiManager()
     val density = LocalDensity.current.density
     val handleHitRadiusPx = GraphEditorMath.bezierHandleHitRadiusPx(density)
-    val isCompactLandscape = LocalConfiguration.current.screenHeightDp < 500
+    val isCompactLandscape =
+        LocalWindowInfo.current.containerSize.height.let { h ->
+            with(LocalDensity.current) {
+                (if (h > 0) h.toDp() else LocalConfiguration.current.screenHeightDp.dp) < 500.dp
+            }
+        }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val compactHeight = maxHeight < 360.dp || isCompactLandscape
