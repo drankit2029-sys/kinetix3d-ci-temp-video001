@@ -113,7 +113,10 @@ fun PolygonPenOverlay(
             modifier =
                 Modifier
                     .matchParentSize()
-                    .pointerInput(Unit) {
+                    .pointerInput(seedKey, enabled) {
+                        // A new seed (clip switch / resize / undo) starts a clean gesture scope.
+                        drag.index = -1
+                        drag.kind = DragKind.NONE
                         try {
                             awaitPointerEventScope {
                                 while (true) {
@@ -145,6 +148,7 @@ fun PolygonPenOverlay(
                                         }
 
                                         PointerEventType.Move -> {
+                                            if (!change.pressed) continue // hover never drives the loupe or edits
                                             change.consume()
                                             curOnPointerTop(true, pos)
                                             val i = drag.index

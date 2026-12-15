@@ -148,6 +148,21 @@ internal fun shouldActivateLoupe(
 /** TASK-013B §4.2: gizmos-first anchor/pivot drag is gated only by clip selection. */
 internal fun resolveGizmoAllowAnchorDrag(hasSelectedClip: Boolean): Boolean = hasSelectedClip
 
+/**
+ * Strict mask ownership for the pen overlay: only the active clip's own
+ * `targetPolygonId` polygon is seeded, never another clip's first polygon.
+ */
+internal fun resolvePenSeedShape(
+    clip: com.kinetix3d.model.ClipNode?,
+    polygons: Map<String, com.kinetix3d.model.PolygonShape>,
+): com.kinetix3d.model.PolygonShape? {
+    val polygonNode =
+        clip?.nodeGraph?.nodes?.values?.firstOrNull { it.schemaId == "kinetix.polygon" } ?: return null
+    val targetId =
+        (polygonNode.inputs["targetPolygonId"] as? com.kinetix3d.model.NodeInput.Literal)?.value ?: return null
+    return polygons[targetId]
+}
+
 /** Layer-1 + Layer-2 preview surface with 0x0 parking and exclusive overlays. */
 @Composable
 internal fun StudioPreviewPane(
@@ -555,30 +570,12 @@ internal fun StudioViewportContainer(
                     .activeComposition()
                     .clips[penClipId]
             val existingShape: com.kinetix3d.model.PolygonShape? =
-                run {
-                    val polyNode =
-                        penClip
-                            ?.nodeGraph
-                            ?.nodes
-                            ?.values
-                            ?.firstOrNull { it.schemaId == "kinetix.polygon" }
-                    val targetId =
-                        (
-                            polyNode?.inputs?.get(
-                                "targetPolygonId",
-                            ) as? com.kinetix3d.model.NodeInput.Literal
-                        )?.value
-                    if (targetId != null) {
-                        holder.timeline.demoState
-                            .activeComposition()
-                            .polygons[targetId]
-                    } else {
-                        holder.timeline.demoState
-                            .activeComposition()
-                            .polygons.values
-                            .firstOrNull()
-                    }
-                }
+                resolvePenSeedShape(
+                    penClip,
+                    holder.timeline.demoState
+                        .activeComposition()
+                        .polygons,
+                )
             // Passive dashed contour preview when mask exists and not in pen mode
             if (!polygonPenEnabled && existingShape != null && compositionRect != null && previewVisibleState.value) {
                 Canvas(modifier = Modifier.matchParentSize()) {
@@ -595,8 +592,31 @@ internal fun StudioViewportContainer(
                             androidx.compose.ui.graphics
                                 .Path()
                         path.moveTo(pts.first().x, pts.first().y)
-                        for (i in 1 until pts.size) path.lineTo(pts[i].x, pts[i].y)
-                        if (existingShape.closed) path.close()
+                        for (i in 1 until pts.size) {
+                            val prev = pts[i - 1]
+                            val cur = pts[i]
+                            path.cubicTo(
+                                prev.x + prev.outX,
+                                prev.y + prev.outY,
+                                cur.x + cur.inX,
+                                cur.y + cur.inY,
+                                cur.x,
+                                cur.y,
+                            )
+                        }
+                        if (existingShape.closed) {
+                            val prev = pts.last()
+                            val cur = pts.first()
+                            path.cubicTo(
+                                prev.x + prev.outX,
+                                prev.y + prev.outY,
+                                cur.x + cur.inX,
+                                cur.y + cur.inY,
+                                cur.x,
+                                cur.y,
+                            )
+                            path.close()
+                        }
                         drawPath(
                             path,
                             colors.accentPrimary,
@@ -632,7 +652,16 @@ internal fun StudioViewportContainer(
                         emptyList()
                     },
                 initialClosed = existingShape?.closed ?: false,
-                seedKey = if (penClipId.isNotEmpty()) "$penClipId:${existingShape?.polygonId ?: ""}" else "",
+                seedKey =
+                    if (penClipId.isNotEmpty()) {
+                        val rectKey =
+                            compositionRect?.let {
+                                "${it.left.toInt()},${it.top.toInt()},${it.width.toInt()},${it.height.toInt()}"
+                            } ?: ""
+                        "$penClipId:${existingShape?.polygonId ?: ""}:${existingShape?.hashCode() ?: 0}:$rectKey"
+                    } else {
+                        ""
+                    },
                 compositionRect = compositionRect,
                 onPointerPositionChanged = { active, posPx ->
                     holder.loupeActiveState.value = active

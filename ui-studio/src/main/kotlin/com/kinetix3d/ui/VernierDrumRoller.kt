@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -40,6 +41,41 @@ val VERNIER_DRUM_MIN_TOUCH_TARGET: Dp = 48.dp
 
 /** Cumulative-travel detent spacing in dp. */
 const val VERNIER_DETENT_DP = 4f
+
+/**
+ * Gesture-local drum drag state. [scrollDp] is backed by Compose state so the
+ * Canvas tick strip redraws while the finger moves.
+ */
+internal class VernierDragState {
+    var travelDp by mutableFloatStateOf(0f)
+    var scrollDp by mutableFloatStateOf(0f)
+    var remainderDp = 0f
+    var lastPosPx = 0f
+    var lastUptimeMs = 0L
+    var count = 0
+    var moved = false
+
+    /** Accumulates one raw screen-space delta (dp) and returns crossed detents. */
+    fun onMoveDelta(rawDp: Float): Int {
+        scrollDp += rawDp
+        travelDp += kotlin.math.abs(rawDp)
+        remainderDp += kotlin.math.abs(rawDp)
+        val detents = (remainderDp / VERNIER_DETENT_DP).toInt()
+        if (detents > 0) remainderDp -= detents * VERNIER_DETENT_DP
+        return detents
+    }
+}
+
+/** Positive-modulo tick offset so the strip wraps cleanly for either scroll direction. */
+internal fun tickScrollOffset(
+    scrollDp: Float,
+    density: Float,
+    tickSpacingPx: Float,
+): Float {
+    if (tickSpacingPx <= 0f) return 0f
+    val raw = (scrollDp * density) % tickSpacingPx
+    return if (raw < 0f) raw + tickSpacingPx else raw
+}
 
 /**
  * Tactile cylindrical **Vernier drum roller** (Obsidian NLE).
@@ -85,23 +121,15 @@ fun VernierDrumRoller(
     val currentOrientation by rememberUpdatedState(orientation)
     val currentValueProvider by rememberUpdatedState(valueProvider)
 
-    // gesture-local holders; travelDp backed by Compose state so Canvas redraws on drum scroll
-    val drag =
-        remember {
-            object {
-                var travelDp by mutableFloatStateOf(0f)
-                var remainderDp = 0f
-                var lastPosPx = 0f
-                var lastUptimeMs = 0L
-                var count = 0
-            }
-        }
+    // gesture-local holders; scrollDp backed by Compose state so Canvas redraws on drum scroll
+    val drag = remember { VernierDragState() }
 
     Box(
         modifier =
             modifier
                 .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
                 .background(LocalKinetixColors.current.surfaceChrome, RoundedCornerShape(StudioShapeTokens.radiusMd))
+                .testTag("vernier_drum")
                 .pointerInput(Unit) {
                     try {
                         awaitPointerEventScope {
@@ -110,35 +138,42 @@ fun VernierDrumRoller(
                                 val pressed = event.changes.filter { it.pressed }
                                 val count = pressed.size
                                 val change = event.changes.firstOrNull() ?: continue
+                                // centroid of the pressed pointers keeps multi-touch transitions jump-free
                                 val posPx =
-                                    if (currentOrientation ==
-                                        VernierDrumOrientation.VERTICAL
-                                    ) {
-                                        change.position.y
+                                    if (pressed.isNotEmpty()) {
+                                        val axisPositions =
+                                            pressed.map {
+                                                if (currentOrientation == VernierDrumOrientation.VERTICAL) {
+                                                    it.position.y
+                                                } else {
+                                                    it.position.x
+                                                }
+                                            }
+                                        axisPositions.average().toFloat()
                                     } else {
-                                        change.position.x
+                                        drag.lastPosPx
                                     }
 
                                 when (event.type) {
                                     PointerEventType.Press -> {
-                                        change.consume()
+                                        event.changes.forEach { it.consume() }
                                         currentValueProvider?.invoke()?.let { current = it }
+                                        if (drag.count == 0) drag.moved = false
                                         drag.lastPosPx = posPx
                                         drag.lastUptimeMs = change.uptimeMillis
                                         drag.count = count
-                                        // 2nd finger re-anchors (zero jump); pointer count change resets gear baseline
-                                        if (count != 1) drag.lastPosPx = posPx
                                     }
 
                                     PointerEventType.Move -> {
-                                        change.consume()
+                                        if (count == 0) continue // hover never consumes or scrolls
+                                        pressed.forEach { it.consume() }
                                         val countChanged = count != drag.count
                                         drag.count = count
                                         if (countChanged) {
                                             // re-anchor on pointer-count transition, no jump
                                             drag.lastPosPx = posPx
                                             drag.lastUptimeMs = change.uptimeMillis
-                                        } else if (count > 0) {
+                                        } else {
                                             val deltaPx = posPx - drag.lastPosPx
                                             val dtSec =
                                                 ((change.uptimeMillis - drag.lastUptimeMs).coerceAtLeast(1L)) / 1000f
@@ -159,18 +194,16 @@ fun VernierDrumRoller(
                                             val gear = if (count >= 2) OmniTrackpadMath.VERNIER_FACTOR else 1f
                                             val appliedDp = signedDp * gear
 
-                                            // cumulative travel + 4.dp detent accumulator (on raw travel)
-                                            drag.travelDp += kotlin.math.abs(signedDp)
-                                            drag.remainderDp += kotlin.math.abs(signedDp)
-                                            val detents = (drag.remainderDp / VERNIER_DETENT_DP).toInt()
+                                            // signed screen-space scroll (ticks follow the finger) + detent accumulator
+                                            val detents = drag.onMoveDelta(rawDp)
                                             if (detents > 0) {
-                                                drag.remainderDp -= detents * VERNIER_DETENT_DP
                                                 val speedDpPerSec = kotlin.math.abs(signedDp) / dtSec
                                                 val intensity = OmniTrackpadMath.detentIntensity(speedDpPerSec)
                                                 repeat(detents) { currentHaptics.tickVernierDetent(intensity) }
                                             }
 
                                             if (appliedDp != 0f) {
+                                                drag.moved = true
                                                 val newValue = current + appliedDp * currentStep * 0.25f
                                                 current = newValue
                                                 currentOnValueChange(newValue)
@@ -180,12 +213,14 @@ fun VernierDrumRoller(
 
                                     PointerEventType.Release -> {
                                         if (count == 0) {
-                                            currentOnCommit(current)
+                                            if (drag.moved) currentOnCommit(current)
                                             drag.travelDp = 0f
+                                            drag.scrollDp = 0f
                                             drag.remainderDp = 0f
                                             drag.count = 0
+                                            drag.moved = false
                                         } else {
-                                            // finger lifted, others remain: re-anchor
+                                            // finger lifted, others remain: re-anchor to the remaining centroid
                                             drag.lastPosPx = posPx
                                             drag.lastUptimeMs = change.uptimeMillis
                                             drag.count = count
@@ -198,8 +233,10 @@ fun VernierDrumRoller(
                         }
                     } finally {
                         drag.travelDp = 0f
+                        drag.scrollDp = 0f
                         drag.remainderDp = 0f
                         drag.count = 0
+                        drag.moved = false
                     }
                 },
         contentAlignment = Alignment.Center,
@@ -230,7 +267,7 @@ fun VernierDrumRoller(
             val tickSpacingPx = VERNIER_DETENT_DP * density
             val tickLenPx = 6.dp.toPx()
             val tickColor = canvasColors.dividerHairline
-            val scroll = (drag.travelDp * density) % tickSpacingPx
+            val scroll = tickScrollOffset(drag.scrollDp, density, tickSpacingPx)
             if (vertical) {
                 var yy = scroll - tickSpacingPx
                 while (yy <= h + tickSpacingPx) {
