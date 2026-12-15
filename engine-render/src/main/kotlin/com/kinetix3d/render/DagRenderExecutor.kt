@@ -14,6 +14,7 @@ import com.kinetix3d.evaluator.FollowPathEvaluator
 import com.kinetix3d.evaluator.PolygonEvaluator
 import com.kinetix3d.model.DeviceCapabilityProfile
 import com.kinetix3d.model.GpuCodecQuirks
+import com.kinetix3d.model.KinetixPluginRegistry
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeInput
 import com.kinetix3d.model.PolygonShape
@@ -50,6 +51,8 @@ class DagRenderExecutor(
     private val quirks: GpuCodecQuirks = GpuCodecQuirks(),
     private val onGlslErrors: (List<GlslError>) -> Unit = {},
     private val injectedStage3dEngine: Stage3DEngine? = null,
+    private val pluginRegistry: KinetixPluginRegistry = KinetixPluginRegistry.default,
+    private val extraPassHandlers: Map<String, NodePassHandler> = emptyMap(),
 ) : AutoCloseable {
     private val passThrough = PassThroughKernel()
     private val externalPassThrough = ExternalPassThroughKernel()
@@ -92,7 +95,10 @@ class DagRenderExecutor(
     private val kernelInit = OptionalKernelInitTracker()
 
     /** Single reusable pass context: updated per tile/pass, never reallocated. */
-    private val passContext = NodePassContext()
+    private val passContext =
+        NodePassContext().apply {
+            pluginRegistry = this@DagRenderExecutor.pluginRegistry
+        }
 
     private val fxHandlers =
         DagFxPassHandlers(
@@ -133,7 +139,8 @@ class DagRenderExecutor(
 
     /**
      * Immutable schema dispatch table built once. Every schema the planner can emit is
-     * registered; unknown IDs are no-ops.
+     * registered; unknown IDs are no-ops. [extraPassHandlers] is merged exactly once at
+     * init so dispatch stays allocation-free per frame.
      */
     private val nodePassRegistry: NodePassRegistry =
         NodePassRegistry(
@@ -163,7 +170,10 @@ class DagRenderExecutor(
                 NodePassSchemaIds.POLYGON to NodePassHandler { ctx -> sceneHandlers.execPolygon(ctx) },
                 NodePassSchemaIds.FOLLOW_PATH to NodePassHandler { ctx -> sceneHandlers.execFollowPath(ctx) },
             ),
-        )
+        ).withHandlers(extraPassHandlers)
+
+    /** Every schema ID this executor can dispatch (built-ins plus plugin handlers). */
+    internal fun registeredSchemaIds(): Set<String> = nodePassRegistry.schemaIds
 
     /**
      * Read-only snapshot of optional FX kernels whose shader/program init failed.

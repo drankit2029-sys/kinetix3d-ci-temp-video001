@@ -9,6 +9,7 @@ package com.kinetix3d.render.plan
 import com.kinetix3d.model.CompSettings
 import com.kinetix3d.model.DeviceCapabilityProfile
 import com.kinetix3d.model.KinetixOperatorCatalog
+import com.kinetix3d.model.KinetixPluginRegistry
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeInput
 import com.kinetix3d.model.TilingCapability
@@ -17,8 +18,11 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 class DagRenderPlanner(
-    private val catalog: KinetixOperatorCatalog = KinetixOperatorCatalog,
+    private val registry: KinetixPluginRegistry = KinetixPluginRegistry.default,
 ) {
+    @Suppress("UNUSED_PARAMETER")
+    constructor(catalog: KinetixOperatorCatalog) : this(KinetixPluginRegistry.default)
+
     companion object {
         /** Minimum internal render scale. */
         const val MIN_INTERNAL_SCALE: Float = 0.05f
@@ -65,7 +69,7 @@ class DagRenderPlanner(
         val passes = ArrayList<RenderPassPlan>(sort.order.size)
         for (nodeId in sort.order) {
             val node = graph.nodes[nodeId] ?: throw RenderPlanException("Node '$nodeId' is missing")
-            val schema = catalog.requireById(node.schemaId)
+            val schema = registry.requireById(node.schemaId)
             val tiling = schema.tilingFor(node.modeId)
             val upstream =
                 node.inputs.values
@@ -79,12 +83,16 @@ class DagRenderPlanner(
                     }
 
                     is TilingCapability.LocalNeighborhood -> {
-                        // Phase 5B: resolve multi-param spatial apron (not just "radius")
+                        // Phase 5B: resolve multi-param spatial apron (not just "radius"),
+                        // ignoring negative/non-finite authored values (BUG-05).
                         val paramRadius =
                             SPATIAL_APRON_KEYS
-                                .mapNotNull { key -> node.params[key]?.value?.let { minOf(it, tiling.radius) } }
-                                .maxOrNull()
-                        val actualRadius = paramRadius ?: tiling.radius
+                                .mapNotNull { key ->
+                                    node.params[key]?.value?.takeIf { it.isFinite() && it >= 0f }?.let {
+                                        minOf(it, tiling.radius)
+                                    }
+                                }.maxOrNull()
+                        val actualRadius = (paramRadius ?: tiling.radius).takeIf { it.isFinite() && it >= 0f } ?: 0f
                         val radiusPx = actualRadius * height
                         val expanded = upstreamDoD.expand(radiusPx)
                         Triple(expanded, expanded, false)
