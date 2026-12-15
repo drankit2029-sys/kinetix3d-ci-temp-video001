@@ -66,11 +66,29 @@ internal class DagScenePassHandlers(
     private var stage3dFrameCounter: Int = 0
     internal val particles3DEntries = mutableMapOf<String, Particles3DEntry>()
     private val fallbackCamera = Camera3DController()
-    private var lastGlslSource: String? = null
     private var particlePositionsScratch = FloatArray(0)
     private var particleInstanceScratch = FloatArray(0)
-    private val glslParamScratch = HashMap<String, FloatArray>()
     private val glslAxisKeyCache = HashMap<String, Pair<String, String>>()
+
+    /** Legacy scratch slots kept for the internal acquireGlslParamSlot(name, arity) seam. */
+    private val glslParamScratch = HashMap<String, FloatArray>()
+
+    /** Bounded per-node GLSL sandbox states: one compiled program per node, LRU-evicted. */
+    private val glslNodeCache =
+        object : LinkedHashMap<String, GlslNodeState>(MAX_GLSL_NODE_CACHE, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, GlslNodeState>): Boolean {
+                if (size <= MAX_GLSL_NODE_CACHE) return false
+                if (eldest.value.ownsKernel) eldest.value.kernel.release()
+                return true
+            }
+        }
+
+    internal class GlslNodeState(
+        val kernel: LiveGlslSandboxKernel,
+        val ownsKernel: Boolean,
+        var lastSource: String?,
+        val paramScratch: LinkedHashMap<String, FloatArray>,
+    )
 
     internal class Particles3DEntry(
         var config: Particles3DConfig,
@@ -212,17 +230,8 @@ internal class DagScenePassHandlers(
                 0
             }
         if (produced != 0) {
-            // Alpha-over the Filament render onto the preserved background.
-            passThrough.render(
-                inputTexture = ctx.currentTexture,
-                outputFramebuffer = out.framebufferId,
-                width = ctx.roiWidth,
-                height = ctx.roiHeight,
-                tileOffsetX = 0f,
-                tileOffsetY = 0f,
-                tileScaleX = 1f,
-                tileScaleY = 1f,
-            )
+            // Alpha-over the Filament render directly onto the target: the
+            // previous passThrough draw was fully overwritten by the composite.
             val pass =
                 alphaOverPassInstance ?: AlphaOverCompositePass().also {
                     it.initialize()
@@ -415,20 +424,22 @@ internal class DagScenePassHandlers(
             checkGl("glsl-sandbox-disabled")
             return true
         }
-        val node = ctx.graph.nodes[ctx.pass.nodeId]
+        val nodeId = ctx.pass.nodeId
+        val entry = glslStateFor(nodeId)
+        val node = ctx.graph.nodes[nodeId]
         val glslSource =
             (node?.inputs?.get(Stage3DAndSimSchemas.GLSL_SOURCE_INPUT) as? NodeInput.Literal)
                 ?.value
                 .orEmpty()
-        if (glslSource != lastGlslSource) {
-            lastGlslSource = glslSource
-            glslParamScratch.clear()
+        if (glslSource != entry.lastSource) {
+            entry.lastSource = glslSource
+            entry.paramScratch.clear()
             glslAxisKeyCache.clear()
             if (glslSource.isBlank()) {
                 onGlslErrors(emptyList())
             } else {
-                val compiled = liveGlsl.compile(glslSource)
-                onGlslErrors(if (compiled) emptyList() else liveGlsl.lastErrors)
+                val compiled = entry.kernel.compile(glslSource)
+                onGlslErrors(if (compiled) emptyList() else entry.kernel.lastErrors)
             }
         }
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, out.framebufferId)
@@ -437,8 +448,8 @@ internal class DagScenePassHandlers(
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ctx.currentTexture)
-        val paramValues = glslParamScratch
-        for (p in liveGlsl.compiledParams) {
+        val paramValues = entry.paramScratch
+        for (p in entry.kernel.compiledParams) {
             val d = p.defaultValue
 
             fun dv(i: Int): Float = d.getOrElse(i) { 0f }
@@ -449,13 +460,13 @@ internal class DagScenePassHandlers(
                     "vec4" -> 4
                     else -> 1
                 }
-            val slot = acquireGlslParamSlot(p.name, arity)
+            val slot = acquireGlslParamSlot(entry, p.name, arity)
             slot[0] = ctx.param(ctx.pass.nodeId, p.name, dv(0))
             if (arity >= 2) slot[1] = ctx.paramY(ctx.pass.nodeId, p.name, dv(1))
             if (arity >= 3) slot[2] = ctx.param(ctx.pass.nodeId, glslAxisKeys(p.name).first, dv(2))
             if (arity >= 4) slot[3] = ctx.param(ctx.pass.nodeId, glslAxisKeys(p.name).second, dv(3))
         }
-        liveGlsl.draw(
+        entry.kernel.draw(
             timeSec = ctx.ptsUs / 1_000_000f,
             width = ctx.roiWidth,
             height = ctx.roiHeight,
@@ -674,17 +685,57 @@ internal class DagScenePassHandlers(
         return created
     }
 
+    private fun acquireGlslParamSlot(
+        entry: GlslNodeState,
+        name: String,
+        arity: Int,
+    ): FloatArray {
+        val existing = entry.paramScratch[name]
+        if (existing != null && existing.size == arity) return existing
+        val created = FloatArray(arity)
+        entry.paramScratch[name] = created
+        return created
+    }
+
+    /**
+     * Per-node GLSL state: the first live node reuses the injected kernel, every
+     * additional distinct node owns its own program so 2+ sandbox nodes never
+     * recompile each other's shader every frame.
+     */
+    private fun glslStateFor(nodeId: String): GlslNodeState {
+        glslNodeCache[nodeId]?.let { return it }
+        val reuseInjected = glslNodeCache.isEmpty()
+        val state =
+            GlslNodeState(
+                kernel = if (reuseInjected) liveGlsl else LiveGlslSandboxKernel(),
+                ownsKernel = !reuseInjected,
+                lastSource = null,
+                paramScratch = LinkedHashMap(),
+            )
+        glslNodeCache[nodeId] = state
+        return state
+    }
+
     internal fun glslAxisKeys(name: String): Pair<String, String> =
         glslAxisKeyCache.getOrPut(name) { Pair("$name.z", "$name.w") }
 
     internal fun close() {
         alphaOverPassInstance?.release()
         alphaOverPassInstance = null
+        releaseGlslNodeCache()
         releaseScratchCaches()
     }
 
     internal fun trimCaches() {
+        releaseGlslNodeCache()
         releaseScratchCaches()
+    }
+
+    private fun releaseGlslNodeCache() {
+        glslNodeCache.values.forEach { entry ->
+            if (entry.ownsKernel) entry.kernel.release()
+        }
+        glslNodeCache.clear()
     }
 
     private fun releaseScratchCaches() {
@@ -697,5 +748,6 @@ internal class DagScenePassHandlers(
 
     companion object {
         internal const val PARTICLE_POINT_SIZE = 0.02f
+        internal const val MAX_GLSL_NODE_CACHE = 8
     }
 }
