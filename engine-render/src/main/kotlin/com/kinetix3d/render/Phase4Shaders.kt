@@ -168,6 +168,8 @@ uniform sampler2D uArcLut;
 uniform int uLutSamples;
 uniform float uDeformStrength;
 uniform vec2 uViewport;
+uniform vec2 uTileOffset;
+uniform vec2 uTileScale;
 out vec2 vUv;
 
 vec4 lutSample(int idx, int row) {
@@ -183,7 +185,6 @@ vec4 lutLerp(float t, int row) {
 }
 
 void main() {
-  vUv = aUv;
   float t = clamp(aUv.x, 0.0, 1.0);
   vec4 p = lutLerp(t, 0); // pos.xy
   vec4 tangent = lutLerp(t, 1); // tangent.xy
@@ -192,8 +193,11 @@ void main() {
   vec2 flatPos = aPos;
   vec2 deformed = p.xy + nrm.xy * ((aPos.y - 0.5) * 2.0 * 0.1);
   vec2 finalPos = mix(flatPos, deformed, clamp(uDeformStrength, 0.0, 1.0));
-  // map 0..1 to clip space
-  vec2 clip = finalPos * 2.0 - 1.0;
+  // map composition-space 0..1 into tile-local UV/clip space
+  vec2 safeScale = max(uTileScale, vec2(1e-5));
+  vUv = (aUv - uTileOffset) / safeScale;
+  vec2 tilePos = (finalPos - uTileOffset) / safeScale;
+  vec2 clip = tilePos * 2.0 - 1.0;
   gl_Position = vec4(clip, 0.0, 1.0);
 }
 """
@@ -204,7 +208,11 @@ in vec2 vUv;
 uniform sampler2D uSource;
 out vec4 outColor;
 void main() {
-  outColor = texture(uSource, clamp(vUv, 0.0, 1.0));
+  if (vUv.x < 0.0 || vUv.x > 1.0 || vUv.y < 0.0 || vUv.y > 1.0) {
+    outColor = vec4(0.0);
+    return;
+  }
+  outColor = texture(uSource, vUv);
 }
 """
 }
