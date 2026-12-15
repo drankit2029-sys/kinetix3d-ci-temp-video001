@@ -34,6 +34,9 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.webkit.MimeTypeMap
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeInput
@@ -46,6 +49,7 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.File
+import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
@@ -238,7 +242,9 @@ object PortableProjectArchive {
             "Cumulative uncompressed size $totalUncompressedBytes exceeds maxUncompressedBytes=$maxUncompressedBytes"
         }
 
-        val tmp = File(outputZip.path + ".tmp")
+        // Unique temp name: concurrent exports to the same output never collide.
+        val tmp = File.createTempFile("kinetix-${outputZip.name}.", ".tmp", outputZip.absoluteFile.parentFile)
+        var writtenUncompressedBytes = manifestBytes.size.toLong() + kprojBytes.size.toLong()
         try {
             val raw = FileOutputStream(tmp)
             val buffered = BufferedOutputStream(raw)
@@ -248,7 +254,21 @@ object PortableProjectArchive {
                 writeEntry(zos, PROJECT_ENTRY, kprojBytes)
                 for (item in media) {
                     zos.putNextEntry(ZipEntry(item.entryName))
-                    FileInputStream(item.source).use { input -> input.copyTo(zos, COPY_BUFFER_BYTES) }
+                    FileInputStream(item.source).use { input ->
+                        val buffer = ByteArray(COPY_BUFFER_BYTES)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            if (n == 0) continue
+                            // Live counter: source.length() is stale if the file grows mid-copy.
+                            writtenUncompressedBytes += n
+                            require(writtenUncompressedBytes <= maxUncompressedBytes) {
+                                "Cumulative uncompressed size $writtenUncompressedBytes exceeds " +
+                                    "maxUncompressedBytes=$maxUncompressedBytes"
+                            }
+                            zos.write(buffer, 0, n)
+                        }
+                    }
                     zos.closeEntry()
                 }
                 zos.finish()
@@ -266,7 +286,7 @@ object PortableProjectArchive {
         return ExportArchiveResult(
             archiveFile = outputZip,
             assetCount = media.size,
-            totalUncompressedBytes = totalUncompressedBytes,
+            totalUncompressedBytes = writtenUncompressedBytes,
         )
     }
 
@@ -284,11 +304,12 @@ object PortableProjectArchive {
         maxUncompressedBytes: Long = MAX_UNCOMPRESSED_BYTES,
         maxEntries: Int = MAX_ENTRIES,
     ): ImportArchiveResult {
-        targetProjectDir.mkdirs()
+        val createdFiles = mutableListOf<File>()
+        val createdDirs = mutableListOf<File>()
+        mkdirsTracked(targetProjectDir, createdDirs)
         val baseCanonical = canonicalPathOrSecurity(targetProjectDir, targetProjectDir.path)
         val baseWithSep = baseCanonical + File.separator
 
-        val createdFiles = mutableListOf<File>()
         val extractedMedia = LinkedHashMap<String, File>()
         var entryCount = 0
         var totalRead = 0L
@@ -310,12 +331,12 @@ object PortableProjectArchive {
                     val target = File(targetProjectDir, name)
 
                     if (entry.isDirectory) {
-                        target.mkdirs()
+                        mkdirsTracked(target, createdDirs)
                         zis.closeEntry()
                         continue
                     }
 
-                    target.parentFile?.mkdirs()
+                    target.parentFile?.let { mkdirsTracked(it, createdDirs) }
                     createdFiles.add(target)
                     var entryBytes = 0L
                     FileOutputStream(target).use { out ->
@@ -376,10 +397,12 @@ object PortableProjectArchive {
                 extractedMediaByAssetId = extractedMedia,
                 targetProjectDir = targetProjectDir,
             )
-        } catch (t: Exception) {
-            // Delete any partially extracted files written by this call before rethrowing.
-            for (f in createdFiles) runCatching { if (f.exists()) f.delete() }
+        } catch (t: Throwable) {
+            // Delete any partially extracted files/directories written by this call before rethrowing.
+            deleteCreated(createdFiles, createdDirs)
             when (t) {
+                is CancellationException -> throw t
+                is Error -> throw t
                 is IllegalArgumentException -> throw t
                 is SecurityException -> throw t
                 else -> throw IllegalArgumentException("Failed to import archive ${inputZip.path}", t)
@@ -468,6 +491,12 @@ object PortableProjectArchive {
                 includeMedia = includeMedia,
             ).toByteArray(Charsets.UTF_8)
 
+        // The fixed manifest + project entries are always checked, even when media
+        // sizes are undeclared: a cap below them can never succeed.
+        val fixedUncompressedBytes = manifestBytes.size.toLong() + kprojBytes.size.toLong()
+        require(fixedUncompressedBytes <= maxUncompressedBytes) {
+            "Cumulative uncompressed size $fixedUncompressedBytes exceeds maxUncompressedBytes=$maxUncompressedBytes"
+        }
         // Fail fast before writing anything when every size is declared.
         val allDeclared =
             mediaItems.all { it.source.declaredSizeBytes != null } &&
@@ -480,9 +509,9 @@ object PortableProjectArchive {
             }
         }
 
-        var totalUncompressedBytes = manifestBytes.size.toLong() + kprojBytes.size.toLong()
-        val buffered = BufferedOutputStream(outputStream)
-        val zos = ZipOutputStream(buffered)
+        var totalUncompressedBytes = fixedUncompressedBytes
+        // NonClosing wrapper: zos.close() frees the native Deflater while the caller's stream stays open.
+        val zos = ZipOutputStream(NonClosingOutputStream(BufferedOutputStream(outputStream)))
         try {
             checkNotCancelled(isCancelled)
             writeEntry(zos, MANIFEST_ENTRY, manifestBytes)
@@ -502,12 +531,13 @@ object PortableProjectArchive {
             }
             zos.finish()
             zos.flush()
-            buffered.flush()
         } catch (t: CancellationException) {
             throw t
         } catch (t: Exception) {
             if (isCancelled()) throw CancellationException("Archive export cancelled", t)
             throw t
+        } finally {
+            runCatching { zos.close() }
         }
 
         return ExportArchiveSummary(
@@ -535,20 +565,21 @@ object PortableProjectArchive {
         isCancelled: () -> Boolean = { false },
         uriReadable: (String) -> Boolean = { uri -> defaultUriReadable(uri) },
     ): ImportArchiveResult {
-        targetProjectDir.mkdirs()
+        val createdFiles = mutableListOf<File>()
+        val createdDirs = mutableListOf<File>()
+        mkdirsTracked(targetProjectDir, createdDirs)
         val baseCanonical = canonicalPathOrSecurity(targetProjectDir, targetProjectDir.path)
         val baseWithSep = baseCanonical + File.separator
 
-        val createdFiles = mutableListOf<File>()
         val extractedMedia = LinkedHashMap<String, File>()
         val extractedCustomAssets = LinkedHashMap<String, File>()
         var entryCount = 0
         var totalRead = 0L
         var kprojFile: File? = null
 
+        // Caller owns inputStream: NonClosingInputStream keeps it open while zis.close() frees the Inflater.
+        val zis = ZipInputStream(NonClosingInputStream(BufferedInputStream(inputStream)))
         try {
-            // Caller owns inputStream: ZipInputStream is deliberately not closed.
-            val zis = ZipInputStream(BufferedInputStream(inputStream))
             val buffer = ByteArray(COPY_BUFFER_BYTES)
             while (true) {
                 checkNotCancelled(isCancelled)
@@ -564,12 +595,12 @@ object PortableProjectArchive {
                 val target = File(targetProjectDir, name)
 
                 if (entry.isDirectory) {
-                    target.mkdirs()
+                    mkdirsTracked(target, createdDirs)
                     zis.closeEntry()
                     continue
                 }
 
-                target.parentFile?.mkdirs()
+                target.parentFile?.let { mkdirsTracked(it, createdDirs) }
                 createdFiles.add(target)
                 var entryBytes = 0L
                 FileOutputStream(target).use { out ->
@@ -648,18 +679,20 @@ object PortableProjectArchive {
                 extractedCustomAssetsByKey = extractedCustomAssets,
                 missingMediaAssetIds = missingMediaAssetIds,
             )
-        } catch (t: CancellationException) {
-            for (f in createdFiles) runCatching { if (f.exists()) f.delete() }
-            throw t
-        } catch (t: Exception) {
-            // Delete any partially extracted files written by this call before rethrowing.
-            for (f in createdFiles) runCatching { if (f.exists()) f.delete() }
+        } catch (t: Throwable) {
+            // Delete any partially extracted files/directories written by this call before rethrowing.
+            deleteCreated(createdFiles, createdDirs)
+            if (t is CancellationException) throw t
             if (isCancelled()) throw CancellationException("Archive import cancelled", t)
             when (t) {
+                is Error -> throw t
                 is IllegalArgumentException -> throw t
                 is SecurityException -> throw t
                 else -> throw IllegalArgumentException("Failed to import archive stream", t)
             }
+        } finally {
+            // Frees the native Inflater; NonClosingInputStream keeps the caller's stream open.
+            runCatching { zis.close() }
         }
     }
 
@@ -702,7 +735,7 @@ object PortableProjectArchive {
                     )
                 bos.flush()
                 fos.flush()
-                runCatching { fos.fd.sync() }
+                fsyncOrThrow(fos.fd, outputUri)
                 return summary
             } finally {
                 runCatching { bos.close() }
@@ -812,16 +845,12 @@ object PortableProjectArchive {
             }
         }
 
-    private fun isCustomLiteralPath(value: String): Boolean {
-        val lower = value.lowercase()
-        return lower.endsWith(".glb") || lower.endsWith(".cube")
-    }
-
     /**
-     * Rewrite every `NodeInput.Literal` `.glb`/`.cube` input whose
-     * [customAssetKey] was extracted to the extracted file's absolute path,
-     * across all compositions' clips (owner = clipId) and transitions
-     * (owner = transitionId). Unmatched literals are left untouched.
+     * Rewrite every `NodeInput.Literal` input whose [customAssetKey] was
+     * extracted to the extracted file's absolute path, across all compositions'
+     * clips (owner = clipId) and transitions (owner = transitionId). Matching is
+     * by canonical key only (never by file extension), so extensionless
+     * `content://` custom assets round-trip too. Unmatched literals are untouched.
      */
     private fun rebindCustomLiterals(
         projectState: ProjectState,
@@ -878,7 +907,6 @@ object PortableProjectArchive {
                             .associate { (inputKey, input) ->
                                 val extracted =
                                     (input as? NodeInput.Literal)
-                                        ?.takeIf { isCustomLiteralPath(it.value) }
                                         ?.let {
                                             extractedCustomAssets[customAssetKey(compId, ownerId, nodeId, inputKey)]
                                         }
@@ -939,6 +967,53 @@ object PortableProjectArchive {
         zos.putNextEntry(ZipEntry(name))
         zos.write(bytes)
         zos.closeEntry()
+    }
+
+    /** `mkdirs()` that records every directory this call created (deepest first) for rollback. */
+    private fun mkdirsTracked(
+        directory: File,
+        createdDirs: MutableList<File>,
+    ) {
+        if (directory.isDirectory) return
+        val missing = ArrayList<File>()
+        var current: File? = directory
+        while (current != null && !current.exists()) {
+            missing.add(current)
+            current = current.parentFile
+        }
+        if (!directory.mkdirs() && !directory.isDirectory) {
+            throw IOException("Unable to create directory ${directory.path}")
+        }
+        createdDirs.addAll(missing)
+    }
+
+    /** Deletes partially extracted files, then the directories this call created (bottom-up). */
+    private fun deleteCreated(
+        createdFiles: List<File>,
+        createdDirs: List<File>,
+    ) {
+        for (file in createdFiles.asReversed()) runCatching { if (file.exists()) file.delete() }
+        for (dir in createdDirs.sortedByDescending { it.path.length }) {
+            runCatching { if (dir.isDirectory) dir.delete() }
+        }
+    }
+
+    /**
+     * fsync a SAF document: only "this fd cannot be synced" errnos are ignored;
+     * real write-back failures (EIO/ENOSPC/...) surface as [IOException].
+     */
+    private fun fsyncOrThrow(
+        fd: FileDescriptor,
+        uri: Uri,
+    ) {
+        try {
+            Os.fsync(fd)
+        } catch (e: ErrnoException) {
+            when (e.errno) {
+                OsConstants.EINVAL, OsConstants.EROFS, OsConstants.EBADF -> Unit
+                else -> throw IOException("Failed to fsync $uri", e)
+            }
+        }
     }
 
     private fun moveAtomically(
@@ -1017,4 +1092,40 @@ object PortableProjectArchive {
         }
         return sb.toString()
     }
+}
+
+/** Forwards everything but [close]: the wrapped stream is owned by the caller. */
+private class NonClosingOutputStream(
+    private val delegate: OutputStream,
+) : OutputStream() {
+    override fun write(b: Int) = delegate.write(b)
+
+    override fun write(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ) = delegate.write(b, off, len)
+
+    override fun flush() = delegate.flush()
+
+    override fun close() {
+        flush()
+    }
+}
+
+/** Forwards everything but [close]: the wrapped stream is owned by the caller. */
+private class NonClosingInputStream(
+    private val delegate: InputStream,
+) : InputStream() {
+    override fun read(): Int = delegate.read()
+
+    override fun read(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ): Int = delegate.read(b, off, len)
+
+    override fun available(): Int = delegate.available()
+
+    override fun close() = Unit
 }
