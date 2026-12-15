@@ -42,6 +42,9 @@ data class PointTrackResult(
  * 302,400 B of Float luma per frame, ~605 KB for two pyramids.
  */
 class PyramidalLkOpticalFlowTracker {
+    internal var pyramidsBuiltForTest: Int = 0
+        private set
+
     private class PyramidLevel(
         val width: Int,
         val height: Int,
@@ -76,10 +79,19 @@ class PyramidalLkOpticalFlowTracker {
         points: List<TrackPoint>,
     ): List<TrackPoint> {
         if (points.isEmpty()) return emptyList()
-        val prevPyramid = buildPyramid(prev)
-        val currPyramid = buildPyramid(curr)
-        val srcW = prev.width
-        val srcH = prev.height
+        return trackStepWithPyramids(buildPyramid(prev), buildPyramid(curr), points)
+    }
+
+    private fun trackStepWithPyramids(
+        prevPyramid: List<PyramidLevel>,
+        currPyramid: List<PyramidLevel>,
+        points: List<TrackPoint>,
+    ): List<TrackPoint> {
+        if (points.isEmpty()) return emptyList()
+        val srcW = prevPyramid.first().width
+        val srcH = prevPyramid.first().height
+        val dstW = currPyramid.first().width
+        val dstH = currPyramid.first().height
         return points.map { point ->
             val srcX = clampNormalized(point.x)
             val srcY = clampNormalized(point.y)
@@ -98,8 +110,6 @@ class PyramidalLkOpticalFlowTracker {
                 val scale = fbConfidenceScale(fbErrorPx)
                 confidence *= scale
                 // Clamp the displacement toward the source point to stop drift.
-                val dstW = curr.width
-                val dstH = curr.height
                 val dispXPx = (outX - srcX) * (dstW - 1).coerceAtLeast(1)
                 val dispYPx = (outY - srcY) * (dstH - 1).coerceAtLeast(1)
                 val dispPx = hypot(dispXPx, dispYPx)
@@ -121,8 +131,10 @@ class PyramidalLkOpticalFlowTracker {
     /**
      * Tracks a single [seedPoint] through [frames]. The sample at index 0 is
      * the seed itself; every later frame is tracked from its predecessor and
-     * a frame counts as lost when confidence drops below [LOW_CONFIDENCE]
-     * (the last good position is then held as the next seed).
+     * a frame counts as lost when confidence drops below [LOW_CONFIDENCE].
+     * While lost, tracking re-acquires against the last good pyramid and
+     * position so an occluded intermediate frame is never used as the LK
+     * template; the current pyramid carries forward as the next previous one.
      */
     fun trackSequence(
         frames: List<LumaFrameBuffer>,
@@ -142,15 +154,33 @@ class PyramidalLkOpticalFlowTracker {
         samples += PointTrackSample(timeAt(0), seedX, seedY, seedPoint.confidence.coerceIn(0f, 1f))
         var lost = 0
         var current = TrackPoint(seedX, seedY, seedPoint.confidence)
+        var lastGoodPoint = current
+        var prevPyramid = buildPyramid(frames[0])
+        var lastGoodPyramid = prevPyramid
+        var wasLost = false
         for (index in 1 until frames.size) {
-            val tracked = trackStep(frames[index - 1], frames[index], listOf(current)).single()
+            val currPyramid = buildPyramid(frames[index])
+            var tracked =
+                if (wasLost) {
+                    trackStepWithPyramids(lastGoodPyramid, currPyramid, listOf(lastGoodPoint)).single()
+                } else {
+                    trackStepWithPyramids(prevPyramid, currPyramid, listOf(current)).single()
+                }
+            if (!wasLost && tracked.confidence < LOW_CONFIDENCE && prevPyramid !== lastGoodPyramid) {
+                tracked = trackStepWithPyramids(lastGoodPyramid, currPyramid, listOf(lastGoodPoint)).single()
+            }
             if (tracked.confidence < LOW_CONFIDENCE) {
                 lost++
-                samples += PointTrackSample(timeAt(index), current.x, current.y, tracked.confidence)
+                wasLost = true
+                samples += PointTrackSample(timeAt(index), lastGoodPoint.x, lastGoodPoint.y, tracked.confidence)
             } else {
                 current = tracked
+                lastGoodPoint = tracked
+                lastGoodPyramid = currPyramid
+                wasLost = false
                 samples += PointTrackSample(timeAt(index), tracked.x, tracked.y, tracked.confidence)
             }
+            prevPyramid = currPyramid
         }
         return PointTrackResult(samples, lost)
     }
@@ -339,6 +369,7 @@ class PyramidalLkOpticalFlowTracker {
     }
 
     private fun buildPyramid(frame: LumaFrameBuffer): List<PyramidLevel> {
+        pyramidsBuiltForTest++
         val levels = ArrayList<PyramidLevel>(LEVELS)
         var width = frame.width
         var height = frame.height
