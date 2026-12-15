@@ -37,23 +37,46 @@ object NodeGraphTopologyHelper {
             ?.distinct()
             .orEmpty()
 
-    /** 3-color DFS (WHITE=0, GRAY=1, BLACK=2) over EVERY node, incl. disconnected subgraphs. */
+    private class DfsFrame(
+        val id: String,
+        val deps: List<String>,
+        var idx: Int,
+    )
+
+    /**
+     * Iterative 3-color DFS (WHITE=0, GRAY=1, BLACK=2) over EVERY node, incl.
+     * disconnected subgraphs. Explicit [ArrayDeque] stack => O(1) JVM call depth,
+     * so 10,000-node chains cannot overflow.
+     */
     fun hasAnyCycle(graph: NodeGraph): Boolean {
         val color = HashMap<String, Int>(graph.nodes.size)
+        for (start in graph.nodes.keys) {
+            if ((color[start] ?: 0) != 0) continue
+            val stack = ArrayDeque<DfsFrame>()
+            color[start] = 1
+            stack.addLast(DfsFrame(start, depsOf(graph.nodes, start), 0))
+            while (stack.isNotEmpty()) {
+                val frame = stack.last()
+                if (frame.idx < frame.deps.size) {
+                    val dep = frame.deps[frame.idx]
+                    frame.idx++
+                    when (color[dep] ?: 0) {
+                        1 -> {
+                            return true
+                        }
 
-        fun dfs(id: String): Boolean {
-            color[id] = 1
-            for (dep in depsOf(graph.nodes, id)) {
-                when (color[dep] ?: 0) {
-                    1 -> return true
-                    0 -> if (dfs(dep)) return true
+                        0 -> {
+                            color[dep] = 1
+                            stack.addLast(DfsFrame(dep, depsOf(graph.nodes, dep), 0))
+                        }
+
+                        else -> {}
+                    }
+                } else {
+                    color[frame.id] = 2
+                    stack.removeLast()
                 }
             }
-            color[id] = 2
-            return false
-        }
-        for (id in graph.nodes.keys) {
-            if ((color[id] ?: 0) == 0 && dfs(id)) return true
         }
         return false
     }
@@ -390,7 +413,18 @@ object NodeGraphTopologyHelper {
         // Both must sit on the primary linear clipSource chain: second consumes first.
         val link = second.inputs["clipSource"] as? NodeInput.FromNode ?: return graph
         if (link.nodeId != first.nodeId) return graph
+        // Fan-out safety: swapping is only well-defined when first feeds nothing but
+        // second. Any side consumer means first is a hub, not a linear chain segment.
+        val firstHasSideConsumer =
+            graph.nodes.values.any { node ->
+                node.nodeId != second.nodeId &&
+                    node.inputs.values.any { it is NodeInput.FromNode && it.nodeId == first.nodeId }
+            }
+        if (firstHasSideConsumer) return graph
         val firstSchema = registry.byId(first.schemaId)
+        val secondSchema = registry.byId(second.schemaId)
+        val firstOut = primaryOutSocket(firstSchema)
+        val secondOut = primaryOutSocket(secondSchema)
         val prevInput = first.inputs["clipSource"]
         var nodes = graph.nodes
         // second takes first's old upstream (or loses the wire)
@@ -403,30 +437,24 @@ object NodeGraphTopologyHelper {
                         second.inputs.remove("clipSource")
                     },
             )
-        // first now consumes second
+        // first now consumes second, on SECOND's declared output socket
         val newFirst =
             first.copy(
-                inputs = first.inputs.putting("clipSource", NodeInput.FromNode(second.nodeId, link.outputSocket)),
+                inputs = first.inputs.putting("clipSource", NodeInput.FromNode(second.nodeId, secondOut)),
             )
         nodes = nodes.putting(first.nodeId, newFirst).putting(second.nodeId, newSecond)
-        // downstream consumer of second now consumes first
+        // every downstream consumer of second (all sockets, no early break) now consumes first
         for ((id, node) in nodes) {
             if (id == first.nodeId || id == second.nodeId) continue
-            val inp = node.inputs["clipSource"] as? NodeInput.FromNode ?: continue
-            if (inp.nodeId == second.nodeId) {
-                nodes =
-                    nodes.putting(
-                        id,
-                        node.copy(
-                            inputs =
-                                node.inputs.putting(
-                                    "clipSource",
-                                    NodeInput.FromNode(first.nodeId, primaryOutSocket(firstSchema)),
-                                ),
-                        ),
-                    )
-                break
+            var inputs = node.inputs
+            var changed = false
+            for ((socketKey, input) in node.inputs) {
+                if (input is NodeInput.FromNode && input.nodeId == second.nodeId) {
+                    inputs = inputs.putting(socketKey, NodeInput.FromNode(first.nodeId, firstOut))
+                    changed = true
+                }
             }
+            if (changed) nodes = nodes.putting(id, node.copy(inputs = inputs))
         }
         // swap canvasPosition.x atomically (y preserved per node)
         val f = nodes.getValue(first.nodeId)

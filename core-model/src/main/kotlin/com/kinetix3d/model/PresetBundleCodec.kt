@@ -127,6 +127,9 @@ object PresetBundleCodec {
             bundle.schemaVersion in 1..CURRENT_VERSION,
         ) { "Unsupported preset schemaVersion ${bundle.schemaVersion}" }
         require(envelopeVersion in 1..CURRENT_VERSION) { "Unsupported preset schemaVersion $envelopeVersion" }
+        require(bundle.schemaVersion == envelopeVersion) {
+            "Envelope schemaVersion ($envelopeVersion) does not match payload schemaVersion (${bundle.schemaVersion})"
+        }
 
         val thumb = bundle.thumbnailWebp
         require(thumb == null || thumb.size <= MAX_THUMBNAIL_BYTES) { "Thumbnail exceeds 256 KB" }
@@ -134,7 +137,8 @@ object PresetBundleCodec {
         val graph = bundle.graph
         require(graph.nodes.size <= MAX_NODES) { "Node count exceeds $MAX_NODES" }
         var totalParams = 0
-        graph.nodes.forEach { (_, node) ->
+        graph.nodes.forEach { (key, node) ->
+            require(key == node.nodeId) { "Node map key '$key' does not match nodeId '${node.nodeId}'" }
             require(
                 node.params.size <= MAX_PARAMS_PER_NODE,
             ) { "Param count exceeds $MAX_PARAMS_PER_NODE on '${node.nodeId}'" }
