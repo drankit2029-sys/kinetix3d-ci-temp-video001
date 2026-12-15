@@ -2,8 +2,9 @@
  * Kinetix3D Studio — engine-render
  * Phase 6B GIF89a exporter. 100% pure Kotlin (no android.*), JVM-testable.
  *
- * Median-cut 256-color palette + LZW encoder. Output is bounded to <= 720p
- * (1280x720) and <= 24 fps; larger requests are clamped by [GifLimits].
+ * Median-cut 256-color palette + LZW encoder (see MedianCutQuantizer /
+ * GifLzwEncoder). Output is bounded to <= 720p (1280x720) and <= 24 fps;
+ * larger requests are clamped by [GifLimits].
  */
 
 package com.kinetix3d.render.export
@@ -218,9 +219,10 @@ class GifExporter(
                         src
                     }
 
-                    frameScratch.size == w * h && src.size == width * height -> {
-                        val scaled = downscale(src, width, height, w, h)
-                        System.arraycopy(scaled, 0, frameScratch, 0, w * h)
+                    // EXP-08: a reused oversized pixel buffer must still be
+                    // downscaled (>= not ==) into the reused scratch frame.
+                    src.size >= width * height -> {
+                        downscaleInto(src, width, height, w, h, frameScratch)
                         frameScratch
                     }
 
@@ -283,8 +285,20 @@ class GifExporter(
         dstW: Int,
         dstH: Int,
     ): IntArray {
-        // Box-average downscale for quality.
         val out = IntArray(dstW * dstH)
+        downscaleInto(src, srcW, srcH, dstW, dstH, out)
+        return out
+    }
+
+    /** Zero-alloc box-average downscale writing directly into [dst]. */
+    private fun downscaleInto(
+        src: IntArray,
+        srcW: Int,
+        srcH: Int,
+        dstW: Int,
+        dstH: Int,
+        dst: IntArray,
+    ) {
         for (y in 0 until dstH) {
             val y0 = y * srcH / dstH
             val y1 = max(y0 + 1, (y + 1) * srcH / dstH)
@@ -307,9 +321,9 @@ class GifExporter(
                     }
                 }
                 if (n == 0) {
-                    out[y * dstW + x] = src[(y0.coerceIn(0, srcH - 1)) * srcW + x0.coerceIn(0, srcW - 1)]
+                    dst[y * dstW + x] = src[(y0.coerceIn(0, srcH - 1)) * srcW + x0.coerceIn(0, srcW - 1)]
                 } else {
-                    out[y * dstW + x] =
+                    dst[y * dstW + x] =
                         (((a / n).toInt() and 0xFF) shl 24) or
                         (((r / n).toInt() and 0xFF) shl 16) or
                         (((g / n).toInt() and 0xFF) shl 8) or
@@ -317,446 +331,5 @@ class GifExporter(
                 }
             }
         }
-        return out
-    }
-}
-
-/** Median-cut color quantization over ARGB pixels. */
-object MedianCutQuantizer {
-    /** Cap on distinct colors tracked (memory bound on photographic frames). */
-    const val MAX_UNIQUE_COLORS: Int = 32_768
-
-    /** Cap on the per-frame nearest-color cache (bounded-RAM streaming GIF). */
-    const val MAX_COLOR_CACHE: Int = 32_768
-
-    /**
-     * Returns a palette of <= [maxColors] ARGB entries (opaque; alpha folded
-     * into the color). Deterministic ordering by first split sequence.
-     */
-    fun quantize(
-        frames: List<IntArray>,
-        pixelsPerFrame: Int,
-        maxColors: Int = 256,
-    ): IntArray {
-        val histogram = HashMap<Int, Int>()
-        for (frame in frames) {
-            val limit = min(frame.size, pixelsPerFrame)
-            var i = 0
-            while (i < limit) {
-                val argb = frame[i]
-                // Fully transparent pixels map to a single entry.
-                val key = if ((argb ushr 24) == 0) 0 else (argb or (0xFF shl 24))
-                val existing = histogram[key]
-                if (existing != null) {
-                    histogram[key] = existing + 1
-                } else if (histogram.size < MAX_UNIQUE_COLORS) {
-                    histogram[key] = 1
-                }
-                i++
-            }
-        }
-        if (histogram.isEmpty()) return intArrayOf(0xFF000000.toInt())
-
-        val colors = histogram.keys.toIntArray()
-        val counts = IntArray(colors.size) { histogram.getValue(colors[it]) }
-        if (colors.size <= maxColors) return colors
-
-        data class Box(
-            val from: Int,
-            val to: Int,
-            val range: Long,
-            val channel: Int,
-        )
-
-        fun boxRange(
-            from: Int,
-            to: Int,
-        ): Pair<Long, Int> {
-            var rMin = Int.MAX_VALUE
-            var rMax = Int.MIN_VALUE
-            var gMin = Int.MAX_VALUE
-            var gMax = Int.MIN_VALUE
-            var bMin = Int.MAX_VALUE
-            var bMax = Int.MIN_VALUE
-            for (i in from until to) {
-                val c = colors[i]
-                val r = (c ushr 16) and 0xFF
-                val g = (c ushr 8) and 0xFF
-                val b = c and 0xFF
-                rMin = min(rMin, r)
-                rMax = max(rMax, r)
-                gMin = min(gMin, g)
-                gMax = max(gMax, g)
-                bMin = min(bMin, b)
-                bMax = max(bMax, b)
-            }
-            val rRange = (rMax - rMin).toLong()
-            val gRange = (gMax - gMin).toLong()
-            val bRange = (bMax - bMin).toLong()
-            val (bestRange, channel) =
-                when {
-                    rRange >= gRange && rRange >= bRange -> rRange to 16
-                    gRange >= bRange -> gRange to 8
-                    else -> bRange to 0
-                }
-            // Weight channel range by perceptual importance.
-            val weighted = bestRange * if (channel == 8) 2L else 1L
-            return weighted to channel
-        }
-
-        val boxes = ArrayList<Box>()
-        val firstRange = boxRange(0, colors.size)
-        boxes.add(Box(0, colors.size, firstRange.first, firstRange.second))
-
-        while (boxes.size < maxColors) {
-            // Pick splittable box with largest range.
-            var bestIndex = -1
-            var bestRange = -1L
-            for ((idx, box) in boxes.withIndex()) {
-                if (box.to - box.from > 1 && box.range > bestRange) {
-                    bestRange = box.range
-                    bestIndex = idx
-                }
-            }
-            if (bestIndex < 0) break
-            val box = boxes.removeAt(bestIndex)
-            // Sort slice by box channel then split at weighted median.
-            val indices = (box.from until box.to).toMutableList()
-            val channelShift = box.channel
-            indices.sortBy { (colors[it] ushr channelShift) and 0xFF }
-            // Reorder colors+counts in place for the slice.
-            val sortedColors = IntArray(indices.size) { colors[indices[it]] }
-            for (i in indices.indices) colors[box.from + i] = sortedColors[i]
-
-            var total = 0L
-            for (i in box.from until box.to) total += counts[i]
-            var acc = 0L
-            var split = box.from + 1
-            for (i in box.from until box.to - 1) {
-                acc += counts[i]
-                if (acc * 2 >= total) {
-                    split = i + 1
-                    break
-                }
-            }
-            split = split.coerceIn(box.from + 1, box.to - 1)
-            val rangeA = boxRange(box.from, split)
-            val rangeB = boxRange(split, box.to)
-            boxes.add(Box(box.from, split, rangeA.first, rangeA.second))
-            boxes.add(Box(split, box.to, rangeB.first, rangeB.second))
-        }
-
-        // Palette = count-weighted average of each box.
-        val palette = IntArray(boxes.size)
-        for ((idx, box) in boxes.withIndex()) {
-            var a = 0L
-            var r = 0L
-            var g = 0L
-            var b = 0L
-            var n = 0L
-            for (i in box.from until box.to) {
-                val c = colors[i]
-                val w = counts[i].toLong()
-                a += ((c ushr 24) and 0xFF) * w
-                r += ((c ushr 16) and 0xFF) * w
-                g += ((c ushr 8) and 0xFF) * w
-                b += (c and 0xFF) * w
-                n += w
-            }
-            if (n == 0L) {
-                palette[idx] = 0xFF000000.toInt()
-            } else {
-                palette[idx] =
-                    (((a / n).toInt() and 0xFF) shl 24) or
-                    (((r / n).toInt() and 0xFF) shl 16) or
-                    (((g / n).toInt() and 0xFF) shl 8) or
-                    ((b / n).toInt() and 0xFF)
-            }
-        }
-        return palette
-    }
-
-    /** Map ARGB [pixels] to nearest palette indices (cached per color). */
-    fun mapToIndices(
-        pixels: IntArray,
-        pixelCount: Int,
-        palette: IntArray,
-    ): ByteArray {
-        val out = ByteArray(pixelCount)
-        mapToIndicesInto(pixels, pixelCount, palette, out)
-        return out
-    }
-
-    /** Bounded-RAM variant writing into a caller-owned reused buffer. */
-    fun mapToIndicesInto(
-        pixels: IntArray,
-        pixelCount: Int,
-        palette: IntArray,
-        out: ByteArray,
-    ) {
-        val cache = HashMap<Int, Int>()
-        val limit = min(pixelCount, pixels.size)
-        for (i in 0 until limit) {
-            val argb = pixels[i]
-            val key = if ((argb ushr 24) == 0) 0 else (argb or (0xFF shl 24))
-            // Bounded cache (TASK-P0D PSS): noisy frames must not grow the
-            // per-frame color cache without limit (heap PSS spike).
-            val cached = cache[key]
-            val index =
-                if (cached != null) {
-                    cached
-                } else {
-                    val computed = nearestIndex(key, palette)
-                    if (cache.size < MAX_COLOR_CACHE) cache[key] = computed
-                    computed
-                }
-            out[i] = index.toByte()
-        }
-    }
-
-    private fun nearestIndex(
-        argb: Int,
-        palette: IntArray,
-    ): Int {
-        val r = (argb ushr 16) and 0xFF
-        val g = (argb ushr 8) and 0xFF
-        val b = argb and 0xFF
-        var best = 0
-        var bestDist = Long.MAX_VALUE
-        for (i in palette.indices) {
-            val c = palette[i]
-            val dr = r - ((c ushr 16) and 0xFF)
-            val dg = g - ((c ushr 8) and 0xFF)
-            val db = b - (c and 0xFF)
-            // Weighted Euclidean (perceptual-ish).
-            val dist = dr.toLong() * dr * 3 + dg.toLong() * dg * 6 + db.toLong() * db
-            if (dist < bestDist) {
-                bestDist = dist
-                best = i
-            }
-        }
-        return best
-    }
-}
-
-/** Low-level GIF89a block writer + LZW. */
-class GifWriter {
-    /** Serialize indexed frames + palette into GIF89a bytes. */
-    fun write(
-        frames: List<IndexedGifFrame>,
-        palette: IntArray,
-        fps: Double,
-        loop: Boolean,
-    ): ByteArray {
-        require(frames.isNotEmpty()) { "frames required" }
-        val width = frames[0].width
-        val height = frames[0].height
-        frames.forEach { require(it.width == width && it.height == height) { "frame size mismatch" } }
-
-        // Pad palette to a power of two (2..256) for the global color table.
-        val paletteBits = paletteBits(palette.size)
-        val tableSize = 1 shl paletteBits
-
-        val out = ByteBufferWriter()
-        // Header.
-        out.writeAscii("GIF89a")
-        // Logical Screen Descriptor.
-        out.writeShortLe(width)
-        out.writeShortLe(height)
-        val globalTableFlag = 1 shl 7
-        val colorResolution = 7 shl 4 // 8 bits per primary
-        val sortFlag = 0
-        out.writeByte(globalTableFlag or colorResolution or sortFlag or (paletteBits - 1))
-        out.writeByte(0) // background color index
-        out.writeByte(0) // aspect ratio
-        // Global Color Table.
-        for (i in 0 until tableSize) {
-            val c = if (i < palette.size) palette[i] else 0xFF000000.toInt()
-            out.writeByte((c ushr 16) and 0xFF)
-            out.writeByte((c ushr 8) and 0xFF)
-            out.writeByte(c and 0xFF)
-        }
-        // Netscape looping extension.
-        if (loop) {
-            out.writeByte(0x21)
-            out.writeByte(0xFF)
-            out.writeByte(0x0B)
-            out.writeAscii("NETSCAPE2.0")
-            out.writeByte(0x03)
-            out.writeByte(0x01)
-            out.writeShortLe(0) // infinite loop
-            out.writeByte(0x00)
-        }
-        val delay = GifLimits.delayHundredths(fps)
-        for (frame in frames) {
-            // Graphic Control Extension.
-            out.writeByte(0x21)
-            out.writeByte(0xF9)
-            out.writeByte(0x04)
-            out.writeByte(0x04) // disposal = restore to background, no transparency
-            out.writeShortLe(delay)
-            out.writeByte(0) // transparent color index (unused)
-            out.writeByte(0) // block terminator
-            // Image Descriptor.
-            out.writeByte(0x2C)
-            out.writeShortLe(0)
-            out.writeShortLe(0)
-            out.writeShortLe(frame.width)
-            out.writeShortLe(frame.height)
-            out.writeByte(0) // no local color table, no interlace
-            // LZW image data.
-            val minCodeSize = max(2, paletteBits)
-            out.writeByte(minCodeSize)
-            val lzw = LzwEncoder(minCodeSize)
-            val compressed = lzw.encode(frame.indices)
-            writeSubBlocks(out, compressed)
-        }
-        // Trailer.
-        out.writeByte(0x3B)
-        return out.toByteArray()
-    }
-
-    /** Bits per palette index: 1..8. */
-    fun paletteBits(paletteSize: Int): Int {
-        var bits = 1
-        while ((1 shl bits) < paletteSize.coerceAtLeast(2) && bits < 8) bits++
-        return bits
-    }
-
-    private fun writeSubBlocks(
-        out: ByteBufferWriter,
-        data: ByteArray,
-    ) {
-        var offset = 0
-        while (offset < data.size) {
-            val len = min(255, data.size - offset)
-            out.writeByte(len)
-            out.writeBytes(data, offset, len)
-            offset += len
-        }
-        out.writeByte(0) // block terminator
-    }
-}
-
-/** GIF variable-length LZW encoder (LSB-first bit packing). */
-class LzwEncoder(
-    private val minCodeSize: Int,
-) {
-    private val clearCode = 1 shl minCodeSize
-    private val endCode = clearCode + 1
-
-    /** Encode palette [indices] into GIF LZW-compressed bytes. */
-    fun encode(indices: ByteArray): ByteArray {
-        val out = BitPacker()
-        var codeSize = minCodeSize + 1
-        var nextCode = endCode + 1
-        var dictionary = HashMap<Long, Int>()
-
-        out.write(clearCode, codeSize)
-        if (indices.isEmpty()) {
-            out.write(endCode, codeSize)
-            return out.finish()
-        }
-        var prefix = indices[0].toInt() and 0xFF
-        for (i in 1 until indices.size) {
-            val k = indices[i].toInt() and 0xFF
-            val key = (prefix.toLong() shl 8) or k.toLong()
-            val existing = dictionary[key]
-            if (existing != null) {
-                prefix = existing
-            } else {
-                out.write(prefix, codeSize)
-                if (nextCode < 4096) {
-                    dictionary[key] = nextCode
-                    nextCode++
-                    if (nextCode > (1 shl codeSize) && codeSize < 12) codeSize++
-                } else {
-                    out.write(clearCode, codeSize)
-                    dictionary = HashMap()
-                    codeSize = minCodeSize + 1
-                    nextCode = endCode + 1
-                }
-                prefix = k
-            }
-        }
-        out.write(prefix, codeSize)
-        // Code size may have grown after the final dictionary insert.
-        if (nextCode > (1 shl codeSize) && codeSize < 12) codeSize++
-        out.write(endCode, codeSize)
-        return out.finish()
-    }
-
-    private class BitPacker {
-        private val bytes = ByteBufferWriter()
-        private var accum: Int = 0
-        private var bitCount: Int = 0
-
-        fun write(
-            value: Int,
-            bits: Int,
-        ) {
-            var v = value
-            var remaining = bits
-            while (remaining > 0) {
-                val take = min(8 - bitCount, remaining)
-                accum = accum or ((v and ((1 shl take) - 1)) shl bitCount)
-                bitCount += take
-                v = v ushr take
-                remaining -= take
-                if (bitCount == 8) {
-                    bytes.writeByte(accum and 0xFF)
-                    accum = 0
-                    bitCount = 0
-                }
-            }
-        }
-
-        fun finish(): ByteArray {
-            if (bitCount > 0) {
-                bytes.writeByte(accum and 0xFF)
-                accum = 0
-                bitCount = 0
-            }
-            return bytes.toByteArray()
-        }
-    }
-}
-
-/** Growable byte sink with little-endian helpers. */
-internal class ByteBufferWriter {
-    private var buffer = ByteArray(1024)
-    private var size = 0
-
-    fun writeByte(value: Int) {
-        ensure(1)
-        buffer[size++] = (value and 0xFF).toByte()
-    }
-
-    fun writeBytes(
-        data: ByteArray,
-        offset: Int,
-        length: Int,
-    ) {
-        ensure(length)
-        System.arraycopy(data, offset, buffer, size, length)
-        size += length
-    }
-
-    fun writeShortLe(value: Int) {
-        writeByte(value and 0xFF)
-        writeByte((value ushr 8) and 0xFF)
-    }
-
-    fun writeAscii(text: String) {
-        for (c in text) writeByte(c.code)
-    }
-
-    fun toByteArray(): ByteArray = buffer.copyOf(size)
-
-    private fun ensure(extra: Int) {
-        if (size + extra <= buffer.size) return
-        var newSize = buffer.size
-        while (newSize < size + extra) newSize *= 2
-        buffer = buffer.copyOf(newSize)
     }
 }
