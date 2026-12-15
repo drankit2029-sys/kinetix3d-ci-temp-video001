@@ -10,6 +10,7 @@
 
 package com.kinetix3d.render.kernels
 
+import android.opengl.EGL14
 import android.opengl.GLES20
 import android.opengl.GLES30
 import com.kinetix3d.model.DeviceCapabilityProfile
@@ -17,6 +18,8 @@ import com.kinetix3d.model.HardwareTier
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 class Particles2DKernel(
     private val profile: DeviceCapabilityProfile = DeviceCapabilityProfile.tier2Default(),
@@ -26,10 +29,25 @@ class Particles2DKernel(
     private var quadVbo = 0
     private var ready = false
 
+    // Cached uniform locations (SIM-05): queried once at initialize(), never per frame.
+    private var uTextureLoc = -1
+    private var uTimeLoc = -1
+    private var uSeedLoc = -1
+    private var uBirthRateLoc = -1
+    private var uLifetimeLoc = -1
+    private var uGravityLoc = -1
+    private var uDragLoc = -1
+    private var uTurbulenceLoc = -1
+    private var uFloorYLoc = -1
+    private var uRestitutionLoc = -1
+    private var uAspectLoc = -1
+
+    /** Compile program + static quad. Must run on the GL thread. Idempotent. */
     fun initialize(): Boolean {
+        if (ready) return true
         program = compileProgram(VERTEX_SHADER, FRAGMENT_SHADER)
         if (program == 0) return false
-        // static 6-vertex quad (two triangles)
+        // static 6-vertex quad (two triangles), strict CCW under Y-down NDC
         val vaoArr = IntArray(1)
         GLES30.glGenVertexArrays(1, vaoArr, 0)
         vao = vaoArr[0]
@@ -40,15 +58,15 @@ class Particles2DKernel(
             floatArrayOf(
                 0f,
                 0f,
-                1f,
-                0f,
                 0f,
                 1f,
                 1f,
                 0f,
                 1f,
-                1f,
                 0f,
+                0f,
+                1f,
+                1f,
                 1f,
             )
         val buf: FloatBuffer = ByteBuffer.allocateDirect(quad.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -60,6 +78,18 @@ class Particles2DKernel(
         GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 2 * 4, 0)
         GLES30.glBindVertexArray(0)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+
+        uTextureLoc = GLES20.glGetUniformLocation(program, "uTexture")
+        uTimeLoc = GLES20.glGetUniformLocation(program, "uTime")
+        uSeedLoc = GLES20.glGetUniformLocation(program, "uSeed")
+        uBirthRateLoc = GLES20.glGetUniformLocation(program, "uBirthRate")
+        uLifetimeLoc = GLES20.glGetUniformLocation(program, "uLifetime")
+        uGravityLoc = GLES20.glGetUniformLocation(program, "uGravity")
+        uDragLoc = GLES20.glGetUniformLocation(program, "uDrag")
+        uTurbulenceLoc = GLES20.glGetUniformLocation(program, "uTurbulence")
+        uFloorYLoc = GLES20.glGetUniformLocation(program, "uFloorY")
+        uRestitutionLoc = GLES20.glGetUniformLocation(program, "uRestitution")
+        uAspectLoc = GLES20.glGetUniformLocation(program, "uAspect")
         ready = true
         return true
     }
@@ -88,30 +118,29 @@ class Particles2DKernel(
         export: Boolean = false,
         tier: HardwareTier = profile.tier,
     ) {
-        if (!ready) return
+        if (!ready || width <= 0 || height <= 0) return
         val n = ParticleBudgetPolicy.clampCount(count, tier, export)
         if (n <= 0) return
 
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, outputFramebuffer)
         GLES20.glViewport(0, 0, width, height)
         GLES20.glUseProgram(program)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, inputTexture)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uTime"), timeSeconds)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uSeed"), seed)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uBirthRate"), birthRate)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uLifetime"), lifetime.coerceAtLeast(1e-4f))
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uGravity"), gravity)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uDrag"), drag)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uTurbulence"), turbulence)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uFloorY"), floorY)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uRestitution"), restitution.coerceIn(0f, 1f))
-        GLES20.glUniform2f(
-            GLES20.glGetUniformLocation(program, "uAspect"),
-            width.toFloat() / height.coerceAtLeast(1),
-            1f,
-        )
+        GLES20.glUniform1i(uTextureLoc, 0)
+        GLES20.glUniform1f(uTimeLoc, timeSeconds.finiteOr(0f))
+        GLES20.glUniform1i(uSeedLoc, seed)
+        GLES20.glUniform1f(uBirthRateLoc, birthRate.finiteOr(1f))
+        GLES20.glUniform1f(uLifetimeLoc, lifetime.finiteOr(1f).coerceAtLeast(1e-4f))
+        GLES20.glUniform1f(uGravityLoc, gravity.finiteOr(0f))
+        GLES20.glUniform1f(uDragLoc, drag.finiteOr(0f))
+        GLES20.glUniform1f(uTurbulenceLoc, turbulence.finiteOr(0f))
+        GLES20.glUniform1f(uFloorYLoc, floorY.finiteOr(1f).coerceIn(0f, 1f))
+        GLES20.glUniform1f(uRestitutionLoc, restitution.finiteOr(0.5f).coerceIn(0f, 1f))
+        GLES20.glUniform2f(uAspectLoc, width.toFloat() / height, 1f)
 
         // premultiplied additive blend
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -126,21 +155,21 @@ class Particles2DKernel(
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
     }
 
+    /** Delete all GL resources. Safe without a GL context (pure-JVM no-op). */
     fun release() {
-        if (program != 0) {
-            GLES20.glDeleteProgram(program)
-            program = 0
+        if (!ready && program == 0 && quadVbo == 0 && vao == 0) return
+        if (EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT) {
+            if (program != 0) GLES20.glDeleteProgram(program)
+            if (quadVbo != 0) GLES20.glDeleteBuffers(1, intArrayOf(quadVbo), 0)
+            if (vao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
         }
-        if (quadVbo != 0) {
-            GLES20.glDeleteBuffers(1, intArrayOf(quadVbo), 0)
-            quadVbo = 0
-        }
-        if (vao != 0) {
-            GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
-            vao = 0
-        }
+        program = 0
+        quadVbo = 0
+        vao = 0
         ready = false
     }
+
+    private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
 
     private fun compileProgram(
         vertexSrc: String,
@@ -148,7 +177,12 @@ class Particles2DKernel(
     ): Int {
         val vs = compileShader(GLES20.GL_VERTEX_SHADER, vertexSrc)
         val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fragmentSrc)
-        if (vs == 0 || fs == 0) return 0
+        if (vs == 0 || fs == 0) {
+            // Leak-free partial failure: delete whichever shader did compile.
+            if (vs != 0) GLES20.glDeleteShader(vs)
+            if (fs != 0) GLES20.glDeleteShader(fs)
+            return 0
+        }
         val p = GLES20.glCreateProgram()
         GLES20.glAttachShader(p, vs)
         GLES20.glAttachShader(p, fs)
@@ -181,7 +215,51 @@ class Particles2DKernel(
     }
 
     companion object {
-        private const val VERTEX_SHADER = """#version 300 es
+        /**
+         * Pure-JVM mirror of the 3-regime Y-down floor bounce in [VERTEX_SHADER]:
+         * y grows downward, so the floor is an upper bound on y and an upward
+         * bounce is a negative post-impact velocity.
+         */
+        internal fun evaluateBounceY(
+            p0Y: Float,
+            v0Y: Float,
+            gravity: Float,
+            floorY: Float,
+            restitution: Float,
+            age: Float,
+        ): Float {
+            val g = gravity * 0.1f
+            val a = 0.5f * g
+            val b = v0Y
+            val c = p0Y - floorY
+            val disc = b * b - 4f * a * c
+            var tImpact = -1f
+            if (abs(a) > 1e-5f && disc >= 0f) {
+                val sq = sqrt(disc)
+                val t1 = (-b - sq) / (2f * a)
+                val t2 = (-b + sq) / (2f * a)
+                val tCand = if (minOf(t1, t2) > 0f) minOf(t1, t2) else maxOf(t1, t2)
+                if (tCand > 0f) tImpact = tCand
+            } else if (abs(b) > 1e-5f) {
+                val tLin = -c / b
+                if (tLin > 0f) tImpact = tLin
+            }
+            var posY = p0Y + v0Y * age + 0.5f * g * age * age
+            val rest = restitution.coerceIn(0f, 1f)
+            if (p0Y < floorY && tImpact > 0f && age >= tImpact) {
+                val tAfter = age - tImpact
+                val vyAtImpact = v0Y + g * tImpact
+                val vyBounce = -vyAtImpact * rest
+                if (vyBounce < 0f) {
+                    val yAfter = floorY + vyBounce * tAfter + 0.5f * g * tAfter * tAfter
+                    posY = if (yAfter >= floorY) floorY else minOf(yAfter, floorY)
+                }
+            }
+            if (p0Y <= floorY && gravity >= 0f) posY = minOf(posY, floorY)
+            return posY
+        }
+
+        internal const val VERTEX_SHADER = """#version 300 es
 precision highp float;
 layout(location = 0) in vec2 aCorner; // 6-vertex quad corner in [0,1]
 uniform float uTime;
@@ -228,21 +306,15 @@ vec2 particlePos(float id, float age){
     cos(age * 2.3 + id * 78.233 + float(uSeed)) * uTurbulence * 0.02
   );
   vec2 pos = dragPos + grav + turb;
-  // ---- 3-regime floorY bounce (closed form) ----
+  // ---- 3-regime floorY bounce (closed form, Y-down screen space) ----
   float floorY = clamp(uFloorY, 0.0, 1.0);
   float restitution = clamp(uRestitution, 0.0, 1.0);
-  float vy = v0.y + uGravity * 0.1 * age;
-  // solve first impact time against floor (approx from emission y)
-  float h = max(floorY - p0.y, 1e-4);
-  // regime 0: no impact yet -> free
-  // regime 1: exactly one bounce -> reflected with restitution
-  // regime 2: post-bounce / resting on floor
-  float tImpact = -1.0;
-  // quadratic a t^2 + b t + c = 0 with a=0.5*g, b=v0.y, c=p0.y - floorY
+  // earliest positive root of p0.y + v0.y * t + 0.5 * (uGravity * 0.1) * t * t = floorY
   float a = 0.5 * uGravity * 0.1;
   float b = v0.y;
   float c = p0.y - floorY;
   float disc = b * b - 4.0 * a * c;
+  float tImpact = -1.0;
   if (abs(a) > 1e-5 && disc >= 0.0) {
     float sq = sqrt(disc);
     float t1 = (-b - sq) / (2.0 * a);
@@ -253,24 +325,21 @@ vec2 particlePos(float id, float age){
     float tLin = -c / b;
     if (tLin > 0.0) tImpact = tLin;
   }
-  if (tImpact >= 0.0 && age >= tImpact) {
+  if (p0.y < floorY && tImpact > 0.0 && age >= tImpact) {
     float tAfter = age - tImpact;
     float vyAtImpact = v0.y + uGravity * 0.1 * tImpact;
-    float vyBounce = -vyAtImpact * restitution; // reflect
-    if (vyBounce > 0.0) {
-      // regime 1/2: ballistic after bounce, then clamp to floor when resting
+    float vyBounce = -vyAtImpact * restitution; // reflect (negative == upward in Y-down)
+    if (vyBounce < 0.0) {
       float yAfter = floorY + vyBounce * tAfter + 0.5 * uGravity * 0.1 * tAfter * tAfter;
       if (yAfter >= floorY) {
-        pos.y = floorY; // regime 2 resting
+        pos.y = floorY; // regime 2: resting on floor
       } else {
-        pos.y = max(yAfter, floorY); // regime 1 bounce arc
+        pos.y = min(yAfter, floorY); // regime 1: upward bounce arc
       }
-    } else {
-      pos.y = max(pos.y, floorY);
     }
   }
-  // never sink below floor
-  pos.y = max(pos.y, floorY);
+  // Y-down: never sink past the floor while gravity pulls downward.
+  if (p0.y <= floorY && uGravity >= 0.0) pos.y = min(pos.y, floorY);
   return pos;
 }
 
@@ -287,21 +356,19 @@ void main(){
   float cycle = floor(cycleTime / uLifetime);
   float rid = id + cycle * slotsPerCycle;
   vec2 pos = particlePos(rid, age);
-  // apply randomness re-key
-  pos = mix(pos, particlePos(rid + 0.5, age), 0.0);
 
-  // quad corner offset (point-sprite fallback uses corner=0.5)
+  // quad corner offset (point-sprite fallback uses corner=0.5); aspect applies to the sprite only
   float size = 0.01 * (1.0 - life);
-  vec2 corner = (aCorner - 0.5) * size;
-  vec2 ndc = (pos + corner) * 2.0 - 1.0;
-  ndc.x *= uAspect.x;
+  vec2 corner = vec2((aCorner.x - 0.5) * size / max(uAspect.x, 1e-4), (aCorner.y - 0.5) * size);
+  // Y-down [0,1] -> OpenGL NDC (y = 0 emits at top, falls downward toward floorY)
+  vec2 ndc = vec2((pos.x + corner.x) * 2.0 - 1.0, 1.0 - (pos.y + corner.y) * 2.0);
   gl_Position = vec4(ndc, 0.0, 1.0);
   vUv = aCorner;
   vLife = life;
 }
 """
 
-        private const val FRAGMENT_SHADER = """#version 300 es
+        internal const val FRAGMENT_SHADER = """#version 300 es
 precision highp float;
 in vec2 vUv;
 in float vLife;
@@ -313,12 +380,11 @@ void main(){
   float d = length(c);
   float soft = smoothstep(0.5, 0.0, d);
   float fade = 1.0 - vLife;
-  float a = soft * fade;
+  float a = clamp(soft * fade, 0.0, 1.0);
   vec4 tex = texture(uTexture, vUv);
-  vec3 rgb = tex.rgb;
-  float outA = clamp(a * tex.a + a * 0.0, 0.0, 1.0);
-  // premultiplied output
-  fragColor = vec4(rgb * outA + vec3(1.0, 0.8, 0.4) * a * (1.0 - tex.a), outA);
+  vec3 rgb = mix(vec3(1.0, 0.8, 0.4), tex.rgb, clamp(tex.a, 0.0, 1.0));
+  // premultiplied output: rgb <= a everywhere
+  fragColor = vec4(rgb * a, a);
 }
 """
     }
