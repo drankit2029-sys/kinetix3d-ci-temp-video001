@@ -64,6 +64,12 @@ import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioSurfaceClickable
 
+/**
+ * TASK-025 §3.3: start padding aligning the "FX Stack (N)" header with InspectorFxRootPanel's
+ * 6.dp header row. Kept as a constant so the unit test can assert the retained value.
+ */
+internal val ClipFxStackTitleStartPadding = 6.dp
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ClipFxStackPanel(
@@ -165,7 +171,7 @@ fun ClipFxStackPanel(
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 1,
                 softWrap = false,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(start = ClipFxStackTitleStartPadding),
             )
             ObsidianIconButton(
                 icon = StudioIcons.SplitCompare,

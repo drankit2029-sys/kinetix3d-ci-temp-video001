@@ -22,16 +22,21 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -500,6 +505,14 @@ internal fun StudioSidePanel(
         export.snapshotContextProvider = { snapshotContext }
         export.snapshotProjectProvider = { holder.timeline.demoState }
     }
+    // TASK-025 §3.3: single bottom-nav inset owner for the outer side-panel scroll viewport
+    // (windowInsetsPadding auto-consumes navigationBars inside an ancestor StudioBottomSheet).
+    val bottomNavInsetModifier =
+        if (reserveBottomNavInset && WindowInsets.navigationBars.getBottom(LocalDensity.current) > 0) {
+            Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+        } else {
+            Modifier
+        }
     Column(
         modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -563,7 +576,7 @@ internal fun StudioSidePanel(
         }
         if (usesOuterSidePanelScroll(effectiveTab)) {
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                Modifier.weight(1f).then(bottomNavInsetModifier).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 when (effectiveTab) {
@@ -594,6 +607,9 @@ internal fun StudioSidePanel(
                             platformApi = platformApi,
                             onAddEffectClick = { holder.showAddFxSheetState.value = true },
                             onGraphChanged = onGraphChanged,
+                            // Outer scroll owns both scrolling and the single bottom-nav inset.
+                            enableScroll = false,
+                            reserveBottomNavInset = false,
                         )
                         ColorLookRow(
                             activeLook = detectActiveColorLookPreset(effectiveNodeGraph),
