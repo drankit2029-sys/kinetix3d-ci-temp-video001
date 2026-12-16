@@ -38,3 +38,6 @@
 -keep class com.kinetix3d.studio.KinetixApplication { *; }
 -keep class com.kinetix3d.studio.ProxyPreemptionController { *; }
 -keep class androidx.core.content.FileProvider { *; }
+# ---- Media3 Extractor (1.11.1) R8 Hygiene ----
+-dontwarn androidx.media3.**
+-keep class androidx.media3.extractor.Extractor { *; }
