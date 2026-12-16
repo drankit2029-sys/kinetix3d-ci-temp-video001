@@ -13,6 +13,7 @@ package com.kinetix3d.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +69,7 @@ import com.kinetix3d.model.NodeSchemaIds
 import com.kinetix3d.model.ParamChannel
 import com.kinetix3d.model.PresetShareCardCodec
 import com.kinetix3d.model.PresetShareCardPayload
+import com.kinetix3d.model.QrMatrix
 import com.kinetix3d.model.QrMatrixEncoder
 import com.kinetix3d.model.Vec2
 import com.kinetix3d.ui.theme.LocalKinetixColors
@@ -78,6 +81,13 @@ import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 sealed interface PresetEncodeState {
     data class Ready(
@@ -237,8 +247,15 @@ fun PresetShareCardSheet(
     modifier: Modifier = Modifier,
     onTextInputOrModalActiveChange: (Boolean) -> Unit = {},
     pluginRegistry: KinetixPluginRegistry = KinetixPluginRegistry.default,
+    // Test seams (defaulted: 100% source/binary compatible with existing callers).
+    qrEncoder: (String) -> QrMatrix? = { runCatching { QrMatrixEncoder.encode(it) }.getOrNull() },
+    pngRenderer: (Context, QrMatrix, String, String, String) -> File = { ctx, matrix, cardTitle, handle, url ->
+        PresetShareCardPngRenderer.renderCardBitmap(ctx, matrix, cardTitle, handle, url)
+    },
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val currentVisible by rememberUpdatedState(visible)
     val activeChangeState = rememberUpdatedState(onTextInputOrModalActiveChange)
     var fieldFocused by remember { mutableStateOf(false) }
 
@@ -287,12 +304,27 @@ fun PresetShareCardSheet(
 
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     var pngError by remember(visible) { mutableStateOf<String?>(null) }
+    var isExportingPng by remember(visible) { mutableStateOf(false) }
+    var activeExportJob by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(visible) {
+        onDispose {
+            activeExportJob?.cancel()
+            activeExportJob = null
+        }
+    }
+    LaunchedEffect(visible) {
+        if (!visible) {
+            activeExportJob?.cancel()
+            activeExportJob = null
+            isExportingPng = false
+        }
+    }
     StudioBottomSheet(
         show = visible,
         onDismiss = ::dismiss,
         title = "Preset share card",
         sheetGesturesEnabled = screenHeightDp >= 500,
-        maxHeightFraction = 0.55f,
+        maxHeightFraction = if (screenHeightDp < 500) 0.85f else 0.55f,
     ) {
         Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (screenHeightDp < 500) {
@@ -301,14 +333,7 @@ fun PresetShareCardSheet(
                         icon = StudioIcons.Close,
                         contentDescription = "Close",
                         onClick = ::dismiss,
-                        minTouchTarget = 44.dp,
-                    )
-                    Text(
-                        text = "Preset share card",
-                        color = LocalKinetixColors.current.inkPrimary,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f),
+                        minTouchTarget = 48.dp,
                     )
                 }
             }
@@ -324,7 +349,7 @@ fun PresetShareCardSheet(
                     selectedIndex = selectedTab,
                     onSelect = { selectedTab = it },
                     modifier = Modifier.fillMaxWidth(),
-                    minTouchTarget = 44.dp,
+                    minTouchTarget = 48.dp,
                 )
 
                 if (selectedTab == 0) {
@@ -364,12 +389,11 @@ fun PresetShareCardSheet(
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
                                     softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
-                            val qrMatrix =
-                                remember(state.shareUrl) {
-                                    runCatching { QrMatrixEncoder.encode(state.shareUrl) }.getOrNull()
-                                }
+                            val qrMatrix = remember(state.shareUrl, qrEncoder) { qrEncoder(state.shareUrl) }
                             if (qrMatrix != null) {
                                 val qrSize = if (screenHeightDp < 500) 148.dp else 200.dp
                                 Box(
@@ -430,20 +454,41 @@ fun PresetShareCardSheet(
                             PresetSheetButton(
                                 label = "Share Card PNG",
                                 onClick = {
-                                    val matrix = qrMatrix
-                                    if (matrix != null) {
-                                        runCatching {
-                                            val file =
-                                                PresetShareCardPngRenderer.renderCardBitmap(
-                                                    context = context,
-                                                    matrix = matrix,
-                                                    title = title,
-                                                    creatorHandle = creatorHandle,
-                                                    shareUrl = state.shareUrl,
-                                                )
-                                            PresetShareCardPngRenderer.shareCardPng(context, file)
-                                        }.onFailure { failure ->
-                                            pngError = failure.message ?: "Could not render share card PNG"
+                                    if (!isExportingPng) {
+                                        pngError = null
+                                        val matrix = qrMatrix
+                                        if (matrix == null) {
+                                            pngError = "QR code is not ready to export"
+                                        } else {
+                                            isExportingPng = true
+                                            activeExportJob =
+                                                scope.launch {
+                                                    val job = coroutineContext[Job]
+                                                    try {
+                                                        val file =
+                                                            withContext(Dispatchers.IO) {
+                                                                pngRenderer(
+                                                                    context,
+                                                                    matrix,
+                                                                    title,
+                                                                    creatorHandle,
+                                                                    state.shareUrl,
+                                                                )
+                                                            }
+                                                        if (currentVisible && isActive) {
+                                                            PresetShareCardPngRenderer.shareCardPng(context, file)
+                                                        }
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (t: Throwable) {
+                                                        pngError = t.message ?: "Could not render share card PNG"
+                                                    } finally {
+                                                        if (activeExportJob === job) {
+                                                            activeExportJob = null
+                                                            isExportingPng = false
+                                                        }
+                                                    }
+                                                }
                                         }
                                     }
                                 },
@@ -579,7 +624,7 @@ private fun PresetSheetTextField(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .background(
                         LocalKinetixColors.current.surfaceControl,
                         RoundedCornerShape(StudioShapeTokens.radiusMd),
@@ -620,7 +665,7 @@ private fun PresetSheetButton(
     Button(
         onClick = onClick,
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-        modifier = modifier.defaultMinSize(minHeight = 44.dp),
+        modifier = modifier.defaultMinSize(minHeight = 48.dp),
         colors =
             ButtonDefaults.buttonColors(
                 containerColor =
@@ -640,8 +685,8 @@ private fun PresetSheetButton(
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = 2,
+            softWrap = true,
             overflow = TextOverflow.Ellipsis,
         )
     }

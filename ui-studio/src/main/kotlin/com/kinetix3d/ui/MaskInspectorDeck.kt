@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -24,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -161,14 +164,19 @@ fun MaskInspectorDeck(
             Box(
                 Modifier
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .clickable(role = Role.Button) {
-                        if (isLocked) {
-                            guardedInvert(invert)
-                        } else {
-                            invert = !invert
-                            guardedInvert(invert)
-                        }
-                    }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    .toggleable(
+                        value = invert,
+                        role = Role.Switch,
+                        onValueChange = { next ->
+                            if (isLocked) {
+                                guardedInvert(invert)
+                            } else {
+                                invert = next
+                                guardedInvert(next)
+                            }
+                        },
+                    ).semantics(mergeDescendants = true) { contentDescription = "Invert mask" }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
