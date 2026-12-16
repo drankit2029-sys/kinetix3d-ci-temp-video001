@@ -24,6 +24,7 @@ import com.kinetix3d.platform.PlatformApiProvider
 import com.kinetix3d.platform.api.PlatformApi
 import com.kinetix3d.platform.ops.DiagnosticRingBuffer
 import com.kinetix3d.platform.ops.RemoteConfigStore
+import com.kinetix3d.render.DagRenderExecutor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -224,8 +225,9 @@ class KinetixApplication : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        if (shouldTrimOnMemoryLevel(level)) {
             offscreenReaderCache.closeAsync()
+            DagRenderExecutor.requestTrimAll()
         }
     }
 
@@ -237,7 +239,9 @@ class KinetixApplication : Application() {
         super.onTerminate()
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "KinetixApplication"
+
+        internal fun shouldTrimOnMemoryLevel(level: Int): Boolean = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
     }
 }

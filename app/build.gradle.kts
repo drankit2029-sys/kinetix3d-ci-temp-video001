@@ -38,7 +38,13 @@ val allowDebugSignRelease =
 val includeX86Abis =
     (findProperty("includeX86Abis") as String?)?.equals("true", ignoreCase = true) == true
 val isX86_64Host = System.getProperty("os.arch") in setOf("x86_64", "amd64")
-val releaseAbis =
+val explicitReleaseAbis =
+    (findProperty("kinetixReleaseAbis") as String?)
+        ?.split(",")
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        .orEmpty()
+val defaultReleaseAbis =
     buildList {
         add("arm64-v8a")
         if (isX86_64Host) {
@@ -48,6 +54,7 @@ val releaseAbis =
             }
         }
     }
+val releaseAbis = if (explicitReleaseAbis.isNotEmpty()) explicitReleaseAbis else defaultReleaseAbis
 val resolvedVersionCode = (findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
 val resolvedVersionName = (findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0"
 
