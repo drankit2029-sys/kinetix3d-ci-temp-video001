@@ -157,13 +157,16 @@ object TextClipHelper {
             comp.clips.values.any { clip ->
                 clip.trackId == trackId && clip.timelineInUs < endUs && clip.timelineOutUs > startUs
             }
-        // First VIDEO track above V1 (list order after the V1 entry) with no overlap.
+        // NLE stacking puts upper VIDEO tracks before V1 ([V3, V2, V1]): pick the
+        // nearest free one above V1 (V2 before V3), falling back to all VIDEO tracks.
         val v1Index = comp0.tracks.indexOfFirst { it.trackId == "V1" }
         val upperTracks =
-            comp0.tracks
-                .drop(if (v1Index >= 0) v1Index + 1 else 0)
-                .filter { it.type == TrackType.VIDEO }
-        val freeUpper = upperTracks.firstOrNull { !overlaps(it.trackId, comp0) }
+            when {
+                v1Index > 0 -> comp0.tracks.take(v1Index).filter { it.type == TrackType.VIDEO }
+                v1Index == 0 -> emptyList()
+                else -> comp0.tracks.filter { it.type == TrackType.VIDEO }
+            }
+        val freeUpper = upperTracks.lastOrNull { !overlaps(it.trackId, comp0) }
         val withTrack =
             if (freeUpper != null) {
                 state
@@ -173,7 +176,7 @@ object TextClipHelper {
         val comp = withTrack.activeComposition()
         val chosenTrackId =
             freeUpper?.trackId
-                ?: comp.tracks.lastOrNull { it.type == TrackType.VIDEO }?.trackId
+                ?: comp.tracks.firstOrNull { it.type == TrackType.VIDEO }?.trackId
                 ?: comp0.tracks.firstOrNull { it.type == TrackType.VIDEO }?.trackId
                 ?: "V1"
         val initialSource =
@@ -231,7 +234,7 @@ object TextClipHelper {
                     if (comp.tracks.any { it.trackId == chosenTrackId }) {
                         comp.tracks
                     } else {
-                        comp.tracks.add(TrackNode(chosenTrackId, TrackType.VIDEO))
+                        ProjectEditor.insertTrackOrdered(comp.tracks, TrackNode(chosenTrackId, TrackType.VIDEO))
                     },
             )
         val updated = withTrack.copy(compositions = withTrack.compositions.putting(comp.compositionId, updatedComp))
