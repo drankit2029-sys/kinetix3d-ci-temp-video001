@@ -31,9 +31,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -159,7 +162,23 @@ private fun ScrubTrack(
                 .height(44.dp)
                 // Tag strictly on the interactive track itself (never the outer row).
                 .testTag("viewport_frame_scrubber")
-                .pointerInput(frameRate) {
+                .semantics {
+                    contentDescription = "Frame scrubber"
+                    val d = durationState().coerceAtLeast(0L)
+                    val f = scrubberFraction(playheadState(), d)
+                    progressBarRangeInfo = ProgressBarRangeInfo(f, 0f..1f)
+                    setProgress { target ->
+                        if (d > 0L) {
+                            seekState(
+                                snapToFrameUs((target.coerceIn(0f, 1f) * d).toLong(), frameRate)
+                                    .coerceIn(0L, d),
+                            )
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }.pointerInput(frameRate) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()

@@ -18,15 +18,20 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import kotlin.math.max
@@ -57,16 +62,28 @@ fun BoxScope.Stage3DViewportOverlay(
     val densityScale = LocalDensity.current.density
     // Non-delegated: read only inside the draw phase / pointer coroutine.
     val cameraState = remember { mutableStateOf(initialCamera) }
+    var isDragging by remember { mutableStateOf(false) }
+    var lastExternalCamera by remember { mutableStateOf(initialCamera) }
     val onCameraDeltaState = rememberUpdatedState(onCameraDelta)
     val onCameraChangedState = rememberUpdatedState(onCameraChanged)
     val onTransientState = rememberUpdatedState(onTransientOverridesChanged)
     val onTapState = rememberUpdatedState(onSingleTapFocus)
+
+    // External resets/keyframes arriving mid-drag are applied once the drag ends
+    // instead of being dropped (and never clobber an active drag).
+    LaunchedEffect(initialCamera, isDragging) {
+        if (!isDragging && initialCamera != lastExternalCamera) {
+            cameraState.value = initialCamera
+            lastExternalCamera = initialCamera
+        }
+    }
 
     val gizmoColors = LocalKinetixColors.current
     Canvas(
         modifier =
             modifier
                 .matchParentSize()
+                .semantics { contentDescription = "3D stage viewport, drag to orbit, pinch to zoom" }
                 .pointerInput(fovAdjustmentMode) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -75,6 +92,7 @@ fun BoxScope.Stage3DViewportOverlay(
                         var lastCentroid = down.position
                         var lastSpan = 0f
                         var lastUptimeMs = down.uptimeMillis
+                        isDragging = true
                         onTransientState.value(true)
                         try {
                             while (true) {
@@ -127,6 +145,7 @@ fun BoxScope.Stage3DViewportOverlay(
                                 }
                             }
                         } finally {
+                            isDragging = false
                             onTransientState.value(false)
                         }
                         val isTap =
