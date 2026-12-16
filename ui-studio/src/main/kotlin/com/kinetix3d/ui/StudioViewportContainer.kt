@@ -580,16 +580,18 @@ internal fun StudioViewportContainer(
                         .activeComposition()
                         .polygons,
                 )
+            // TASK-023 NULL-01: capture once so no !! is ever needed below.
+            val rect = compositionRect
             // Passive dashed contour preview when mask exists and not in pen mode
-            if (!polygonPenEnabled && existingShape != null && compositionRect != null && previewVisibleState.value) {
+            if (!polygonPenEnabled && existingShape != null && rect != null && previewVisibleState.value) {
                 Canvas(modifier = Modifier.matchParentSize()) {
                     val pts =
                         PolygonMaskMath.toViewportPoints(
                             existingShape,
-                            compositionRect!!.left,
-                            compositionRect.top,
-                            compositionRect.width,
-                            compositionRect.height,
+                            rect.left,
+                            rect.top,
+                            rect.width,
+                            rect.height,
                         )
                     if (pts.size >= 2) {
                         val path =
@@ -637,14 +639,14 @@ internal fun StudioViewportContainer(
                 modifier = Modifier.matchParentSize(),
                 enabled = polygonPenEnabled && !previewFullscreen && previewVisibleState.value && !viewerSplitEnabled,
                 initialVertices =
-                    if (existingShape != null && compositionRect != null) {
+                    if (existingShape != null && rect != null) {
                         PolygonMaskMath
                             .toViewportPoints(
                                 existingShape,
-                                compositionRect!!.left,
-                                compositionRect.top,
-                                compositionRect.width,
-                                compositionRect.height,
+                                rect.left,
+                                rect.top,
+                                rect.width,
+                                rect.height,
                             ).map { vp ->
                                 PenVertex(
                                     position = Offset(vp.x, vp.y),
@@ -672,7 +674,7 @@ internal fun StudioViewportContainer(
                     if (active) holder.loupeAnchorPxState.value = posPx
                 },
                 onContourChanged = { verts, closedFlag ->
-                    if (compositionRect != null && penClipId.isNotEmpty()) {
+                    if (rect != null && penClipId.isNotEmpty()) {
                         val polygonId = existingShape?.polygonId ?: "mask-$penClipId"
                         val vps =
                             verts.map { v ->
@@ -689,10 +691,10 @@ internal fun StudioViewportContainer(
                             PolygonMaskMath.toNormalizedPolygon(
                                 polygonId,
                                 vps,
-                                compositionRect!!.left,
-                                compositionRect.top,
-                                compositionRect.width,
-                                compositionRect.height,
+                                rect.left,
+                                rect.top,
+                                rect.width,
+                                rect.height,
                                 closed = closedFlag,
                                 feather =
                                     existingShape?.feather ?: 0f,
@@ -701,41 +703,40 @@ internal fun StudioViewportContainer(
                     }
                 },
                 onContourCommit = { verts, closedFlag ->
-                    if (compositionRect != null && penClipId.isNotEmpty()) {
-                        val polygonId = existingShape?.polygonId ?: "mask-$penClipId"
-                        val vps =
-                            verts.map { v ->
-                                ViewportPoint2D(
-                                    v.position.x,
-                                    v.position.y,
-                                    v.inHandle.x,
-                                    v.inHandle.y,
-                                    v.outHandle.x,
-                                    v.outHandle.y,
-                                )
-                            }
-                        val shape =
-                            PolygonMaskMath.toNormalizedPolygon(
-                                polygonId,
-                                vps,
-                                compositionRect!!.left,
-                                compositionRect.top,
-                                compositionRect.width,
-                                compositionRect.height,
-                                closed = closedFlag,
-                                feather =
-                                    existingShape?.feather ?: 0f,
+                    if (rect == null || penClipId.isEmpty()) return@PolygonPenOverlay
+                    val polygonId = existingShape?.polygonId ?: "mask-$penClipId"
+                    val vps =
+                        verts.map { v ->
+                            ViewportPoint2D(
+                                v.position.x,
+                                v.position.y,
+                                v.inHandle.x,
+                                v.inHandle.y,
+                                v.outHandle.x,
+                                v.outHandle.y,
                             )
-                        val committedOk = holder.timeline.commitPolygonContour(penClipId, shape)
-                        if (committedOk) {
-                            holder.renderViewState.value?.setPolygons(emptyMap())
-                            val updatedClip =
-                                holder.timeline.demoState
-                                    .activeComposition()
-                                    .clips[penClipId]
-                            if (updatedClip != null && penClipId == holder.selectedClipIdState.value) {
-                                syncNodeGraphFromClip(holder.nodeGraph, updatedClip.nodeGraph)
-                            }
+                        }
+                    val shape =
+                        PolygonMaskMath.toNormalizedPolygon(
+                            polygonId,
+                            vps,
+                            rect.left,
+                            rect.top,
+                            rect.width,
+                            rect.height,
+                            closed = closedFlag,
+                            feather =
+                                existingShape?.feather ?: 0f,
+                        )
+                    val committedOk = holder.timeline.commitPolygonContour(penClipId, shape)
+                    if (committedOk) {
+                        holder.renderViewState.value?.setPolygons(emptyMap())
+                        val updatedClip =
+                            holder.timeline.demoState
+                                .activeComposition()
+                                .clips[penClipId]
+                        if (updatedClip != null && penClipId == holder.selectedClipIdState.value) {
+                            syncNodeGraphFromClip(holder.nodeGraph, updatedClip.nodeGraph)
                         }
                     }
                     holder.viewportOverlayModeState.value = ViewportOverlayMode.NONE
@@ -791,7 +792,7 @@ internal fun StudioViewportContainer(
                 !imeVisible &&
                 activeSourcePath != null &&
                 mediaError == null &&
-                compositionRect != null
+                rect != null
             ) {
                 val gizmoClipId = holder.selectedClipIdState.value ?: currentActiveClipIdProvider() ?: ""
                 val gizmoClip =
@@ -800,7 +801,7 @@ internal fun StudioViewportContainer(
                         .clips[gizmoClipId]
                 if (gizmoClip != null) {
                     ViewportTransformGizmoOverlay(
-                        compRect = compositionRect!!,
+                        compRect = rect,
                         viewportBounds = Rect(0f, 0f, loupeContainerSize.width, loupeContainerSize.height),
                         clipTransform = gizmoClip.transform,
                         clipId = gizmoClipId,
@@ -1503,26 +1504,7 @@ internal fun TelemetryStatusPillLeaf(
     // Strictly passive (UI-MOTION-BLUEPRINT-LOCKED.md:129; no onClick / StudioHudTouchSlot) so the
     // raw Text("v1_base · <fps> fps · <LIVE|PROXY>") node stays visible in UIAutomator XML
     // (node.attrib["text"]) for burst_p0_int_sm_m366b.sh:711–719.
-    Box(
-        modifier =
-            modifier
-                .clip(pillShape)
-                .drawBehind {
-                    val r = size.height / 2f
-                    drawRoundRect(color = colors.glassSurface, cornerRadius = CornerRadius(r, r))
-                    drawRoundRect(
-                        color = colors.glassBorder,
-                        cornerRadius = CornerRadius(r, r),
-                        style = Stroke(width = 0.5.dp.toPx()),
-                    )
-                }.then(
-                    if (onClick != null) {
-                        Modifier.clickable(role = Role.Button, onClick = onClick)
-                    } else {
-                        Modifier
-                    },
-                ).semantics(mergeDescendants = true) { contentDescription = accessibilityLabel },
-    ) {
+    val pillContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1546,6 +1528,41 @@ internal fun TelemetryStatusPillLeaf(
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+    val pillVisual =
+        Modifier
+            .clip(pillShape)
+            .drawBehind {
+                val r = size.height / 2f
+                drawRoundRect(color = colors.glassSurface, cornerRadius = CornerRadius(r, r))
+                drawRoundRect(
+                    color = colors.glassBorder,
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = 0.5.dp.toPx()),
+                )
+            }
+    // TASK-023 TOUCH-02: live pills get a >= 44.dp hit target on an outer wrapper (the
+    // caller's modifier is applied exactly once); passive pills stay byte-identical.
+    if (onClick == null) {
+        Box(
+            modifier =
+                modifier
+                    .then(pillVisual)
+                    .semantics(mergeDescendants = true) { contentDescription = accessibilityLabel },
+        ) {
+            pillContent()
+        }
+    } else {
+        Box(
+            modifier =
+                modifier
+                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                    .clickable(role = Role.Button, onClick = onClick)
+                    .semantics(mergeDescendants = true) { contentDescription = accessibilityLabel },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(modifier = pillVisual) { pillContent() }
         }
     }
 }

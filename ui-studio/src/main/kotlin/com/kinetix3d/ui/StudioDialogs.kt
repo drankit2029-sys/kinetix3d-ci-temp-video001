@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,7 +30,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -70,7 +68,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -179,6 +176,9 @@ internal fun StatusLine(
     )
 }
 
+// TASK-023 TOUCH-01: shared >= 48.dp touch-target floor for every dialog action.
+private val DialogMinTouchModifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+
 @Composable
 internal fun EqRow(
     label: String,
@@ -192,7 +192,7 @@ internal fun EqRow(
         Text(label, modifier = Modifier.weight(1f))
         TextButton(
             onClick = { onChange((valueDb - 1f).coerceIn(-12f, 12f)) },
-            modifier = Modifier.heightIn(min = 44.dp),
+            modifier = DialogMinTouchModifier.semantics { contentDescription = "Decrease $label" },
         ) {
             Text("−")
         }
@@ -203,7 +203,7 @@ internal fun EqRow(
         )
         TextButton(
             onClick = { onChange((valueDb + 1f).coerceIn(-12f, 12f)) },
-            modifier = Modifier.heightIn(min = 44.dp),
+            modifier = DialogMinTouchModifier.semantics { contentDescription = "Increase $label" },
         ) {
             Text("+")
         }
@@ -585,7 +585,10 @@ internal fun StudioDialogHost(
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { holder.showShortcutsState.value = false }) {
+                    TextButton(
+                        onClick = { holder.showShortcutsState.value = false },
+                        modifier = DialogMinTouchModifier,
+                    ) {
                         Text("Close")
                     }
                 },
@@ -613,7 +616,10 @@ internal fun StudioDialogHost(
                                 "${formatSeconds(marker.ptsUs)} ${marker.label}".trim(),
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(onClick = { timeline.removeMarker(marker.markerId) }) {
+                            TextButton(
+                                onClick = { timeline.removeMarker(marker.markerId) },
+                                modifier = DialogMinTouchModifier,
+                            ) {
                                 Text("Delete")
                             }
                         }
@@ -621,7 +627,10 @@ internal fun StudioDialogHost(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { holder.showMarkersState.value = false }) {
+                TextButton(
+                    onClick = { holder.showMarkersState.value = false },
+                    modifier = DialogMinTouchModifier,
+                ) {
                     Text("Close")
                 }
             },
@@ -655,7 +664,7 @@ internal fun StudioDialogHost(
                                     modifier =
                                         Modifier
                                             .fillMaxWidth()
-                                            .clickable {
+                                            .clickable(role = Role.Button) {
                                                 media.selectAssetForPreview(
                                                     asset,
                                                     persistToPrefs = true,
@@ -678,7 +687,10 @@ internal fun StudioDialogHost(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontSize = 11.sp,
                                         )
-                                        TextButton(onClick = { timeline.removeAsset(asset.assetId) }) {
+                                        TextButton(
+                                            onClick = { timeline.removeAsset(asset.assetId) },
+                                            modifier = DialogMinTouchModifier,
+                                        ) {
                                             Text("Delete")
                                         }
                                     }
@@ -697,6 +709,7 @@ internal fun StudioDialogHost(
                                                     holder.playheadUsState.longValue,
                                                 )
                                             },
+                                            modifier = DialogMinTouchModifier,
                                         ) {
                                             Text("Add")
                                         }
@@ -718,6 +731,7 @@ internal fun StudioDialogHost(
                                                     timeline.onPersist(updated, "bin updated")
                                                 }
                                             },
+                                            modifier = DialogMinTouchModifier,
                                         ) {
                                             Text("Bin: ${asset.binId}")
                                         }
@@ -726,6 +740,7 @@ internal fun StudioDialogHost(
                                                 holder.tagAssetIdState.value = asset.assetId
                                                 holder.tagTextState.value = ""
                                             },
+                                            modifier = DialogMinTouchModifier,
                                         ) {
                                             Text("Tag")
                                         }
@@ -748,12 +763,16 @@ internal fun StudioDialogHost(
                         media.launchImport()
                         holder.showMediaState.value = false
                     },
+                    modifier = DialogMinTouchModifier,
                 ) {
                     Text("Import")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { holder.showMediaState.value = false }) {
+                TextButton(
+                    onClick = { holder.showMediaState.value = false },
+                    modifier = DialogMinTouchModifier,
+                ) {
                     Text("Close")
                 }
             },
@@ -792,6 +811,7 @@ internal fun StudioDialogHost(
                                         timeline.onPersist(updated, "tag removed")
                                     }
                                 },
+                                modifier = DialogMinTouchModifier,
                             ) {
                                 Text("Remove")
                             }
@@ -814,12 +834,16 @@ internal fun StudioDialogHost(
                         }
                         holder.tagTextState.value = ""
                     },
+                    modifier = DialogMinTouchModifier,
                 ) {
                     Text("Add")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { holder.tagAssetIdState.value = null }) {
+                TextButton(
+                    onClick = { holder.tagAssetIdState.value = null },
+                    modifier = DialogMinTouchModifier,
+                ) {
                     Text("Close")
                 }
             },
@@ -884,10 +908,11 @@ internal fun StudioDialogHost(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .clickable {
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clickable(role = Role.Button) {
                                         holder.onOpenProject(project.projectId)
                                         holder.showProjectsState.value = false
-                                    },
+                                    }.padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(project.displayName, modifier = Modifier.weight(1f))
@@ -909,7 +934,7 @@ internal fun StudioDialogHost(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 44.dp),
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                         colors =
                             ButtonDefaults.buttonColors(
                                 containerColor = LocalKinetixColors.current.surfaceElevated,
@@ -926,12 +951,16 @@ internal fun StudioDialogHost(
                         holder.onNewProject()
                         holder.showProjectsState.value = false
                     },
+                    modifier = DialogMinTouchModifier,
                 ) {
                     Text("New Project")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { holder.showProjectsState.value = false }) {
+                TextButton(
+                    onClick = { holder.showProjectsState.value = false },
+                    modifier = DialogMinTouchModifier,
+                ) {
                     Text("Close")
                 }
             },
@@ -1230,18 +1259,11 @@ internal fun StudioDialogHost(
                     }
                 }.getOrElse { "Unable to load open source license notices." }
         }
-        val maxBodyHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.50f).coerceIn(160.dp, 320.dp)
         StudioDialog(
             onDismissRequest = { holder.showOssLicensesState.value = false },
             title = { Text("Open Source Licenses") },
             text = {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = maxBodyHeight)
-                            .verticalScroll(rememberScrollState()),
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     if (noticesText == null) {
                         Text("Loading open source licenses...")
                     } else {
@@ -1290,7 +1312,10 @@ internal fun StudioDialogHost(
                 fontSize = 11.sp,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = { holder.export.corruptProjectNoticeState.value = null }) { Text("Dismiss") }
+            TextButton(
+                onClick = { holder.export.corruptProjectNoticeState.value = null },
+                modifier = DialogMinTouchModifier,
+            ) { Text("Dismiss") }
         }
     }
     // Phase 5D preset manager: KPRS .kpreset SAF import/export + all 8 BuiltInTransitions.all.

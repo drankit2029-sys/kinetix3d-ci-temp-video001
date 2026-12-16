@@ -38,6 +38,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -302,7 +307,36 @@ private fun ColorWheelCanvas(
             modifier
                 .size(136.dp)
                 .testTag("color_wheel_$wheelKey")
-                .pointerInput(wheelKey, enabled) {
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "${wheelKey.replaceFirstChar { it.uppercase() }} color wheel"
+                    stateDescription =
+                        if (!enabled) "Locked" else "X ${(puckFx * 100).toInt()}%, Y ${(puckFy * 100).toInt()}%"
+                    val nudge = { dx: Float, dy: Float ->
+                        if (enabled) {
+                            dragState((puckFx + dx).coerceIn(0f, 1f), (puckFy + dy).coerceIn(0f, 1f))
+                            dragEndState()
+                        } else {
+                            lockedState()
+                        }
+                        true
+                    }
+                    customActions =
+                        listOf(
+                            CustomAccessibilityAction("Reset $wheelKey") {
+                                if (enabled) {
+                                    dragState(0.5f, 0.5f)
+                                    dragEndState()
+                                } else {
+                                    lockedState()
+                                }
+                                true
+                            },
+                            CustomAccessibilityAction("Shift right") { nudge(0.05f, 0f) },
+                            CustomAccessibilityAction("Shift left") { nudge(-0.05f, 0f) },
+                            CustomAccessibilityAction("Shift up") { nudge(0f, -0.05f) },
+                            CustomAccessibilityAction("Shift down") { nudge(0f, 0.05f) },
+                        )
+                }.pointerInput(wheelKey, enabled) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
@@ -364,8 +398,8 @@ private fun ColorWheelCanvas(
                 strokeWidth = 1f,
             )
             val puck = Offset(puckFx * size.width, puckFy * size.height)
-            drawCircle(color = colors.accentPrimary, radius = 9f, center = puck)
-            drawCircle(color = colors.onAccent, radius = 4f, center = puck)
+            drawCircle(color = colors.accentPrimary, radius = 3.5.dp.toPx(), center = puck)
+            drawCircle(color = colors.onAccent, radius = 1.5.dp.toPx(), center = puck)
         }
     }
 }

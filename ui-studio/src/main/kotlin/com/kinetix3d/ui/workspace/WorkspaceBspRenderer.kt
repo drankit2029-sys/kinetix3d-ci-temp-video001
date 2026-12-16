@@ -39,8 +39,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
@@ -355,9 +357,10 @@ internal fun BspPaneSwitcherChip(
         Row(
             modifier =
                 Modifier
-                    .defaultMinSize(minWidth = 44.dp, minHeight = headerHeight)
+                    .defaultMinSize(minWidth = 44.dp, minHeight = headerHeight.coerceAtLeast(44.dp))
+                    .semantics(mergeDescendants = true) { role = Role.Button }
                     .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusSm))
-                    .clickable { switcherOpen = true }
+                    .clickable(role = Role.Button) { switcherOpen = true }
                     .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
