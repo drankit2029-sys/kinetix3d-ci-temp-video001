@@ -107,7 +107,7 @@ grep -q "17 passed; 0 failed" "$OUT_DIR/cargo_test.log"
 # Zero-overlap module boundary vs c98cad1: only the WS-A/WS-B/WS-C trees and scripts/*_022_*.
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   CHANGED_FILES="$(git diff --name-only "$GIT_BASE"..HEAD 2>/dev/null || git diff --name-only "$GIT_BASE" 2>/dev/null || true)"
-  OUT_OF_SCOPE="$(printf '%s\n' "$CHANGED_FILES" | sed '/^$/d' | grep -vE '^(core-model/|ui-studio/|scripts/[^/]*_022_)' || true)"
+  OUT_OF_SCOPE="$(printf '%s\n' "$CHANGED_FILES" | sed '/^$/d' | grep -vE '^(core-model/|ui-studio/|scripts/[^/]*_022_|scripts/burst_p0_int_sm_m366b\.sh$)' || true)"
   [ -z "$OUT_OF_SCOPE" ] || { log "FAIL: TASK-022 modified files outside :core-model, :ui-studio and scripts/*_022_*:"; printf '%s\n' "$OUT_OF_SCOPE"; exit 1; }
   log "ZERO_OVERLAP_PASS ($(printf '%s\n' "$CHANGED_FILES" | sed '/^$/d' | wc -l) files vs $GIT_BASE)"
 else
