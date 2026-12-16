@@ -10,10 +10,13 @@ package com.kinetix3d.render.export
 
 import android.graphics.Bitmap
 import android.opengl.GLES20
+import android.util.Log
 import com.kinetix3d.model.DeviceCapabilityProfile
 import com.kinetix3d.model.GpuCodecQuirks
 import com.kinetix3d.model.ProjectState
 import com.kinetix3d.model.Stage3DAndSimSchemas
+import com.kinetix3d.render.BlendModeMapper
+import com.kinetix3d.render.CompositeKernel
 import com.kinetix3d.render.DagRenderExecutor
 import com.kinetix3d.render.EglCore
 import com.kinetix3d.render.ReferenceCountedFboPool
@@ -36,6 +39,7 @@ class OffscreenDagFrameReader(
     private var handoff: SequentialClipHandoff? = null
     private var executor: DagRenderExecutor? = null
     private var transitionCompositor: TransitionCompositor? = null
+    private var compositeKernel: CompositeKernel? = null
     private var exportStage3d: Stage3DEngine? = null
     private var readbackBytes: ByteBuffer? = null
     private var cachedPlanGraph: com.kinetix3d.model.NodeGraph? = null
@@ -111,7 +115,9 @@ class OffscreenDagFrameReader(
             )
         executor = dag
         if (!dag.initialize()) return false
-        val compositor = TransitionCompositor()
+        val kernel = CompositeKernel()
+        compositeKernel = kernel
+        val compositor = TransitionCompositor(kernel)
         transitionCompositor = compositor
         if (!compositor.initialize()) return false
         readbackBytes =
@@ -160,38 +166,102 @@ class OffscreenDagFrameReader(
         var outgoingHandle: ReferenceCountedFboPool.Handle? = null
         var incomingHandle: ReferenceCountedFboPool.Handle? = null
         try {
-            if (transitionPair != null) {
+            val needsAuxiliaryFbos =
+                transitionPair != null ||
+                    (overlay != null && seq.maxActiveDecoders <= 1 && alphaFormat == OffscreenAlphaFormat.NONE)
+            if (needsAuxiliaryFbos) {
                 outgoingHandle = fboPool.acquire(width, height)
                 incomingHandle = fboPool.acquire(width, height)
             }
-            val outgoing = outgoingHandle
-            val incoming = incomingHandle
-            if (transitionPair != null && outgoing != null && incoming != null) {
-                val transition = checkNotNull(activeTransition)
-                val overlaySegment = checkNotNull(overlay)
-                // Sequential slot(0) handoff (mirrors HardwareExportSession Tier-3):
-                // outgoing is rendered once, released, then incoming is opened.
-                if (!seq.request(0, base.sourcePath)) return null
-                if (!renderSegment(base, null, outgoing.framebufferId, ptsUs, alphaFormat)) return null
-                seq.request(0, null)
-                if (!seq.request(0, overlaySegment.sourcePath)) return null
-                if (!renderSegment(overlaySegment, null, incoming.framebufferId, ptsUs, alphaFormat)) return null
-                transitionCompositor?.composite(
-                    params = TransitionPlanEvaluator.evaluate(transition, ptsUs),
-                    outgoingTextureId = outgoing.textureId,
-                    incomingTextureId = incoming.textureId,
-                    targetFramebuffer = target.framebufferId,
-                    width = width,
-                    height = height,
+            when (
+                planOffscreenReadPath(
+                    hasTransitionPair = transitionPair != null,
+                    hasOverlay = overlay != null,
+                    maxActiveDecoders = seq.maxActiveDecoders,
+                    hasAuxiliaryFbos = outgoingHandle != null && incomingHandle != null,
+                    isOpaqueExport = alphaFormat == OffscreenAlphaFormat.NONE,
                 )
-            } else {
-                if (!seq.request(0, base.sourcePath)) return null
-                if (overlay != null) {
-                    seq.request(1, overlay.sourcePath)
-                } else {
-                    seq.request(1, null)
+            ) {
+                OffscreenReadPath.FBO_EXHAUSTED_FAIL -> {
+                    return null
                 }
-                if (!renderSegment(base, overlay, target.framebufferId, ptsUs, alphaFormat)) return null
+
+                OffscreenReadPath.TIER3_ALPHA_OVERLAY_UNSUPPORTED -> {
+                    Log.w(
+                        "OffscreenDagFrameReader",
+                        "Tier-3 alpha overlay readback unsupported: CompositeKernel writes opaque alpha",
+                    )
+                    return null
+                }
+
+                OffscreenReadPath.TIER3_TRANSITION_SEQUENTIAL,
+                OffscreenReadPath.DUAL_SLOT_TRANSITION,
+                -> {
+                    val outgoing = outgoingHandle ?: return null
+                    val incoming = incomingHandle ?: return null
+                    val transition = checkNotNull(activeTransition)
+                    val overlaySegment = checkNotNull(overlay)
+                    // Sequential slot(0) handoff (mirrors HardwareExportSession Tier-3):
+                    // outgoing is rendered once, released, then incoming is opened.
+                    if (!seq.request(0, base.sourcePath)) return null
+                    if (!renderSegment(base, null, outgoing.framebufferId, ptsUs, alphaFormat)) return null
+                    seq.request(0, null)
+                    if (!seq.request(0, overlaySegment.sourcePath)) return null
+                    if (!renderSegment(overlaySegment, null, incoming.framebufferId, ptsUs, alphaFormat)) return null
+                    transitionCompositor?.composite(
+                        params = TransitionPlanEvaluator.evaluate(transition, ptsUs),
+                        outgoingTextureId = outgoing.textureId,
+                        incomingTextureId = incoming.textureId,
+                        targetFramebuffer = target.framebufferId,
+                        width = width,
+                        height = height,
+                    )
+                }
+
+                OffscreenReadPath.TIER3_OVERLAY_SEQUENTIAL -> {
+                    val outgoing = outgoingHandle ?: return null
+                    val incoming = incomingHandle ?: return null
+                    val kernel = compositeKernel ?: return null
+                    val overlaySegment = checkNotNull(overlay)
+                    if (!seq.request(0, base.sourcePath)) return null
+                    if (!renderSegment(base, null, outgoing.framebufferId, ptsUs, alphaFormat)) return null
+                    seq.request(0, null)
+                    if (!seq.request(0, overlaySegment.sourcePath)) return null
+                    val overlayRendered =
+                        renderSegment(
+                            overlaySegment,
+                            null,
+                            incoming.framebufferId,
+                            ptsUs,
+                            alphaFormat,
+                            forceTransparentBackground = true,
+                        )
+                    if (!overlayRendered) return null
+                    kernel.render(
+                        baseTexture = outgoing.textureId,
+                        overlayTexture = incoming.textureId,
+                        outputFramebuffer = target.framebufferId,
+                        width = width,
+                        height = height,
+                        opacity = 1f,
+                        overlayExternal = false,
+                        overlayMatrix = null,
+                        blendMode = BlendModeMapper.toShaderMode(overlaySegment.blendMode),
+                        overlayPremultiplied = false,
+                    )
+                }
+
+                OffscreenReadPath.DUAL_SLOT_OVERLAY,
+                OffscreenReadPath.SINGLE_PASS,
+                -> {
+                    if (!seq.request(0, base.sourcePath)) return null
+                    if (overlay != null) {
+                        seq.request(1, overlay.sourcePath)
+                    } else {
+                        seq.request(1, null)
+                    }
+                    if (!renderSegment(base, overlay, target.framebufferId, ptsUs, alphaFormat)) return null
+                }
             }
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, target.framebufferId)
             bytes.position(0)
@@ -233,6 +303,7 @@ class OffscreenDagFrameReader(
         targetFboId: Int,
         ptsUs: Long,
         alphaFormat: OffscreenAlphaFormat,
+        forceTransparentBackground: Boolean = false,
     ): Boolean {
         val dag = executor ?: return false
         val comp = state.activeComposition()
@@ -263,7 +334,7 @@ class OffscreenDagFrameReader(
                     cachedPlanGraph = graph
                     cachedRenderPlan = it
                 }
-        val transparentBackground = resolveTransparentBackground(alphaFormat, comp, ptsUs)
+        val transparentBackground = forceTransparentBackground || resolveTransparentBackground(alphaFormat, comp, ptsUs)
         return dag.render(
             plan = renderPlan,
             graph = graph,
@@ -293,6 +364,7 @@ class OffscreenDagFrameReader(
         // EXP-07: release the compositor while EGL is still alive.
         runCatching { transitionCompositor?.release() }
         transitionCompositor = null
+        compositeKernel = null
         runCatching { handoff?.close() }
         handoff = null
         runCatching { pool?.close() }

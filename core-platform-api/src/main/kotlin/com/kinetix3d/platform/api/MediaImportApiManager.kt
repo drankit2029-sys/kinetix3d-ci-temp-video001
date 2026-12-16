@@ -14,6 +14,8 @@ import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.Os
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.FileDescriptor
 import java.io.FileNotFoundException
@@ -141,20 +143,23 @@ class AndroidMediaImportApiManager(
             val mimeType = resolver.getType(uri) ?: DEFAULT_MIME_TYPE
             val sizeBytes = resolveSize(uri)
             val descriptor = openFileDescriptor(uri)
-            val header =
-                if (sizeBytes > 0L) {
-                    computeFastAssetFingerprint(descriptor.fileDescriptor, sizeBytes)
-                } else {
-                    null
-                }
-            ImportedAssetHandle(
-                uri = uri,
-                descriptor = descriptor,
-                sha256Header = header,
-                mimeType = mimeType,
-                sizeBytes = sizeBytes,
-                source = source,
-            )
+            useOrCloseOnFailure(descriptor) { pfd ->
+                val header =
+                    if (sizeBytes > 0L) {
+                        computeFastAssetFingerprint(pfd.fileDescriptor, sizeBytes)
+                    } else {
+                        null
+                    }
+                currentCoroutineContext().ensureActive()
+                ImportedAssetHandle(
+                    uri = uri,
+                    descriptor = pfd,
+                    sha256Header = header,
+                    mimeType = mimeType,
+                    sizeBytes = sizeBytes,
+                    source = source,
+                )
+            }
         }
 
     private fun resolveSize(uri: Uri): Long {
@@ -188,3 +193,19 @@ class AndroidMediaImportApiManager(
         val HEX_DIGITS = "0123456789abcdef".toCharArray()
     }
 }
+
+/**
+ * Runs [block] on [resource], closing it when the block throws (including
+ * [kotlinx.coroutines.CancellationException]) and returning the result
+ * untouched on success. Pure JVM: no Android types required.
+ */
+internal inline fun <T : AutoCloseable, R> useOrCloseOnFailure(
+    resource: T,
+    block: (T) -> R,
+): R =
+    try {
+        block(resource)
+    } catch (t: Throwable) {
+        runCatching { resource.close() }
+        throw t
+    }
