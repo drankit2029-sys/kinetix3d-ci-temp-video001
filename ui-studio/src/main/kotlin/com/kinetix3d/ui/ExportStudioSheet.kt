@@ -79,6 +79,20 @@ import kotlin.math.roundToInt
 /** Assumed AAC audio bitrate for size estimates. */
 const val EXPORT_AUDIO_BIT_RATE = 192_000
 
+/**
+ * TASK-026 §3.1: compact landscape (or any short screen) gets a taller export sheet so the
+ * sticky action row is never starved; aligned with StudioComponents.kt's 0.30f..0.75f clamp.
+ */
+internal fun computeExportSheetMaxHeightFraction(
+    layoutMode: StudioLayoutMode,
+    screenHeightDp: Int,
+): Float =
+    if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE || screenHeightDp < 480) {
+        0.75f
+    } else {
+        0.55f
+    }
+
 @Composable
 fun ExportStudioSheet(
     exportStateFlow: StateFlow<ExportState>,
@@ -110,35 +124,57 @@ fun ExportStudioSheet(
     val colors = LocalKinetixColors.current
     val touchTarget = Stage3DViewportMath.touchTarget(layoutMode, 0)
     val primaryTarget = maxOf(touchTarget, 48.dp)
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val phoneLayout =
+        layoutMode == StudioLayoutMode.COMPACT_PORTRAIT || layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE
     // Root collects ONLY the running flag so progress ticks never recompose it (TASK-P0D §3.5).
     val isExportRunning by
         remember(exportStateFlow) {
             exportStateFlow.map { it is ExportState.Running }.distinctUntilChanged()
         }.collectAsState(initial = false)
 
-    var categoryIndex by remember { mutableIntStateOf(0) }
-    var subFormatIndex by remember { mutableIntStateOf(0) }
+    var categoryIndex by remember(projectId, sourcePath) { mutableIntStateOf(0) }
+    var subFormatIndex by remember(projectId, sourcePath) { mutableIntStateOf(0) }
     val resolutionPresets = remember(aspectPreset) { exportResolutionPresetsFor(aspectPreset) }
     var resolutionIndex by remember {
         mutableIntStateOf(
             resolutionPresets
                 .indexOfFirst { it.width == width && it.height == height }
-                .coerceAtLeast(1),
+                .let { if (it >= 0) it else 1 },
         )
     }
-    LaunchedEffect(visible, aspectPreset, width, height) {
-        if (visible) {
-            val idx = resolutionPresets.indexOfFirst { it.width == width && it.height == height }
-            if (idx >= 0) resolutionIndex = idx
-        }
-    }
     var fpsIndex by remember {
-        mutableIntStateOf(ExportFpsPresets.indexOfFirst { it == fps.roundToInt() }.coerceAtLeast(1))
+        mutableIntStateOf(ExportFpsPresets.indexOfFirst { it == fps.roundToInt() }.let { if (it >= 0) it else 1 })
     }
-    var rateControlIndex by remember { mutableIntStateOf(0) }
+    var rateControlIndex by remember(projectId, sourcePath) { mutableIntStateOf(0) }
     var bitRateMbps by remember { mutableFloatStateOf((bitRate / 1_000_000f).coerceIn(2f, 60f)) }
     var lowRamMode by remember { mutableStateOf(isTier3) }
-    var rangeIndex by remember { mutableIntStateOf(0) }
+    var rangeIndex by remember(projectId, sourcePath) { mutableIntStateOf(0) }
+    // TASK-026 §3.1: re-sync every prop-backed selection when the sheet re-opens (or the project /
+    // aspect changes) so stale format/rate/range choices never bleed across projects, while user
+    // edits made during an open session are preserved (none of these keys change on edit).
+    LaunchedEffect(
+        visible,
+        projectId,
+        sourcePath,
+        aspectPreset,
+        width,
+        height,
+        fps,
+        bitRate,
+        isTier3,
+        inPointUs,
+        outPointUs,
+    ) {
+        if (!visible) return@LaunchedEffect
+        val resolutionIdx = resolutionPresets.indexOfFirst { it.width == width && it.height == height }
+        resolutionIndex = if (resolutionIdx >= 0) resolutionIdx else 1
+        val fpsIdx = ExportFpsPresets.indexOfFirst { it == fps.roundToInt() }
+        fpsIndex = if (fpsIdx >= 0) fpsIdx else 1
+        bitRateMbps = (bitRate / 1_000_000f).coerceIn(2f, 60f)
+        lowRamMode = isTier3
+        rangeIndex = if (outPointUs > inPointUs && rangeIndex == 1) 1 else 0
+    }
 
     val rangeValid = outPointUs > inPointUs
     val inOutEnabled = rangeIndex == 1 && rangeValid
@@ -285,7 +321,9 @@ fun ExportStudioSheet(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ObsidianPillBadge(text = format.defaultLabel(), statusColor = colors.accentPrimary)
-                    ObsidianPillBadge(text = "RATE ${rateControl.name}", statusColor = colors.inkMuted)
+                    if (format.isVideoFormat) {
+                        ObsidianPillBadge(text = "RATE ${rateControl.name}", statusColor = colors.inkMuted)
+                    }
                     if (!isAudio) {
                         ObsidianPillBadge(
                             text = "${resolution.width}×${resolution.height}",
@@ -454,8 +492,17 @@ fun ExportStudioSheet(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(max = minOf(400.dp, (LocalConfiguration.current.screenHeightDp * 0.46f).dp))
-                        .verticalScroll(rememberScrollState()),
+                        // TASK-026 §3.1: weight(fill = false) lets the scroll box shrink so the
+                        // sticky action row is always measured on short (landscape) screens.
+                        .weight(1f, fill = false)
+                        .heightIn(
+                            max =
+                                if (phoneLayout) {
+                                    minOf(400.dp, (screenHeightDp * 0.46f).dp)
+                                } else {
+                                    minOf(320.dp, (screenHeightDp * 0.40f).dp)
+                                },
+                        ).verticalScroll(rememberScrollState()),
             ) {
                 content()
             }
@@ -465,9 +512,6 @@ fun ExportStudioSheet(
                 request = request,
                 onExport = onExport,
                 onCancel = onCancel,
-                onOpen = onOpen,
-                onShare = onShare,
-                onDismiss = onDismiss,
                 enabled = spaceOk,
                 minTouchTarget = primaryTarget,
             )
@@ -475,8 +519,6 @@ fun ExportStudioSheet(
     }
 
     if (sheetHosted) {
-        val phoneLayout =
-            layoutMode == StudioLayoutMode.COMPACT_PORTRAIT || layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE
         if (phoneLayout) {
             StudioBottomSheet(
                 show = visible,
@@ -484,7 +526,7 @@ fun ExportStudioSheet(
                 title = "Export Studio",
                 sheetGesturesEnabled = !isExportRunning,
                 shouldDismissOnBackPress = !isExportRunning,
-                maxHeightFraction = 0.55f,
+                maxHeightFraction = computeExportSheetMaxHeightFraction(layoutMode, screenHeightDp),
             ) {
                 Box(modifier = modifier) { sheetContent() }
             }
@@ -755,58 +797,30 @@ private fun ExportActionRow(
     request: ExportRequest,
     onExport: (ExportRequest) -> Unit,
     onCancel: () -> Unit,
-    onOpen: (String) -> Unit,
-    onShare: (String) -> Unit,
-    onDismiss: () -> Unit,
     enabled: Boolean = true,
     minTouchTarget: Dp,
 ) {
     val state by exportStateFlow.collectAsState()
     val running = state is ExportState.Running
-    val successUri = (state as? ExportState.Success)?.uri
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ObsidianActionButton(
-                label = "Start Export",
-                onClick = { onExport(request) },
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .semantics { contentDescription = "Start Export" },
-                enabled = !running && enabled,
-                accent = true,
-                minTouchTarget = minTouchTarget,
-            )
-            ObsidianActionButton(
-                label = "Cancel",
-                onClick = onCancel,
-                modifier = Modifier.weight(1f),
-                enabled = running,
-                minTouchTarget = minTouchTarget,
-            )
-        }
-        if (successUri != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ObsidianActionButton(
-                    label = "Open",
-                    onClick = { onOpen(successUri) },
-                    modifier = Modifier.weight(1f),
-                    minTouchTarget = minTouchTarget,
-                )
-                ObsidianActionButton(
-                    label = "Share",
-                    onClick = { onShare(successUri) },
-                    modifier = Modifier.weight(1f),
-                    minTouchTarget = minTouchTarget,
-                )
-                ObsidianActionButton(
-                    label = "Done",
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                    minTouchTarget = minTouchTarget,
-                )
-            }
-        }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ObsidianActionButton(
+            label = "Start Export",
+            onClick = { onExport(request) },
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = "Start Export" },
+            enabled = !running && enabled,
+            accent = true,
+            minTouchTarget = minTouchTarget,
+        )
+        ObsidianActionButton(
+            label = "Cancel",
+            onClick = onCancel,
+            modifier = Modifier.weight(1f),
+            enabled = running,
+            minTouchTarget = minTouchTarget,
+        )
     }
 }
 

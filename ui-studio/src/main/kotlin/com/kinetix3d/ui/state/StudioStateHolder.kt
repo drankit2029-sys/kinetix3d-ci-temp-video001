@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.unit.IntRect
 import com.kinetix3d.media.StreamingBeatAnalyzer
+import com.kinetix3d.media.StreamingBeatResult
 import com.kinetix3d.model.AudioClipPayload
 import com.kinetix3d.model.CopiedCurve
 import com.kinetix3d.model.CopiedFxStack
@@ -156,6 +157,20 @@ class StudioStateHolder(
     val beatDetectStatusMessageState = mutableStateOf("")
     val thermalOverrideForDebugState = mutableStateOf<String?>(null)
     var beatDetectJob: Job? = null
+
+    /**
+     * TASK-026 §3.3: analyzer seam (production = [StreamingBeatAnalyzer.analyze]) so JVM tests can
+     * exercise decode-failure preservation without a MediaCodec.
+     */
+    var beatAnalyzer: (String, Context, Float, () -> Boolean) -> StreamingBeatResult =
+        { path, ctx, sensitivity, isCancelled ->
+            StreamingBeatAnalyzer.analyze(
+                path = path,
+                context = ctx,
+                sensitivity = sensitivity,
+                isCancelled = isCancelled,
+            )
+        }
 
     // ---- TASK-012A: audio-reactive + AI tracking/cutout state ----
     val audioBandsState = mutableStateOf<AudioReactiveEnvelopes?>(null)
@@ -347,13 +362,12 @@ class StudioStateHolder(
                     val sensitivity = beatSensitivityState.floatValue
                     val result =
                         withContext(Dispatchers.IO) {
-                            StreamingBeatAnalyzer.analyze(
-                                path = sourcePath,
-                                context = context.applicationContext,
-                                sensitivity = sensitivity,
-                                isCancelled = { !launchContext.isActive },
-                            )
+                            beatAnalyzer(sourcePath, context.applicationContext, sensitivity) {
+                                !launchContext.isActive
+                            }
                         }
+                    // TASK-026 §3.3: never mutate markers/bands after the launch scope died.
+                    if (!launchContext.isActive) throw CancellationException("Beat detection cancelled")
                     runCatching {
                         android.util.Log.i(
                             "KinetixWorkflow",
