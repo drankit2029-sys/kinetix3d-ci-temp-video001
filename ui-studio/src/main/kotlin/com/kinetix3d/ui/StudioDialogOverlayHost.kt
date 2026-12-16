@@ -228,6 +228,8 @@ internal fun StudioOverlaySheets(
     // sheet stays open across Running -> Success (completion card), dismiss guarded inside.
     val exportSheetContext = LocalContext.current
     val exportDispatchScope = rememberCoroutineScope()
+    // TASK-026 §3.4: guards the preview/test fallback against a rapid double-tap dispatching twice.
+    val isDispatchingExport = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     val exportAvailableBytes by
         produceState<Long?>(initialValue = null, exportSheetContext, export.showExportSheetState.value) {
             if (export.showExportSheetState.value) {
@@ -247,8 +249,14 @@ internal fun StudioOverlaySheets(
             if (request.lowRamMode) export.lowRamDirectExportActiveState.value = true
             if (onExportWithFlush != null) {
                 onExportWithFlush(request)
-            } else {
-                exportDispatchScope.launch { export.dispatchExport(request) }
+            } else if (isDispatchingExport.compareAndSet(false, true)) {
+                exportDispatchScope.launch {
+                    try {
+                        export.dispatchExport(request)
+                    } finally {
+                        isDispatchingExport.set(false)
+                    }
+                }
             }
         },
         onCancel = { export.onCancelExport() },
