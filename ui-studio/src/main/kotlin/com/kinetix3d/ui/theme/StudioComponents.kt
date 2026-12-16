@@ -1044,7 +1044,8 @@ fun StudioDialog(
 ) {
     val colors = LocalKinetixColors.current
     val configuration = LocalConfiguration.current
-    val maxBodyHeight = (configuration.screenHeightDp * 0.52f).dp
+    // TASK-023 IME-01: keep the body cap responsive for compact heights (PHONE_LANDSCAPE).
+    val maxBodyHeight = (configuration.screenHeightDp * if (configuration.screenHeightDp < 480) 0.34f else 0.52f).dp
     val visibleState = remember { MutableTransitionState(false) }
     LaunchedEffect(Unit) { visibleState.targetState = true }
     Dialog(
@@ -1105,6 +1106,7 @@ fun StudioDialog(
                             .widthIn(max = 360.dp)
                             .fillMaxWidth(0.92f)
                             .wrapContentHeight()
+                            .imePadding()
                             .clip(RoundedCornerShape(StudioShapeTokens.radiusLg))
                             .background(colors.surfaceElevated)
                             .padding(16.dp),
@@ -1131,6 +1133,7 @@ fun StudioDialog(
                             Column(
                                 modifier =
                                     Modifier
+                                        .weight(1f, fill = false)
                                         .fillMaxWidth()
                                         .heightIn(max = maxBodyHeight)
                                         .verticalScroll(rememberScrollState()),

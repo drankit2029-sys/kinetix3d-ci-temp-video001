@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,8 +28,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -216,22 +220,28 @@ internal fun AudioEqStrip(holder: StudioStateHolder) {
             )
             androidx.compose.foundation.layout
                 .Spacer(Modifier.weight(1f))
-            Text(
-                text = if (holder.playback.mutedState.value) "Muted" else "Master",
-                color = colors.inkSecondary,
-                style = MaterialTheme.typography.labelSmall,
+            val muted = holder.playback.mutedState.value
+            Box(
                 modifier =
                     Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .clickable(role = Role.Switch) {
-                            holder.playback.mutedState.value = !holder.playback.mutedState.value
+                        .toggleable(value = muted, role = Role.Switch) {
+                            holder.playback.mutedState.value = it
+                        }.clearAndSetSemantics {
+                            role = Role.Switch
+                            contentDescription = "Master audio mute"
+                            stateDescription = if (muted) "Muted" else "Active"
                         }.padding(horizontal = 8.dp),
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = "Reset EQ",
-                color = colors.accentPrimary,
-                style = MaterialTheme.typography.labelSmall,
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Text(
+                    text = if (muted) "Muted" else "Master",
+                    color = colors.inkSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Box(
                 modifier =
                     Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -239,9 +249,19 @@ internal fun AudioEqStrip(holder: StudioStateHolder) {
                             holder.eqLowDbState.value = 0f
                             holder.eqMidDbState.value = 0f
                             holder.eqHighDbState.value = 0f
+                        }.clearAndSetSemantics {
+                            role = Role.Button
+                            contentDescription = "Reset EQ"
                         }.padding(horizontal = 8.dp),
-                textAlign = TextAlign.Center,
-            )
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Text(
+                    text = "Reset EQ",
+                    color = colors.accentPrimary,
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         com.kinetix3d.ui.theme.StudioCapsuleSlider(
             label = "Low",

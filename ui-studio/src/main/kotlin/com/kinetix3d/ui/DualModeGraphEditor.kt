@@ -40,7 +40,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
@@ -455,6 +457,9 @@ private fun GraphKeyframeNavLeaf(
                     minHeight = 44.dp,
                 ).clickable(role = Role.Button, enabled = canPrev) {
                     GraphEditorMath.prevKeyframeTimeUs(currentCurve, provider())?.let(onSeekPlayhead)
+                }.clearAndSetSemantics {
+                    role = Role.Button
+                    contentDescription = "Previous keyframe"
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) { Text(text = "<", color = LocalKinetixColors.current.inkPrimary, maxLines = 1, softWrap = false) }
@@ -479,6 +484,10 @@ private fun GraphKeyframeNavLeaf(
                         }
                     currentChanged(updated)
                     currentCommit(updated, "key_toggle")
+                }.semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription =
+                        if (nearKeyIdx >= 0 && curve.keyframes.size > 1) "Remove keyframe" else "Add keyframe"
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -503,6 +512,9 @@ private fun GraphKeyframeNavLeaf(
                     minHeight = 44.dp,
                 ).clickable(role = Role.Button, enabled = canNext) {
                     GraphEditorMath.nextKeyframeTimeUs(currentCurve, provider())?.let(onSeekPlayhead)
+                }.clearAndSetSemantics {
+                    role = Role.Button
+                    contentDescription = "Next keyframe"
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) { Text(text = ">", color = LocalKinetixColors.current.inkPrimary, maxLines = 1, softWrap = false) }
