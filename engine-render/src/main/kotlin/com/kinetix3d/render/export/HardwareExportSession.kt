@@ -58,6 +58,26 @@ internal fun resolveOverlaySegment(
     ordered: List<VideoSegment>,
 ): VideoSegment? = transitionPair?.second ?: ordered.getOrNull(1)
 
+/**
+ * True when any render graph in play (session graph, active composition clips,
+ * or multi-clip segments) contains a Stage3D node, so the export thread must
+ * create a Stage3D engine. Pure JVM: no android.* / GL calls.
+ */
+fun needsStage3d(
+    graph: NodeGraph,
+    projectState: ProjectState?,
+    multiClipPlan: MultiClipExportPlan?,
+): Boolean =
+    graph.nodes.values.any { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID } ||
+        projectState?.activeComposition()?.clips?.values?.any { clip ->
+            clip.nodeGraph.nodes.values
+                .any { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
+        } == true ||
+        multiClipPlan?.videoSegments?.any { segment ->
+            segment.nodeGraph.nodes.values
+                .any { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
+        } == true
+
 class HardwareExportSession(
     private val sourcePath: String,
     private val graph: NodeGraph,
@@ -99,8 +119,7 @@ class HardwareExportSession(
                     projectState != null -> exportMultiClip(partial, onProgress, isCancelled)
                     else -> exportSingleClip(partial, onProgress, isCancelled)
                 }
-            if (outputFile.exists()) outputFile.delete()
-            check(partial.renameTo(outputFile)) { "Failed to publish export to $outputFile" }
+            ExportFilePublisher.publishAtomic(partial, outputFile)
             return result.copy(file = outputFile)
         } finally {
             // Clean cancel teardown: delete partial .tmp files (0 leftovers).
@@ -321,14 +340,9 @@ class HardwareExportSession(
             val secondarySlot = sequential.slot(1)
             sequential.setMaxForTier(profile.tier, transition = true)
             // Lazy export-thread Stage3D when any clip graph uses kinetix.stage3d.
-            val needsStage3d =
-                graph.nodes.values.any { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID } ||
-                    projectState?.activeComposition()?.clips?.values?.any { clip ->
-                        clip.nodeGraph.nodes.values
-                            .any { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
-                    } == true
+            val requiresStage3d = needsStage3d(graph, projectState, multiClipPlan)
             val exportStage3d =
-                if (needsStage3d && !quirks.disableFilament3d) {
+                if (requiresStage3d && !quirks.disableFilament3d) {
                     Stage3DEngine(egl, profile, quirks).also { it.ensureCreated(width, height) }
                 } else {
                     null

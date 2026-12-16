@@ -88,7 +88,7 @@ class SynchronousVideoSource(
             val textures = IntArray(1)
             GLES20.glGenTextures(1, textures, 0)
             textureId = textures[0]
-            if (textureId == 0) return false
+            if (textureId == 0) return failInit()
             configureTexture(textureId)
             val st = SurfaceTexture(textureId)
             st.setOnFrameAvailableListener(
@@ -97,6 +97,7 @@ class SynchronousVideoSource(
             )
             surfaceTexture = st
             val mediaExtractor = MediaExtractor()
+            extractor = mediaExtractor
             mediaExtractor.setDataSource(file.absolutePath)
             var trackIndex = -1
             var format: MediaFormat? = null
@@ -109,11 +110,7 @@ class SynchronousVideoSource(
                     break
                 }
             }
-            if (trackIndex < 0 || format == null) {
-                mediaExtractor.release()
-                st.release()
-                return false
-            }
+            if (trackIndex < 0 || format == null) return failInit()
             mediaExtractor.selectTrack(trackIndex)
             val width = format.getInteger(MediaFormat.KEY_WIDTH)
             val height = format.getInteger(MediaFormat.KEY_HEIGHT)
@@ -136,7 +133,7 @@ class SynchronousVideoSource(
             }
             val outputSurface = Surface(st)
             surface = outputSurface
-            val mime = format.getString(MediaFormat.KEY_MIME) ?: return false
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return failInit()
             val inputColorTransfer =
                 if (format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
                     format.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
@@ -147,22 +144,12 @@ class SynchronousVideoSource(
                 lease = decoderPool.acquire(path)
                 if (lease == null) {
                     Log.w(TAG, "decoder pool exhausted for $path")
-                    mediaExtractor.release()
-                    outputSurface.release()
-                    st.release()
-                    return false
+                    return failInit()
                 }
             }
             ptsIndexRepository?.lookupOrScheduleBuild(path)
             val configured = createConfiguredDecoder(mime, format, outputSurface)
-            if (configured == null) {
-                mediaExtractor.release()
-                outputSurface.release()
-                st.release()
-                lease?.let { decoderPool?.release(it) }
-                lease = null
-                return false
-            }
+            if (configured == null) return failInit()
             val (decoder, requestedSdrTransfer) = configured
             this.requestedSdrTransfer = requestedSdrTransfer
             this.inputColorTransfer = inputColorTransfer
@@ -274,6 +261,12 @@ class SynchronousVideoSource(
     }
 
     override fun textureMatrix(): FloatArray? = transform
+
+    /** Cleans up every partially acquired resource, then reports init failure. */
+    private fun failInit(): Boolean {
+        release()
+        return false
+    }
 
     override fun release() {
         runCatching { codec?.stop() }
