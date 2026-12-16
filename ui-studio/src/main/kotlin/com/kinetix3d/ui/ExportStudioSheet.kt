@@ -422,7 +422,7 @@ fun ExportStudioSheet(
                             } else {
                                 "Full selected quality"
                             },
-                        minTouchTarget = touchTarget,
+                        minTouchTarget = primaryTarget,
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -585,7 +585,7 @@ private fun ObsidianToggleRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     supporting: String? = null,
-    minTouchTarget: Dp = 44.dp,
+    minTouchTarget: Dp = 48.dp,
 ) {
     val colors = LocalKinetixColors.current
     Row(
@@ -622,7 +622,7 @@ private fun ObsidianActionButton(
     enabled: Boolean = true,
     accent: Boolean = false,
     danger: Boolean = false,
-    minTouchTarget: Dp = 44.dp,
+    minTouchTarget: Dp = 48.dp,
 ) {
     val colors = LocalKinetixColors.current
     val background =
