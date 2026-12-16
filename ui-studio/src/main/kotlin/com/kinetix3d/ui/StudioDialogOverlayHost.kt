@@ -160,6 +160,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 @Composable
@@ -229,7 +230,7 @@ internal fun StudioOverlaySheets(
     val exportSheetContext = LocalContext.current
     val exportDispatchScope = rememberCoroutineScope()
     // TASK-026 §3.4: guards the preview/test fallback against a rapid double-tap dispatching twice.
-    val isDispatchingExport = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val isDispatchingExport = remember { AtomicBoolean(false) }
     val exportAvailableBytes by
         produceState<Long?>(initialValue = null, exportSheetContext, export.showExportSheetState.value) {
             if (export.showExportSheetState.value) {

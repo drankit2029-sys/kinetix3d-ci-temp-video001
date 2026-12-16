@@ -188,11 +188,11 @@ class Task026ExportAndMediaHardeningTest {
     @Test
     fun `clampTo1080p preserves aspect and buildExportRequest clamps invalid values`() {
         val coordinator = ExportCoordinator()
-        fun clamp(w: Int, h: Int): Pair<Int, Int> {
+        val clamp = { w: Int, h: Int ->
             coordinator.exportWidthState.intValue = w
             coordinator.exportHeightState.intValue = h
             coordinator.clampTo1080p()
-            return coordinator.exportWidthState.intValue to coordinator.exportHeightState.intValue
+            coordinator.exportWidthState.intValue to coordinator.exportHeightState.intValue
         }
         assertEquals(1080 to 1920, clamp(2160, 3840)) // 9:16 4K
         assertEquals(1080 to 1080, clamp(4000, 4000)) // 1:1
