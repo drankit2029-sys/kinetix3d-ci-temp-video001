@@ -56,15 +56,16 @@ fun MaskInspectorDeck(
     onClearMask: () -> Unit = {},
     onOpenPen: () -> Unit = {},
 ) {
-    var feather by remember(currentShape?.polygonId, currentShape?.feather) {
+    val fallbackId = if (clipId.isNotEmpty()) "mask-$clipId" else "mask-1"
+    val id = currentShape?.polygonId ?: fallbackId
+    var feather by remember(clipId, currentShape?.polygonId, currentShape?.feather) {
         mutableFloatStateOf(currentShape?.feather ?: 0f)
     }
-    var opacity by remember(currentShape?.polygonId, currentShape?.opacity) {
+    var opacity by remember(clipId, currentShape?.polygonId, currentShape?.opacity) {
         mutableFloatStateOf(currentShape?.opacity ?: 1f)
     }
-    var invert by remember(currentShape?.polygonId, currentInvert) { mutableStateOf(currentInvert) }
-    var mode by remember(currentShape?.polygonId, currentMode) { mutableStateOf(currentMode) }
-    val id = currentShape?.polygonId ?: "mask-1"
+    var invert by remember(clipId, currentShape?.polygonId, currentInvert) { mutableStateOf(currentInvert) }
+    var mode by remember(clipId, currentShape?.polygonId, currentMode) { mutableStateOf(currentMode) }
     val guardedPreset: (PolygonShape, String, Float, Boolean) -> Unit = { shape, modeId, f, inv ->
         if (isLocked) onLockedAttempt?.invoke() else onPreset(shape, modeId, f, inv)
     }
@@ -125,7 +126,7 @@ fun MaskInspectorDeck(
                     )
                 guardedPreset(split, mode, feather, invert)
             }
-            MaskPresetPill("Pen") { onOpenPen() }
+            MaskPresetPill("Pen") { if (isLocked) onLockedAttempt?.invoke() else onOpenPen() }
         }
         StudioCapsuleSlider(
             label = "Feather",
@@ -133,7 +134,7 @@ fun MaskInspectorDeck(
             valueRange = 0f..0.12f,
             formattedValue = "%.2f".format(feather),
             onValueChange = {
-                feather = it
+                if (!isLocked) feather = it
                 guardedFeather(it, false)
             },
             onValueChangeFinished = { guardedFeather(feather, true) },
@@ -145,7 +146,7 @@ fun MaskInspectorDeck(
             valueRange = 0f..1f,
             formattedValue = "%.0f%%".format(opacity * 100f),
             onValueChange = {
-                opacity = it
+                if (!isLocked) opacity = it
                 guardedOpacity(it, false)
             },
             onValueChangeFinished = { guardedOpacity(opacity, true) },
@@ -160,8 +161,12 @@ fun MaskInspectorDeck(
                 Modifier
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clickable(role = Role.Button) {
-                        invert = !invert
-                        guardedInvert(invert)
+                        if (isLocked) {
+                            guardedInvert(invert)
+                        } else {
+                            invert = !invert
+                            guardedInvert(invert)
+                        }
                     }.padding(horizontal = 8.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -187,7 +192,7 @@ fun MaskInspectorDeck(
                         else -> 0
                     },
                 onSelect = { idx ->
-                    mode = listOf("mask", "fill", "stroke")[idx]
+                    if (!isLocked) mode = listOf("mask", "fill", "stroke")[idx]
                     guardedMode(mode)
                 },
                 minTouchTarget = 48.dp,
@@ -253,11 +258,10 @@ internal fun MaskInspectorHost(
     val clipNode = comp.clips[clipId]
     val graph = clipNode?.nodeGraph ?: effectiveNodeGraph
     val polygonNode = graph.nodes.values.firstOrNull { it.schemaId == "kinetix.polygon" }
-    val shape =
-        (polygonNode?.inputs?.get("targetPolygonId") as? NodeInput.Literal)?.value?.let { comp.polygons[it] }
-            ?: comp.polygons.values.firstOrNull()
+    val shape = (polygonNode?.inputs?.get("targetPolygonId") as? NodeInput.Literal)?.value?.let { comp.polygons[it] }
     val mode = polygonNode?.modeId ?: "mask"
     val invert = (polygonNode?.params?.get("invert")?.value ?: 0f) >= 0.5f
+    val isLocked = clipId.isNotEmpty() && holder.timeline.isClipOnLockedTrack(clipId)
 
     fun afterMaskCommit() {
         holder.renderViewState.value?.setPolygons(emptyMap())
@@ -276,6 +280,8 @@ internal fun MaskInspectorHost(
         currentShape = shape,
         currentMode = mode,
         currentInvert = invert,
+        isLocked = isLocked,
+        onLockedAttempt = { holder.postStatusBanner("Unlock track to edit") },
         onPreset = { preset, modeId, feather, inv ->
             if (clipId.isNotEmpty()) {
                 holder.timeline.applyClipMaskPreset(clipId, preset, modeId, feather, inv)
@@ -319,7 +325,7 @@ internal fun MaskInspectorHost(
         onInvertToggle = { inv ->
             val current =
                 shape ?: com.kinetix3d.model.ParametricPolygons
-                    .ellipse("mask-1")
+                    .ellipse(if (clipId.isNotEmpty()) "mask-$clipId" else "mask-1")
             if (clipId.isNotEmpty()) {
                 holder.timeline.applyClipMaskPreset(clipId, current, mode, current.feather, inv)
                 afterMaskCommit()
@@ -328,7 +334,7 @@ internal fun MaskInspectorHost(
         onModeChange = { newMode ->
             val current =
                 shape ?: com.kinetix3d.model.ParametricPolygons
-                    .ellipse("mask-1")
+                    .ellipse(if (clipId.isNotEmpty()) "mask-$clipId" else "mask-1")
             if (clipId.isNotEmpty()) {
                 holder.timeline.applyClipMaskPreset(clipId, current, newMode, current.feather, invert)
                 afterMaskCommit()

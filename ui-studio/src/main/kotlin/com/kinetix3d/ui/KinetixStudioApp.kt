@@ -134,6 +134,7 @@ import com.kinetix3d.render.KinetixRenderView
 import com.kinetix3d.render.LoupeSpec
 import com.kinetix3d.render.OnionSkinConfig
 import com.kinetix3d.render.demoClipGraph
+import com.kinetix3d.render.demoCompositeGraph
 import com.kinetix3d.ui.inspector.InspectorBspHeaderActions
 import com.kinetix3d.ui.inspector.InspectorFxRootPanel
 import com.kinetix3d.ui.inspector.InspectorHalfSheetHost
@@ -145,6 +146,7 @@ import com.kinetix3d.ui.inspector.StudioMediaPoolSlot
 import com.kinetix3d.ui.inspector.ViewportPaneSwitcherSlot
 import com.kinetix3d.ui.state.StudioPreferencesStore
 import com.kinetix3d.ui.state.StudioStateHolder
+import com.kinetix3d.ui.state.resolvePlaybackStartUs
 import com.kinetix3d.ui.theme.KinetixTheme
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.StudioBottomSheet
@@ -1037,7 +1039,16 @@ fun KinetixStudioApp(
                         timelineAudio.updateMixPlan(newPlan)
                         lastAppliedPlan = newPlan
                     }
-                    timelineAudio.updateMasterDsp(MasterDspConfig.fromBus(state.activeComposition().masterAudio))
+                    val activeComp = state.activeComposition()
+                    val baseDsp = MasterDspConfig.fromBus(activeComp.masterAudio)
+                    timelineAudio.updateMasterDsp(
+                        baseDsp.copy(
+                            masterGain = if (muted) 0f else baseDsp.masterGain,
+                            lowDb = eqLowDb,
+                            midDb = eqMidDb,
+                            highDb = eqHighDb,
+                        ),
+                    )
                 }
         } finally {
             playback.closeTimelineAudio()
@@ -1050,29 +1061,35 @@ fun KinetixStudioApp(
             proxyWorker = null
         }
     }
-    LaunchedEffect(eqLowDb, eqMidDb, eqHighDb, muted) {
+    LaunchedEffect(eqLowDb, eqMidDb, eqHighDb, muted, playback.timelineAudioState.value) {
         playback.timelineAudioState.value?.let { timelineAudio ->
-            val master =
-                holder.timeline.demoState
-                    .activeComposition()
-                    .masterAudio
+            val masterComp = holder.timeline.demoState.activeComposition()
+            val baseDsp = MasterDspConfig.fromBus(masterComp.masterAudio)
             timelineAudio.updateMasterDsp(
-                MasterDspConfig
-                    .fromBus(master)
-                    .copy(
-                        masterGain = if (muted) 0f else MasterDspConfig.fromBus(master).masterGain,
-                        lowDb = eqLowDb,
-                        midDb = eqMidDb,
-                        highDb = eqHighDb,
-                    ),
+                baseDsp.copy(
+                    masterGain = if (muted) 0f else baseDsp.masterGain,
+                    lowDb = eqLowDb,
+                    midDb = eqMidDb,
+                    highDb = eqHighDb,
+                ),
             )
         }
     }
     LaunchedEffect(isPlaying) {
-        val timelineAudio = playback.timelineAudioState.value ?: return@LaunchedEffect
-        if (isPlaying) timelineAudio.start(playheadUsState.longValue) else timelineAudio.pause()
+        if (isPlaying) {
+            val timelineAudio =
+                playback.timelineAudioState.value
+                    ?: playback.openTimelineAudio(
+                        holder.timeline.demoState,
+                        context.applicationContext,
+                        holder.timeline.clipDuckingByClipIdState.value,
+                    )
+            timelineAudio.start(resolvePlaybackStartUs(playheadUsState.longValue, playback.clock.durationUs))
+        } else {
+            playback.timelineAudioState.value?.pause()
+        }
     }
-    LaunchedEffect(muted) {
+    LaunchedEffect(muted, playback.timelineAudioState.value) {
         playback.timelineAudioState.value?.setGlobalMuted(muted)
     }
     // Scrubbing while paused re-seeks the preview mixer (never during playback:
@@ -1303,11 +1320,63 @@ fun KinetixStudioApp(
         val cfg = debugAutomation ?: return@LaunchedEffect
         cfg.sidePanelTab?.let { holder.sidePanelTabState.intValue = it.coerceIn(0, AUDIO_TAB) }
         val importUri = cfg.importUri ?: return@LaunchedEffect
-        media
-            .handleImportUri(
-                Uri.parse(importUri),
-                appendToV1 = cfg.importMode != "replace",
-            ).join()
+        val uri = Uri.parse(importUri)
+        if (!shouldAdoptImportedAspect(cfg.importMode)) {
+            // P0-B: V2 overlay PiP composite - never replaces V1 or mutates canvas aspect ratio.
+            media.importUriAssetOnly(uri)?.let { asset ->
+                val priorEffects = nodeGraph.selectedEffectsState.value
+                val timelineComp = timeline.demoState.activeComposition()
+                val beforeIds = timelineComp.clips.keys
+                timeline.addOverlay(
+                    playheadUs = holder.playheadUsState.longValue,
+                    activeMediaPath = asset.uri,
+                )
+                val afterComp = timeline.demoState.activeComposition()
+                val newV2Id =
+                    (afterComp.clips.keys - beforeIds).firstOrNull()
+                        ?: afterComp.clips.values
+                            .lastOrNull {
+                                it.trackId != "V1" && (it.payload is VideoClipPayload || it.assetId != null)
+                            }?.clipId
+                if (newV2Id != null) {
+                    val compositeGraph = demoCompositeGraph(nodeGraph.compositeBlendModeState.intValue.toFloat())
+                    timeline.updateClipNodeGraph(newV2Id, compositeGraph, status = "V2 overlay composite attached")
+                    syncNodeGraphFromClip(nodeGraph, compositeGraph)
+                    nodeGraph.selectedEffectsState.value = resolveOverlayDebugEffects(priorEffects)
+                    timeline.selectedClipIdState.value = newV2Id
+                }
+            }
+        } else {
+            media
+                .handleImportUri(
+                    uri,
+                    appendToV1 = cfg.importMode != "replace",
+                    persistToPrefs = false,
+                    persistToStore = false,
+                ).join()
+            if (cfg.importMode == "replace") {
+                // P0-D: adopt the imported asset's canvas aspect + 1080p export dimensions.
+                val pool = media.projectStateProvider().mediaPool
+                val importedActive =
+                    pool.values.lastOrNull {
+                        it.uri == media.activeMediaPathState.value
+                    }
+                if (importedActive != null) {
+                    val adoptedPreset =
+                        if (importedActive.height > importedActive.width && importedActive.width > 0) {
+                            CanvasAspectPreset.RATIO_9_16
+                        } else if (importedActive.width > 0 && importedActive.width == importedActive.height) {
+                            CanvasAspectPreset.RATIO_1_1
+                        } else {
+                            CanvasAspectPreset.RATIO_16_9
+                        }
+                    val presets = exportResolutionPresetsFor(adoptedPreset)
+                    val default1080p = presets.getOrNull(1) ?: presets.first()
+                    export.exportWidthState.intValue = default1080p.width
+                    export.exportHeightState.intValue = default1080p.height
+                }
+            }
+        }
         debugImportCompletedNonce = cfg.nonce
     }
 

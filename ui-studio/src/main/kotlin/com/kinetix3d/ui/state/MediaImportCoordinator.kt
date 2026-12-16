@@ -66,6 +66,13 @@ internal data class ProbedAssetResult(
     val videoMime: String?,
 )
 
+/** SAF source copied into the import dir, with the probe metadata captured on IO. */
+private data class SafImportSource(
+    val target: File,
+    val displayName: String?,
+    val mime: String,
+)
+
 /** Safety headroom required beyond the reported SAF import size (16 MB). */
 private const val IMPORT_FREE_SPACE_HEADROOM_BYTES = 16L * 1024L * 1024L
 
@@ -519,48 +526,57 @@ class MediaImportCoordinator(
                 canRun = canStartProxy,
                 cacheManager = cacheMgr,
                 onComplete = { path ->
-                    proxyBySourceState.value = proxyBySourceState.value + (asset.uri to path)
-                    val latest = projectStateProvider()
-                    val updatedState =
-                        latest.copy(
-                            mediaPool =
-                                latest.mediaPool.putting(
-                                    asset.assetId,
-                                    (latest.mediaPool[asset.assetId] ?: asset).copy(proxyUri = path),
-                                ),
-                        )
-                    latestStateSetter(updatedState)
-                    if (persistOnComplete) {
-                        projectStoreProvider()?.let { store ->
-                            scope.launch { runCatching { store.recordSnapshot(updatedState) } }
+                    scope.launch(Dispatchers.Main.immediate) {
+                        proxyBySourceState.value = proxyBySourceState.value + (asset.uri to path)
+                        val latest = projectStateProvider()
+                        val updatedState =
+                            latest.copy(
+                                mediaPool =
+                                    latest.mediaPool.putting(
+                                        asset.assetId,
+                                        (latest.mediaPool[asset.assetId] ?: asset).copy(proxyUri = path),
+                                    ),
+                            )
+                        latestStateSetter(updatedState)
+                        if (persistOnComplete) {
+                            projectStoreProvider()?.let { store ->
+                                scope.launch { runCatching { store.recordSnapshot(updatedState) } }
+                            }
                         }
+                        if (proxyWorkerState.value === worker) {
+                            proxyBuildingState.value = false
+                            onUnregisterProxyWorker(worker)
+                            proxyWorkerState.value = null
+                            importStatusState.value = "proxy ready"
+                        }
+                        Log.d("KinetixProxy", "proxy ready path=$path")
                     }
-                    if (proxyWorkerState.value === worker) {
-                        proxyBuildingState.value = false
-                        onUnregisterProxyWorker(worker)
-                        proxyWorkerState.value = null
-                        importStatusState.value = "proxy ready"
-                    }
-                    Log.d("KinetixProxy", "proxy ready path=$path")
                 },
                 onFailure = { err ->
-                    if (proxyWorkerState.value === worker) {
-                        proxyBuildingState.value = false
-                        onUnregisterProxyWorker(worker)
-                        proxyWorkerState.value = null
-                        importStatusState.value = "proxy failed: ${err.message}"
+                    scope.launch(Dispatchers.Main.immediate) {
+                        if (proxyWorkerState.value === worker) {
+                            proxyBuildingState.value = false
+                            onUnregisterProxyWorker(worker)
+                            proxyWorkerState.value = null
+                            importStatusState.value = "proxy failed: ${err.message}"
+                        }
+                        Log.w("KinetixProxy", "proxy failed", err)
                     }
-                    Log.w("KinetixProxy", "proxy failed", err)
                 },
                 onCancelled = {
-                    onUnregisterProxyWorker(worker)
-                    if (proxyWorkerState.value === worker) {
-                        proxyBuildingState.value = false
-                        proxyWorkerState.value = null
+                    scope.launch(Dispatchers.Main.immediate) {
+                        onUnregisterProxyWorker(worker)
+                        if (proxyWorkerState.value === worker) {
+                            proxyBuildingState.value = false
+                            proxyWorkerState.value = null
+                        }
                     }
                 },
             )
-        proxyWorkerState.value?.let { onUnregisterProxyWorker(it) }
+        proxyWorkerState.value?.let { prior ->
+            prior.cancel()
+            onUnregisterProxyWorker(prior)
+        }
         onRegisterProxyWorker(worker)
         proxyWorkerState.value = worker
         worker.start()
@@ -967,10 +983,40 @@ class MediaImportCoordinator(
         )
     }
 
+    /** Copies [uri]'s SAF stream into the import dir on IO; CancellationException is never swallowed. */
+    private suspend fun copyUriToImportDir(uri: android.net.Uri): SafImportSource {
+        var mime = ""
+        var displayName: String? = null
+        val target =
+            withContext(Dispatchers.IO) {
+                mime = context.contentResolver.getType(uri).orEmpty()
+                displayName =
+                    context.contentResolver
+                        .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                        ?.takeIf { it.isNotBlank() }
+                val extension = resolveImportExtension(displayName, mime)
+                val dir = resolveWritableDir(context)
+                val requiredBytes = queryOpenableSize(uri)
+                if (requiredBytes > 0L && requiredBytes + IMPORT_FREE_SPACE_HEADROOM_BYTES > dir.usableSpace) {
+                    throw IOException("Not enough free storage to import video")
+                }
+                val destination =
+                    File(dir, "kinetix-import-${System.currentTimeMillis()}-${importSeq.incrementAndGet()}.$extension")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    destination.outputStream().use { output -> input.copyTo(output) }
+                } ?: error("Unable to open the selected file")
+                destination
+            }
+        return SafImportSource(target = target, displayName = displayName, mime = mime)
+    }
+
     /** SAF import entry point used by the OpenDocument launcher (and debug automation). */
     fun handleImportUri(
         uri: android.net.Uri,
         appendToV1: Boolean = true,
+        persistToPrefs: Boolean = true,
+        persistToStore: Boolean = true,
     ): Job {
         proxyWorkerState.value?.let {
             it.cancel()
@@ -981,35 +1027,8 @@ class MediaImportCoordinator(
         return scope.launch {
             // TASK-008E P0-1: end-to-end guard so no import vector can crash the app.
             try {
-                var mime = ""
-                var displayName: String? = null
-                val target =
-                    withContext(Dispatchers.IO) {
-                        mime = context.contentResolver.getType(uri).orEmpty()
-                        displayName =
-                            context.contentResolver
-                                .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-                                ?.takeIf { it.isNotBlank() }
-                        val extension = resolveImportExtension(displayName, mime)
-                        val dir = resolveWritableDir(context)
-                        val requiredBytes = queryOpenableSize(uri)
-                        if (requiredBytes > 0L &&
-                            requiredBytes + IMPORT_FREE_SPACE_HEADROOM_BYTES > dir.usableSpace
-                        ) {
-                            throw IOException("Not enough free storage to import video")
-                        }
-                        val destination =
-                            File(
-                                dir,
-                                "kinetix-import-${System.currentTimeMillis()}-${importSeq.incrementAndGet()}.$extension",
-                            )
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            destination.outputStream().use { output -> input.copyTo(output) }
-                        } ?: error("Unable to open the selected file")
-                        destination
-                    }
-                val asset = importTarget(target, displayName ?: target.name, mime)
+                val source = copyUriToImportDir(uri)
+                val asset = importTarget(source.target, source.displayName ?: source.target.name, source.mime)
                 if (appendToV1) {
                     // TASK-009A §3.4 / P0-A §4: append a NEW clip non-overlapping (never rebind/replace).
                     val (updated, clipStartUs) =
@@ -1017,13 +1036,13 @@ class MediaImportCoordinator(
                     applyEdit(updated)
                     if (asset.kind != AssetKind.AUDIO) {
                         activeMediaPathState.value = asset.uri
-                        saveSourcePath(asset.uri)
+                        if (persistToPrefs) saveSourcePath(asset.uri)
                     }
                     onPlayheadChange(clipStartUs)
-                    persistSnapshot(updated, "asset appended")
+                    if (persistToStore) persistSnapshot(updated, "asset appended")
                     importStatusState.value = "imported"
                     if (asset.kind == AssetKind.VIDEO) {
-                        startProxyPipeline(asset, persistOnComplete = true)
+                        startProxyPipeline(asset, persistOnComplete = persistToStore)
                     }
                     Log.d(
                         "KinetixProxy",
@@ -1031,7 +1050,7 @@ class MediaImportCoordinator(
                             "durationUs=${asset.durationUs} clipCount=${updated.activeComposition().clips.size}",
                     )
                 } else {
-                    selectAssetForPreview(asset, persistToPrefs = true, persistToStore = true)
+                    selectAssetForPreview(asset, persistToPrefs = persistToPrefs, persistToStore = persistToStore)
                     importStatusState.value = "imported"
                     Log.d(
                         "KinetixProxy",
@@ -1040,7 +1059,7 @@ class MediaImportCoordinator(
                             "mime=${asset.mimeType} sourceFps=${importedSourceFpsState.intValue.coerceIn(1, 240)} " +
                             "tier=${(deviceProfileProvider() ?: DeviceCapabilityProfile.tier2Default()).tier}",
                     )
-                    startProxyPipeline(asset, persistOnComplete = true)
+                    startProxyPipeline(asset, persistOnComplete = persistToStore)
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -1051,6 +1070,28 @@ class MediaImportCoordinator(
             }
         }
     }
+
+    /**
+     * TASK-022 SCR-01: SAF import that only materializes [uri] into the media
+     * pool (matching [importMediaFile]'s pool upsert) - it never rebinds V1,
+     * replaces the active source or selects the asset for preview.
+     */
+    suspend fun importUriAssetOnly(uri: android.net.Uri): MediaAssetDescriptor? =
+        try {
+            val source = copyUriToImportDir(uri)
+            val asset = importTarget(source.target, source.displayName ?: source.target.name, source.mime)
+            val state = projectStateProvider()
+            applyEdit(state.copy(mediaPool = state.mediaPool.putting(asset.assetId, asset)))
+            importStatusState.value = "imported"
+            asset
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w("KinetixImport", "import failed", t)
+            importStatusState.value = "Import failed: ${t.message ?: "unsupported media"}"
+            mediaErrorState.value = t.message ?: "Unsupported media"
+            null
+        }
 
     fun handleImportUris(
         uris: List<android.net.Uri>,

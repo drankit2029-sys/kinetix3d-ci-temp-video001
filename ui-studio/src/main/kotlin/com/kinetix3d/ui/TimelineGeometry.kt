@@ -317,7 +317,15 @@ internal fun resolveTrackAtY(
     rulerPx: Float,
     trackPx: Float,
 ): TimelineTrackUi? {
-    if (y < rulerPx || trackPx <= 0f) return null
+    if (project.tracks.isEmpty() ||
+        !y.isFinite() ||
+        !rulerPx.isFinite() ||
+        !trackPx.isFinite() ||
+        y < rulerPx ||
+        trackPx <= 0f
+    ) {
+        return null
+    }
     val idx = ((y - rulerPx) / trackPx).toInt()
     return project.tracks.getOrNull(idx)
 }

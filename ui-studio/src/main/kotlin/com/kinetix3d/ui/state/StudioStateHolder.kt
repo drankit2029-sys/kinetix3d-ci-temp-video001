@@ -334,12 +334,15 @@ class StudioStateHolder(
             beatDetectStatusMessageState.value = "Import a video or audio clip first"
             return
         }
+        // Close the double-launch race and the cancelled-scope stuck spinner: the
+        // flag is set synchronously before the lazy job starts.
+        if (isDetectingBeatsState.value || !scope.isActive) return
+        isDetectingBeatsState.value = true
+        beatDetectStatusMessageState.value = "Detecting beats\u2026"
         lateinit var currentJob: Job
         currentJob =
             scope.launch(start = CoroutineStart.LAZY, context = Dispatchers.Main) {
                 val launchContext = currentCoroutineContext()
-                isDetectingBeatsState.value = true
-                beatDetectStatusMessageState.value = "Detecting beats\u2026"
                 try {
                     val sensitivity = beatSensitivityState.floatValue
                     val result =
@@ -378,6 +381,10 @@ class StudioStateHolder(
                 } catch (ce: CancellationException) {
                     beatDetectStatusMessageState.value = "Beat detection cancelled"
                     throw ce
+                } catch (t: Throwable) {
+                    runCatching { android.util.Log.w("KinetixWorkflow", "event=beat_detect_error", t) }
+                    beatDetectStatusMessageState.value =
+                        "Beat detection failed: ${t.message ?: t::class.simpleName}"
                 } finally {
                     if (beatDetectJob === currentJob) {
                         isDetectingBeatsState.value = false
@@ -386,7 +393,10 @@ class StudioStateHolder(
                 }
             }
         beatDetectJob = currentJob
-        currentJob.start()
+        if (!currentJob.start() && beatDetectJob === currentJob) {
+            isDetectingBeatsState.value = false
+            beatDetectJob = null
+        }
     }
 
     // ---- Composition-injected shell callbacks ----

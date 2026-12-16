@@ -45,6 +45,7 @@ import com.kinetix3d.render.BlendModeMapper
 import com.kinetix3d.render.ClipTimeRemapEvaluator
 import com.kinetix3d.render.ClipTransformMath
 import com.kinetix3d.ui.CurveGraphBinding
+import com.kinetix3d.ui.orderTracksForTimeline
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlin.math.abs
@@ -243,6 +244,7 @@ class TimelineEditCoordinator(
         updated: Map<String, ClipAudioDuckingConfig>,
         status: String,
     ): Boolean {
+        if (updated == clipDuckingByClipIdState.value) return false
         lastUndoRedoSelectedClipId = null
         undoStack.add(TimelineUndoEntry(demoState, clipDuckingByClipIdState.value))
         if (undoStack.size > UNDO_LIMIT) undoStack.removeAt(0)
@@ -411,7 +413,15 @@ class TimelineEditCoordinator(
         val transitions =
             composition.transitions
                 .mapNotNull { transition ->
-                    if (transition.outgoingClipId != clipId) {
+                    if (!hasLeft && transition.incomingClipId == clipId) {
+                        // The removed left half was the incoming side of a cut:
+                        // retarget it to the freeze clip, dropping self-transitions.
+                        if (transition.outgoingClipId == clipId) {
+                            null
+                        } else {
+                            transition.copy(incomingClipId = freezeClipId)
+                        }
+                    } else if (transition.outgoingClipId != clipId) {
                         transition
                     } else if (transition.incomingClipId == retargetTo) {
                         null
@@ -557,10 +567,17 @@ class TimelineEditCoordinator(
     /** Reorders a track from [fromIndex] to [toIndex] in one Undo + Persist commit. */
     fun reorderTrack(fromIndex: Int, toIndex: Int): Boolean {
         val composition = demoState.activeComposition()
-        val tracks = composition.tracks
-        if (fromIndex !in tracks.indices || toIndex !in tracks.indices || fromIndex == toIndex) return false
-        val mutable = tracks.toMutableList()
+        // The UI renders orderTracksForTimeline(tracks) (VIDEO above AUDIO), so the
+        // indices arrive in partitioned display order; normalize the model list first
+        // so legacy out-of-order projects share UI and model index spaces.
+        val normalized = orderTracksForTimeline(composition.tracks)
+        if (fromIndex !in normalized.indices || toIndex !in normalized.indices || fromIndex == toIndex) return false
+        if (normalized[fromIndex].type != normalized[toIndex].type) return false
+        val mutable = normalized.toMutableList()
         mutable.add(toIndex, mutable.removeAt(fromIndex))
+        val lastVideo = mutable.indexOfLast { it.type == TrackType.VIDEO }
+        val firstAudio = mutable.indexOfFirst { it.type == TrackType.AUDIO }
+        if (lastVideo >= 0 && firstAudio >= 0 && lastVideo > firstAudio) return false
         val updatedComposition = composition.copy(tracks = mutable.toPersistentList())
         val updated = withComposition(composition, updatedComposition)
         applyEdit(updated)
@@ -1260,11 +1277,23 @@ class TimelineEditCoordinator(
         if (preferred != null && !preferred.isLocked && !hasOverlap(preferred.trackId)) {
             return state to preferred.trackId
         }
-        val freeTrack =
-            composition.tracks.firstOrNull { it.type == targetType && !it.isLocked && !hasOverlap(it.trackId) }
+        val matchingFree =
+            composition.tracks.filter { it.type == targetType && !it.isLocked && !hasOverlap(it.trackId) }
+        val freeTrack = if (targetType != TrackType.AUDIO) matchingFree.lastOrNull() else matchingFree.firstOrNull()
         if (freeTrack != null) return state to freeTrack.trackId
         val expanded = ProjectEditor.addTrack(state, targetType)
-        return expanded to expanded.activeComposition().tracks.last().trackId
+        val priorTrackIds = composition.tracks.map { it.trackId }.toSet()
+        val expandedTracks = expanded.activeComposition().tracks
+        // Local worktree: addTrack still appends; after the WS-A merge VIDEO inserts at index 0.
+        // Resolving the added track by identity keeps both orderings correct.
+        val newTrackId =
+            expandedTracks.firstOrNull { it.trackId !in priorTrackIds }?.trackId
+                ?: if (targetType == TrackType.AUDIO) {
+                    expandedTracks.last { it.type == TrackType.AUDIO }.trackId
+                } else {
+                    expandedTracks.first { it.type == TrackType.VIDEO }.trackId
+                }
+        return expanded to newTrackId
     }
 
     private fun insertOnUnlockedTrack(
@@ -1342,6 +1371,7 @@ class TimelineEditCoordinator(
         height: Int,
         fps: Double,
     ) {
+        if (width <= 0 || height <= 0 || !fps.isFinite() || fps <= 0.0) return
         val newSettings = demoState.settings.copy(width = width, height = height, fps = fps)
         val composition = demoState.activeComposition().copy(settings = newSettings)
         val updatedCompositions = demoState.compositions.putting(composition.compositionId, composition)
