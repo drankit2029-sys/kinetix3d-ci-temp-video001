@@ -40,6 +40,8 @@ import com.kinetix3d.render.stage3d.Stage3DEngine
 import com.kinetix3d.render.stage3d.Stage3DTransparencyMode
 import com.kinetix3d.render.stage3d.WboitPass
 import com.kinetix3d.render.text.Text2DKernel
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 class DagRenderExecutor(
@@ -83,6 +85,16 @@ class DagRenderExecutor(
     private val wboitQuad = CompositeQuad()
 
     private val kernelInit = OptionalKernelInitTracker()
+
+    /** Set from any thread by [requestTrimCaches]; consumed on the GL thread by [drainPendingTrim]. */
+    private val pendingTrim = AtomicBoolean(false)
+
+    init {
+        synchronized(trimTargetsLock) {
+            trimTargets.removeAll { it.get() == null }
+            trimTargets.add(WeakReference(this))
+        }
+    }
 
     /** Single reusable pass context: updated per tile/pass, never reallocated. */
     private val passContext =
@@ -237,6 +249,9 @@ class DagRenderExecutor(
         audioHigh: Float = 0f,
         audioRms: Float = 0f,
     ): Boolean {
+        // GL-thread drain: trimCaches() releases GL/Filament resources and must never
+        // run on the main thread that requests it via requestTrimCaches().
+        drainPendingTrim()
         source.setPlaying(playing)
         source.update(ptsUs)
         overlaySource?.setPlaying(playing)
@@ -870,6 +885,9 @@ class DagRenderExecutor(
     }
 
     override fun close() {
+        // Unregister before releasing kernels: a partially failed close must never
+        // leave a dangling trim target or a queued trim for a dead executor.
+        unregisterTrimTarget()
         passThrough.release()
         externalPassThrough.release()
         warp.release()
@@ -908,6 +926,25 @@ class DagRenderExecutor(
         stage3dEngine?.trimCaches()
     }
 
+    /** Thread-safe trim request (main thread); GL work is deferred to the GL thread. */
+    fun requestTrimCaches() {
+        pendingTrim.set(true)
+    }
+
+    /** Runs a queued trim on the GL thread; returns true when a trim was pending. */
+    internal fun drainPendingTrim(): Boolean {
+        if (!pendingTrim.compareAndSet(true, false)) return false
+        trimCaches()
+        return true
+    }
+
+    private fun unregisterTrimTarget() {
+        pendingTrim.set(false)
+        synchronized(trimTargetsLock) {
+            trimTargets.removeAll { it.get() == null || it.get() === this }
+        }
+    }
+
     companion object {
         private const val TAG = "KinetixDagExecutor"
         private const val AB_FRAG = """#version 300 es
@@ -918,6 +955,26 @@ uniform sampler2D uTexture;
 void main(){ fragColor = texture(uTexture, vUv); }
 """
         private const val OVERLAY_INPUT_ID = "overlay-input"
+
+        private val trimTargetsLock = Any()
+        private val trimTargets = ArrayList<WeakReference<DagRenderExecutor>>()
+
+        /** Requests a GL-thread trim on every live executor; safe from the main thread. */
+        fun requestTrimAll() {
+            val live =
+                synchronized(trimTargetsLock) {
+                    trimTargets.removeAll { it.get() == null }
+                    trimTargets.mapNotNull { it.get() }
+                }
+            live.forEach { it.requestTrimCaches() }
+        }
+
+        /** Live registered executors; prunes cleared weak references (unit tests). */
+        internal fun registeredTrimTargetCount(): Int =
+            synchronized(trimTargetsLock) {
+                trimTargets.removeAll { it.get() == null }
+                trimTargets.size
+            }
     }
 }
 

@@ -182,11 +182,15 @@ class Stage3DEngine(
         gltfModelLoader = GltfModelLoader(e)
 
         val allocOk = allocateOffscreenTarget(config.width, config.height)
+        val ready = allocOk && renderTarget != null
+        if (!ready) {
+            destroy()
+            return false
+        }
         v.viewport = Viewport(0, 0, config.width, config.height)
         v.renderTarget = renderTarget
-
         created = true
-        return allocOk && renderTarget != null
+        return true
     }
 
     /** Compute render config applying half-res fallback. */
@@ -582,6 +586,15 @@ class Stage3DEngine(
             resolvedWidth: Int,
             resolvedHeight: Int,
         ): Boolean = allocatedWidth != resolvedWidth || allocatedHeight != resolvedHeight
+
+        /**
+         * Pure-JVM creation gate: the engine is only marked created when the
+         * offscreen target allocation succeeded and produced a render target.
+         */
+        fun resolveInitialCreationState(
+            allocOk: Boolean,
+            hasRenderTarget: Boolean,
+        ): Boolean = allocOk && hasRenderTarget
 
         /** Triangle ceiling for [tier]: Tier-3 devices get the hardened 25k cap. */
         fun maxTrianglesFor(tier: HardwareTier): Long =
