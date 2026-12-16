@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -199,7 +200,7 @@ internal fun ColorWheelsSection(
         )
         Row(
             modifier = Modifier.fillMaxWidth().testTag("color_wheel_readout_${wheel.key}"),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (LocalDensity.current.fontScale > 1.25f) 4.dp else 8.dp),
         ) {
             ColorWheelReadoutCell("R", current.r, Modifier.weight(1f))
             ColorWheelReadoutCell("G", current.g, Modifier.weight(1f))
@@ -255,21 +256,25 @@ internal fun ColorWheelsSection(
 }
 
 @Composable
-private fun ColorWheelReadoutCell(
+internal fun ColorWheelReadoutCell(
     channel: String,
     value: Float,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalKinetixColors.current
+    val fontScale = LocalDensity.current.fontScale
+    val tight = fontScale > 1.25f
+    // TASK-025 §3.4: scale the readout down past 1.25x so 3 equal cells stay readable at 1.5x.
+    val downscale = if (tight) 1.25f / fontScale else 1f
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (tight) 2.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = channel,
             color = colors.inkMuted,
-            fontSize = 10.sp,
+            fontSize = (10f * downscale).sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
@@ -277,10 +282,11 @@ private fun ColorWheelReadoutCell(
         Text(
             text = formatInspectorValue(value, isInt = false),
             color = colors.inkPrimary,
-            fontSize = 11.sp,
+            fontSize = (11f * downscale).sp,
             maxLines = 1,
             softWrap = false,
-            overflow = TextOverflow.Clip,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
         )
     }
 }

@@ -13,10 +13,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +52,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.theme.LocalKinetixColors
@@ -129,43 +133,82 @@ internal fun AddFxBrowserSheetHost(
         title = "Add FX",
         maxHeightFraction = 0.58f,
     ) {
+        AddFxBrowserSheetBody(
+            filtered = filtered,
+            query = query,
+            onQueryChange = { query = it },
+            onFocusChange = { searchFocused = it },
+            category = category,
+            onCategorySelected = { category = it },
+            isLocked = isLocked,
+            onActivate = { item ->
+                if (isLocked) {
+                    lockedAttemptState()
+                } else {
+                    insertState(item)
+                    dismissState()
+                }
+            },
+            // ColumnScope weight lives ONLY here (never on the inner Column inside BoxWithConstraints).
+            modifier = modifier.fillMaxWidth().weight(1f, fill = false),
+        )
+    }
+}
+
+/**
+ * TASK-025 §3.2: sheet body extracted from [AddFxBrowserSheetHost] so tests can mount it directly
+ * inside a bounded Box (no Dialog window escape). [modifier] is applied to [BoxWithConstraints];
+ * when the bounded height is compact (< 220.dp, e.g. phone landscape + IME) the inner Column
+ * scrolls and the operator list gets a fixed bounded height instead of collapsing to 0.dp.
+ */
+@Composable
+internal fun AddFxBrowserSheetBody(
+    filtered: List<AddFxOperatorItem>,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onFocusChange: (Boolean) -> Unit,
+    category: String,
+    onCategorySelected: (String) -> Unit,
+    isLocked: Boolean,
+    onActivate: (AddFxOperatorItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier = modifier) {
+        // Infinity (outer scroll) keeps the historical non-nested layout; only a real bound is compact.
+        val compactHeight = maxHeight != Dp.Infinity && maxHeight < 220.dp
         Column(
             modifier =
-                modifier
+                Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
                     .semantics { testTagsAsResourceId = true }
-                    .testTag("add_fx_browser_sheet"),
+                    .testTag("add_fx_browser_sheet")
+                    .then(if (compactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             AddFxSearchField(
                 query = query,
-                onQueryChange = { query = it },
-                onFocusChange = { searchFocused = it },
+                onQueryChange = onQueryChange,
+                onFocusChange = onFocusChange,
             )
             AddFxCategoryPills(
                 selectedCategory = category,
-                onCategorySelected = { category = it },
+                onCategorySelected = onCategorySelected,
             )
             if (isLocked) {
                 InspectorLockedTrackBanner()
             }
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier =
+                    if (compactHeight) {
+                        // Bounded height keeps LazyColumn legal inside the outer verticalScroll.
+                        Modifier.fillMaxWidth().height(140.dp)
+                    } else {
+                        Modifier.fillMaxWidth().weight(1f)
+                    },
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(filtered, key = { it.id }) { item ->
-                    AddFxOperatorCard(
-                        item = item,
-                        onActivate = {
-                            if (isLocked) {
-                                lockedAttemptState()
-                            } else {
-                                insertState(item)
-                                dismissState()
-                            }
-                        },
-                    )
+                    AddFxOperatorCard(item = item, onActivate = { onActivate(item) })
                 }
                 if (filtered.isEmpty()) {
                     item {
