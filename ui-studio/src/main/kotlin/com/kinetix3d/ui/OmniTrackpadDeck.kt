@@ -38,6 +38,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -760,7 +765,8 @@ private fun KeyframeToggleButton(
                         else -> resolved.opacity
                     }
                 onToggle(channelKey, v, playheadUsProvider())
-            }.padding(horizontal = 8.dp, vertical = 6.dp),
+            }.semantics(mergeDescendants = true) { contentDescription = "Toggle keyframe for $channelKey" }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -826,7 +832,10 @@ private fun TrackpadKeyframeStripLeaf(
                     enabled =
                         prevUs != null,
                 ) { prevUs?.let(onSeek) }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .clearAndSetSemantics {
+                    role = Role.Button
+                    contentDescription = "Previous keyframe"
+                }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) { Text(text = "<", color = LocalKinetixColors.current.inkPrimary, maxLines = 1, softWrap = false) }
         Box(
@@ -844,6 +853,9 @@ private fun TrackpadKeyframeStripLeaf(
                             t,
                         )
                     onToggleKeyframe(key, resolvedChannel(resolved, key), t)
+                }.semantics(mergeDescendants = true) {
+                    contentDescription = if (nearIdx >= 0) "Remove keyframe" else "Add keyframe"
+                    stateDescription = if (nearIdx >= 0) "On keyframe" else "No keyframe"
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -868,7 +880,10 @@ private fun TrackpadKeyframeStripLeaf(
                     enabled =
                         nextUs != null,
                 ) { nextUs?.let(onSeek) }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .clearAndSetSemantics {
+                    role = Role.Button
+                    contentDescription = "Next keyframe"
+                }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) { Text(text = ">", color = LocalKinetixColors.current.inkPrimary, maxLines = 1, softWrap = false) }
     }

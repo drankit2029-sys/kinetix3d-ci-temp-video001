@@ -1283,13 +1283,17 @@ class CornerPinKernel {
                 1f,
             )
 
-        private const val FRAGMENT_SHADER = """
+        internal const val FRAGMENT_SHADER = """
             precision mediump float;
             varying vec2 vUv;
             uniform sampler2D uTexture;
             uniform mat3 uInvH;
             void main() {
                 vec3 p = uInvH * vec3(vUv, 1.0);
+                if (p.z <= 1e-4) {
+                    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+                    return;
+                }
                 vec2 src = p.xy / p.z;
                 if (src.x < 0.0 || src.x > 1.0 || src.y < 0.0 || src.y > 1.0) {
                     gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);

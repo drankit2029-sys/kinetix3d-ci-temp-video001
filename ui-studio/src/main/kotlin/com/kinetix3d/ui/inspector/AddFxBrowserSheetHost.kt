@@ -333,6 +333,7 @@ private fun AddFxOperatorCard(
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 item.modeBadge?.let { badge -> ObsidianPillBadge(text = badge) }
             }

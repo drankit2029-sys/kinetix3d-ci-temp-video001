@@ -19,8 +19,8 @@ import java.nio.ByteOrder
 import java.util.concurrent.CancellationException
 
 /**
- * Feeds the 6A [OfflineAudioMixer] into an AAC [MediaCodec] and drains the
- * encoded packets into [muxController]. One instance per export.
+ * Feeds the 6A [OfflineAudioMixer] into an AAC [MediaCodec] and drains it into
+ * [muxController]; worker lifetime is owned by [AudioEncodeCodecCoordinator].
  */
 internal class HardwareAudioEncoder(
     private val audioMixer: OfflineAudioMixer,
@@ -36,8 +36,7 @@ internal class HardwareAudioEncoder(
     private val isCancelled: () -> Boolean,
 ) {
     /** Single reused direct PCM buffer for AAC feeding (TASK-P0D §3.2). */
-    private val audioPcmBuffer: ByteBuffer =
-        ByteBuffer.allocateDirect(2_048 * 2 * 2).order(ByteOrder.nativeOrder())
+    private val audioPcmBuffer: ByteBuffer = ByteBuffer.allocateDirect(2_048 * 2 * 2).order(ByteOrder.nativeOrder())
 
     private val audioPcmLock = Any()
 
@@ -48,10 +47,7 @@ internal class HardwareAudioEncoder(
      * Leak-free: a configure/start failure releases the codec before rethrowing.
      */
     fun start(): HardwareAudioEncoder {
-        Log.d(
-            TAG,
-            "audio encode start clips=${audioClips.size} hasMixPlan=${mixPlan != null}",
-        )
+        Log.d(TAG, "audio encode start clips=${audioClips.size} hasMixPlan=${mixPlan != null}")
         Log.d(
             "KinetixAudioDiag",
             "audioEncode start hasMixPlan=${mixPlan != null} " +
@@ -74,13 +70,10 @@ internal class HardwareAudioEncoder(
             runCatching { encoder.release() }
             throw t
         }
-        val task = AudioEncodeTask(encoder)
-        this.task = task
-        // Dedicated drain thread: MediaCodec encoders need concurrent output
-        // draining while PCM is fed, otherwise the output queue fills, input
-        // buffers never free up, and feeding deadlocks.
-        val drainThread =
-            Thread({
+        val task = AudioEncodeTask(encoder).also { this.task = it }
+        // Dedicated drain thread: output must drain while PCM is fed or feeding deadlocks.
+        task.drainThread =
+            task.coordinator.launchWorker("kinetix-audio-drain") {
                 val info = MediaCodec.BufferInfo()
                 try {
                     while (!task.isCancelled()) {
@@ -104,62 +97,62 @@ internal class HardwareAudioEncoder(
                                     }
                                 }
                                 encoder.releaseOutputBuffer(index, false)
-                                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return@Thread
+                                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return@launchWorker
                             }
                         }
                     }
                 } catch (throwable: Throwable) {
                     if (!task.isCancelled()) {
                         task.setFailure(throwable)
-                        // EXP-02: wake the video thread so it fails fast instead
-                        // of waiting for an audio track that will never arrive.
+                        // EXP-02: wake the video thread so it fails fast instead of waiting.
                         muxController.markTrackUnavailable(MuxTrackKind.AUDIO)
                     }
                 }
-            }, "kinetix-audio-drain")
-        task.drainThread = drainThread
-        drainThread.start()
-        val feedThread =
-            Thread({
-                try {
-                    var fedFrames = 0L
-                    val plan = mixPlan
-                    if (plan != null) {
-                        // Shared StreamingMultiTrackMixer (preview-identical math, TASK-P0D §3.2).
-                        audioMixer.mixToPcmConsumer(
-                            plan = plan,
-                            startUs = startUs.coerceAtLeast(0L),
-                            endUs = startUs.coerceAtLeast(0L) + rangeUs,
-                            onBlockPcm16 = { bytes, offset, length ->
-                                if (task.isCancelled() || isCancelled()) {
-                                    throw CancellationException("Export cancelled")
-                                }
-                                fedFrames += feedPcmBytes(encoder, bytes, offset, length, fedFrames, task)
-                            },
-                            isCancelled = { task.isCancelled() || isCancelled() },
+            }
+        task.thread =
+            try {
+                task.coordinator.launchWorker("kinetix-audio-export") {
+                    try {
+                        var fedFrames = 0L
+                        val plan = mixPlan
+                        if (plan != null) {
+                            // Shared StreamingMultiTrackMixer (preview-identical math, TASK-P0D §3.2).
+                            audioMixer.mixToPcmConsumer(
+                                plan = plan,
+                                startUs = startUs.coerceAtLeast(0L),
+                                endUs = startUs.coerceAtLeast(0L) + rangeUs,
+                                onBlockPcm16 = { bytes, offset, length ->
+                                    if (task.isCancelled() || isCancelled()) {
+                                        throw CancellationException("Export cancelled")
+                                    }
+                                    fedFrames += feedPcmBytes(encoder, bytes, offset, length, fedFrames, task)
+                                },
+                                isCancelled = { task.isCancelled() || isCancelled() },
+                            )
+                        } else {
+                            audioMixer.mix(audioClips, startUs.coerceAtLeast(0L), rangeUs) { block ->
+                                if (task.isCancelled() || isCancelled()) throw CancellationException("Export cancelled")
+                                fedFrames += feedAudioBlock(encoder, block, fedFrames, task)
+                            }
+                        }
+                        Log.d(
+                            "KinetixAudioDiag",
+                            "audio fedFrames=$fedFrames rangeUs=$rangeUs hasMixPlan=${plan != null}",
                         )
-                    } else {
-                        audioMixer.mix(audioClips, startUs.coerceAtLeast(0L), rangeUs) { block ->
-                            if (task.isCancelled() || isCancelled()) throw CancellationException("Export cancelled")
-                            fedFrames += feedAudioBlock(encoder, block, fedFrames, task)
+                        // EXP-02: an empty/silent audio range produces no track.
+                        if (fedFrames == 0L) muxController.markTrackUnavailable(MuxTrackKind.AUDIO)
+                        queueAudioEos(task)
+                    } catch (throwable: Throwable) {
+                        if (!task.isCancelled()) {
+                            task.setFailure(throwable)
+                            muxController.markTrackUnavailable(MuxTrackKind.AUDIO)
                         }
                     }
-                    Log.d(
-                        "KinetixAudioDiag",
-                        "audio fedFrames=$fedFrames rangeUs=$rangeUs hasMixPlan=${plan != null}",
-                    )
-                    // EXP-02: an empty/silent audio range produces no track.
-                    if (fedFrames == 0L) muxController.markTrackUnavailable(MuxTrackKind.AUDIO)
-                    queueAudioEos(encoder)
-                } catch (throwable: Throwable) {
-                    if (!task.isCancelled()) {
-                        task.setFailure(throwable)
-                        muxController.markTrackUnavailable(MuxTrackKind.AUDIO)
-                    }
                 }
-            }, "kinetix-audio-export")
-        task.thread = feedThread
-        feedThread.start()
+            } catch (t: Throwable) {
+                task.cancel()
+                throw t
+            }
         return this
     }
 
@@ -176,11 +169,17 @@ internal class HardwareAudioEncoder(
 
     /** Encoder task + worker lifetime; one per [HardwareAudioEncoder]. */
     inner class AudioEncodeTask(
-        private val encoder: MediaCodec,
+        val encoder: MediaCodec,
     ) {
-        var thread: Thread? = null
+        val coordinator =
+            AudioEncodeCodecCoordinator {
+                runCatching { encoder.stop() }
+                runCatching { encoder.release() }
+            }
 
-        var drainThread: Thread? = null
+        @Volatile var thread: Thread? = null
+
+        @Volatile var drainThread: Thread? = null
 
         @Volatile private var failure: Throwable? = null
 
@@ -192,9 +191,7 @@ internal class HardwareAudioEncoder(
 
         fun isCancelled(): Boolean = cancelled
 
-        fun throwIfFailed() {
-            failure?.let { throw IllegalStateException("Audio export failed", it) }
-        }
+        fun throwIfFailed() = failure?.let { throw IllegalStateException("Audio export failed", it) }
 
         fun await(): Int {
             thread?.join(AUDIO_ENCODE_JOIN_TIMEOUT_MS)
@@ -208,13 +205,9 @@ internal class HardwareAudioEncoder(
 
         fun cancel() {
             cancelled = true
-            thread?.interrupt()
-            drainThread?.interrupt()
-            // EXP-05: both workers must be joined before the codec is torn down.
-            runCatching { thread?.join(1_000L) }
-            runCatching { drainThread?.join(1_000L) }
-            runCatching { encoder.stop() }
-            runCatching { encoder.release() }
+            // EXP-02: the coordinator releases the codec exactly once, after both
+            // workers exit (or on the last worker exit if the join budget expires).
+            coordinator.cancelAndAwait(thread, drainThread, AUDIO_CANCEL_JOIN_TIMEOUT_MS)
         }
     }
 
@@ -318,12 +311,13 @@ internal class HardwareAudioEncoder(
         return queuePcmBuffer(encoder, pcm, channels, fedFrames, task)
     }
 
-    private fun queueAudioEos(encoder: MediaCodec) {
+    private fun queueAudioEos(task: AudioEncodeTask) {
         val deadline = System.nanoTime() + EOS_DRAIN_TIMEOUT_MS * 1_000_000L
         while (System.nanoTime() < deadline) {
-            val index = encoder.dequeueInputBuffer(INPUT_TIMEOUT_US)
+            if (task.isCancelled() || isCancelled()) throw CancellationException("Export cancelled")
+            val index = task.encoder.dequeueInputBuffer(INPUT_TIMEOUT_US)
             if (index >= 0) {
-                encoder.queueInputBuffer(index, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                task.encoder.queueInputBuffer(index, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                 return
             }
         }
@@ -336,6 +330,7 @@ internal class HardwareAudioEncoder(
         const val EOS_TIMEOUT_US = 10_000L
         const val EOS_DRAIN_TIMEOUT_MS = 10_000L
         const val AUDIO_ENCODE_JOIN_TIMEOUT_MS = 60_000L
+        const val AUDIO_CANCEL_JOIN_TIMEOUT_MS = 2_500L
         const val AUDIO_MAX_INPUT_SIZE = 16_384
     }
 }

@@ -23,6 +23,8 @@ import com.kinetix3d.media.DecoderPool
 import com.kinetix3d.media.PtsIndexRepository
 import com.kinetix3d.model.GpuCodecQuirks
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -98,6 +100,8 @@ class MediaCodecSource(
     @Volatile
     private var ready = false
 
+    private val readyLatch = CountDownLatch(1)
+
     @Volatile
     private var eofReached = false
 
@@ -106,6 +110,15 @@ class MediaCodecSource(
 
     @Volatile
     private var consecutiveSeekFailures = 0
+
+    /** Monotonic seek-retry deadline; guarded by [seekStateLock]. */
+    private var nextSeekAllowedNanos = 0L
+
+    private val seekStateLock = Any()
+
+    /** Bounded `updateTexImage()` latch failures; single-writer on the render thread. */
+    @Volatile
+    private var latchFailureCount = 0
 
     private val releaseLock = Any()
     private var decodeLoopExited = false
@@ -153,10 +166,7 @@ class MediaCodecSource(
             val thread = Thread({ decodeLoop() }, "KinetixDecode")
             decodeThread = thread
             thread.start()
-            val deadline = System.nanoTime() + READY_TIMEOUT_NANOS
-            while (!ready && running && System.nanoTime() < deadline) {
-                Thread.sleep(READY_POLL_MS)
-            }
+            readyLatch.await(READY_TIMEOUT_NANOS, TimeUnit.NANOSECONDS)
             if (!ready) {
                 Log.w(TAG, "decoder did not become ready for $path")
                 release()
@@ -176,10 +186,15 @@ class MediaCodecSource(
         this.playing = playing
         if (playing) {
             val target = lastTargetUs
+            val seekCooldownElapsed =
+                synchronized(seekStateLock) {
+                    consecutiveSeekFailures < MAX_CONSECUTIVE_SEEK_FAILURES ||
+                        System.nanoTime() - nextSeekAllowedNanos >= 0L
+                }
             if (target >= 0L &&
                 PlaybackSeekPolicy.needsSeek(target, decodedPtsUs, lastTargetUs, true, eofReached = eofReached) &&
                 !PlaybackSeekPolicy.shouldSuppressSeek(target, pendingSeekTargetUs.get(), true) &&
-                (target != lastFailedSeekTargetUs || consecutiveSeekFailures < MAX_CONSECUTIVE_SEEK_FAILURES)
+                seekCooldownElapsed
             ) {
                 pendingSeekTargetUs.set(target)
                 seekTargetUs.set(target)
@@ -194,10 +209,23 @@ class MediaCodecSource(
         val needsSeek =
             PlaybackSeekPolicy.needsSeek(target, decodedPtsUs, lastTargetUs, playing, eofReached = eofReached)
         val suppressed = PlaybackSeekPolicy.shouldSuppressSeek(target, pendingSeekTargetUs.get(), playing)
-        val retryBlocked = target == lastFailedSeekTargetUs && consecutiveSeekFailures >= MAX_CONSECUTIVE_SEEK_FAILURES
-        if (needsSeek && !suppressed && !retryBlocked) {
+        val seekCooldownElapsed =
+            synchronized(seekStateLock) {
+                // A paused scrub more than 1 s away from the failed target retires the cooldown.
+                if (!playing && lastFailedSeekTargetUs != NO_SEEK &&
+                    kotlin.math.abs(target - lastFailedSeekTargetUs) > PlaybackSeekPolicy.SEEK_THRESHOLD_US
+                ) {
+                    consecutiveSeekFailures = 0
+                    lastFailedSeekTargetUs = NO_SEEK
+                    nextSeekAllowedNanos = 0L
+                }
+                consecutiveSeekFailures < MAX_CONSECUTIVE_SEEK_FAILURES ||
+                    System.nanoTime() - nextSeekAllowedNanos >= 0L
+            }
+        if (needsSeek && !suppressed && seekCooldownElapsed) {
             pendingSeekTargetUs.set(target)
             seekTargetUs.set(target)
+            latchFailureCount = 0
             wake()
         } else if (playing && !eofReached &&
             (decodedPtsUs < 0L || target + PlaybackSeekPolicy.PLAYBACK_LEAD_US >= decodedPtsUs)
@@ -212,6 +240,14 @@ class MediaCodecSource(
                 st.updateTexImage()
                 st.getTransformMatrix(transform)
                 hasLatchedFrame = true
+                latchFailureCount = 0
+            }.onFailure {
+                // Bounded re-latch: retry a few times instead of parking the paused decoder.
+                if (!hasLatchedFrame && latchFailureCount < MAX_LATCH_RETRIES) {
+                    latchFailureCount++
+                    frameAvailable.set(true)
+                    wake()
+                }
             }
         }
     }
@@ -222,6 +258,7 @@ class MediaCodecSource(
         running = false
         playing = false
         wake()
+        readyLatch.countDown()
         // Drain the consumer queue so a producer blocked in releaseOutputBuffer
         // can observe running=false and exit.
         repeat(RELEASE_DRAIN_ATTEMPTS) {
@@ -323,8 +360,11 @@ class MediaCodecSource(
             this.inputColorTransfer = inputColorTransfer
             refreshActiveHdrMode(decoder)
             ready = true
+            readyLatch.countDown()
             val state = DecodeState()
             val info = MediaCodec.BufferInfo()
+            var unlatchedRecoveryAttempts = 0
+            var prevObservedTargetUs = NO_SEEK
             while (running) {
                 val target = seekTargetUs.getAndSet(NO_SEEK)
                 if (target != NO_SEEK) {
@@ -335,16 +375,22 @@ class MediaCodecSource(
                     decoder.flush()
                     state.reset()
                     val result = decodeToTarget(decoder, mediaExtractor, target, info, state)
-                    if (result >= 0L) {
-                        decodedPtsUs = result
-                        consecutiveSeekFailures = 0
-                        lastFailedSeekTargetUs = NO_SEEK
-                    } else {
-                        if (target == lastFailedSeekTargetUs) {
-                            consecutiveSeekFailures++
+                    synchronized(seekStateLock) {
+                        if (result >= 0L) {
+                            decodedPtsUs = result
+                            consecutiveSeekFailures = 0
+                            lastFailedSeekTargetUs = NO_SEEK
+                            nextSeekAllowedNanos = 0L
                         } else {
+                            consecutiveSeekFailures++
                             lastFailedSeekTargetUs = target
-                            consecutiveSeekFailures = 1
+                            if (consecutiveSeekFailures >= MAX_CONSECUTIVE_SEEK_FAILURES) {
+                                nextSeekAllowedNanos =
+                                    MediaCodecProxyLatchPolicy.computeNextSeekAllowedNanos(
+                                        consecutiveSeekFailures,
+                                        System.nanoTime(),
+                                    )
+                            }
                         }
                     }
                     pendingSeekTargetUs.compareAndSet(target, NO_SEEK)
@@ -355,17 +401,28 @@ class MediaCodecSource(
                     continue
                 }
                 if (!playing) {
+                    // External target changes reset the recovery budget; our own seed does not.
+                    if (hasLatchedFrame || lastTargetUs != prevObservedTargetUs) unlatchedRecoveryAttempts = 0
+                    prevObservedTargetUs = lastTargetUs
+                    val allowUnlatchedRecovery =
+                        !hasLatchedFrame && latchFailureCount > 0 &&
+                            unlatchedRecoveryAttempts < MAX_LATCH_RETRIES
                     if (MediaCodecProxyLatchPolicy.shouldAutoSeedInitialSeek(
                             playing = playing,
                             hasLatchedFrame = hasLatchedFrame,
                             decodedPtsUs = decodedPtsUs,
                             eofReached = eofReached,
                             consecutiveSeekFailures = consecutiveSeekFailures,
+                            allowUnlatchedRecovery = allowUnlatchedRecovery,
                         )
                     ) {
                         val seedUs = lastTargetUs.coerceAtLeast(0L)
                         if (seekTargetUs.compareAndSet(NO_SEEK, seedUs)) {
                             pendingSeekTargetUs.set(seedUs)
+                            if (allowUnlatchedRecovery) {
+                                unlatchedRecoveryAttempts++
+                                waitForWake(LATCH_RETRY_COOLDOWN_MS)
+                            }
                             continue
                         }
                     }
@@ -384,6 +441,7 @@ class MediaCodecSource(
             Log.w(TAG, "decode loop failed for $path", throwable)
         } finally {
             ready = false
+            readyLatch.countDown()
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
             runCatching { extractor?.release() }
@@ -718,13 +776,14 @@ class MediaCodecSource(
         private const val IDLE_WAIT_MS = 10L
         private const val SEEK_TIMEOUT_NANOS = 1_500_000_000L
         private const val READY_TIMEOUT_NANOS = 1_000_000_000L
-        private const val READY_POLL_MS = 5L
         private const val RELEASE_JOIN_MS = 1_500L
         private const val RELEASE_DRAIN_ATTEMPTS = 4
         private const val DEQUEUE_TIMEOUT_US = 10_000L
         private const val MAX_DROP_DRAIN = 8
         private const val OPPORTUNISTIC_RENDER_WINDOW_NANOS = 150_000_000L
         private const val MAX_CONSECUTIVE_SEEK_FAILURES = 3
+        private const val MAX_LATCH_RETRIES = 3
+        private const val LATCH_RETRY_COOLDOWN_MS = 16L
     }
 }
 

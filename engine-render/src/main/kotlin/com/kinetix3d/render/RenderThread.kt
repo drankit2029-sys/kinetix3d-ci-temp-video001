@@ -63,6 +63,8 @@ class RenderThread(
     /** Last created source; used for honest backend/latched telemetry. */
     private var activeSource: SourceTexture? = null
 
+    private var overlaySource: SourceTexture? = null
+
     @Volatile
     private var sourceErrorListener: ((String?) -> Unit)? = null
 
@@ -102,6 +104,8 @@ class RenderThread(
     private var generation = 0L
     private var lastFrameNanos = 0L
     private var hasRenderedTicket = false
+    private var unlatchedTicketRetries = 0
+    private var retryTicket: RenderTicket? = null
     private var lastRenderNanos = 0L
     private var emaFrameNanos = 0.0
     private var emaFps = 0.0
@@ -147,6 +151,8 @@ class RenderThread(
             runCatching { eglCore?.makeCurrent() }
             executor?.close()
             executor = null
+            activeSource = null
+            overlaySource = null
             createSource()
             lastTicketRef.get()?.let { pendingTicket.set(it) }
             renderFrame()
@@ -201,6 +207,8 @@ class RenderThread(
             runCatching { eglCore?.makeCurrent() }
             executor?.close()
             executor = null
+            activeSource = null
+            overlaySource = null
             return
         }
         val latch = CountDownLatch(1)
@@ -210,6 +218,8 @@ class RenderThread(
                     runCatching { eglCore?.makeCurrent() }
                     executor?.close()
                     executor = null
+                    activeSource = null
+                    overlaySource = null
                 } finally {
                     latch.countDown()
                 }
@@ -237,6 +247,8 @@ class RenderThread(
             runCatching { eglCore?.makeCurrent() }
             executor?.close()
             executor = null
+            activeSource = null
+            overlaySource = null
             createSource()
             frameRequested.set(false)
             lastLoggedLatched = false
@@ -253,6 +265,8 @@ class RenderThread(
             runCatching { eglCore?.makeCurrent() }
             executor?.close()
             executor = null
+            activeSource = null
+            overlaySource = null
             createSource()
             frameRequested.set(false)
             lastLoggedLatched = false
@@ -358,6 +372,7 @@ class RenderThread(
         pool = fboPool
         hasRenderedTicket = false
         Log.d(TAG, "EGL ready es3=${core.isEs3}")
+        lastTicketRef.get()?.let { pendingTicket.compareAndSet(null, it) }
         createSource()
         renderFrame()
     }
@@ -387,6 +402,7 @@ class RenderThread(
             executor?.close()
             executor = null
             activeSource = null
+            overlaySource = null
             sourceErrorListener?.invoke(null)
             return
         }
@@ -395,6 +411,8 @@ class RenderThread(
             executor?.close()
             executor = null
             activeSource = null
+            overlaySource = null
+            pendingTicket.set(null)
             Log.w(TAG, "Source validation failed for $path: $validation")
             sourceErrorListener?.invoke(
                 MediaSourcePathValidator.userMessageFor(validation, File(path).name),
@@ -464,6 +482,7 @@ class RenderThread(
         if (initResult.getOrDefault(false)) {
             executor = dag
             activeSource = source
+            overlaySource = overlay
             sourceErrorListener?.invoke(null)
         } else {
             val cause = initResult.exceptionOrNull()
@@ -473,6 +492,8 @@ class RenderThread(
             Log.e(TAG, "DAG executor initialization failed for $resolvedPath ($detail)")
             sourceErrorListener?.invoke("Could not open ${File(resolvedPath).name}: $detail")
             activeSource = null
+            overlaySource = null
+            pendingTicket.set(null)
             dag.close()
         }
     }
@@ -517,12 +538,21 @@ class RenderThread(
         generation = (generation + 1L).coerceAtLeast(1L)
 
         if (sourcePath == null) {
+            pendingTicket.set(null)
             renderEmptyCanvas(core, startNanos)
             return
         }
 
-        val ticket = pendingTicket.getAndSet(null)
+        val ticket = pendingTicket.get()
         if (ticket != null) {
+            if (ticket !== retryTicket) {
+                retryTicket = ticket
+                unlatchedTicketRetries = 0
+            }
+            if (executor == null) {
+                if (!pausedForExport) pendingTicket.compareAndSet(ticket, null)
+                return
+            }
             val plan =
                 runCatching {
                     planner.plan(
@@ -532,7 +562,9 @@ class RenderThread(
                         profile = profile ?: DeviceCapabilityProfile.tier2Default(),
                     )
                 }.getOrNull()
-            if (plan != null) {
+            if (plan == null) {
+                pendingTicket.compareAndSet(ticket, null)
+            } else {
                 val needsCompositeFbo =
                     (ticket.loupeSpec.active || ticket.onionSkinConfig.enabled)
                 val compositeHandle =
@@ -632,11 +664,21 @@ class RenderThread(
                             )
                         }
                         if (core.swapBuffers()) {
-                            hasRenderedTicket =
+                            val fullyLatched =
                                 MediaCodecProxyLatchPolicy.shouldMarkTicketRendered(
                                     hasActiveSource = activeSource != null,
                                     isSourceFrameReady = activeSource?.isFrameReady == true,
+                                    hasOverlaySource = overlaySource != null,
+                                    isOverlayFrameReady = overlaySource?.isFrameReady == true,
                                 )
+                            // A presented frame must never be overwritten by TestPatternRenderer.
+                            hasRenderedTicket = true
+                            if (fullyLatched) {
+                                unlatchedTicketRetries = 0
+                                pendingTicket.compareAndSet(ticket, null)
+                            } else {
+                                noteUnlatchedRetry(ticket)
+                            }
                             recordFrame(
                                 startNanos = startNanos,
                                 plan = plan,
@@ -647,6 +689,9 @@ class RenderThread(
                             )
                             return
                         }
+                        noteUnlatchedRetry(ticket)
+                    } else {
+                        noteUnlatchedRetry(ticket)
                     }
                 } finally {
                     // Never strand the breadcrumb in ACTIVE_RECORD on a recoverable
@@ -685,6 +730,11 @@ class RenderThread(
         } finally {
             runCatching { renderLock.clearAfterSwap() }
         }
+    }
+
+    /** Bounded retry for a ticket that is not yet fully latched; never re-plans forever. */
+    private fun noteUnlatchedRetry(ticket: RenderTicket) {
+        if (++unlatchedTicketRetries >= MAX_UNLATCHED_TICKET_RETRIES) pendingTicket.compareAndSet(ticket, null)
     }
 
     /**
@@ -780,6 +830,7 @@ class RenderThread(
         executor?.close()
         executor = null
         activeSource = null
+        overlaySource = null
         renderer?.release()
         renderer = null
         pool?.close()
@@ -798,6 +849,9 @@ class RenderThread(
             renderLock.close()
             thread.quitSafely()
         }
+        if (Thread.currentThread() !== thread) {
+            runCatching { thread.join(SURFACE_DESTROY_TIMEOUT_MS) }
+        }
     }
 
     companion object {
@@ -806,6 +860,7 @@ class RenderThread(
         private const val DEFAULT_HW_DECODERS = 4
         private const val STATS_INTERVAL_NANOS = 250_000_000L
         private const val SURFACE_DESTROY_TIMEOUT_MS = 1_500L
+        private const val MAX_UNLATCHED_TICKET_RETRIES = 6
 
         /** Bounded GPU fence wait: never ANR/hang on a stalled driver. */
         private const val FENCE_WAIT_TIMEOUT_NANOS: Long = 16_000_000L

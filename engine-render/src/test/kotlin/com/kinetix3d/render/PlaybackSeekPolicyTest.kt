@@ -94,9 +94,9 @@ class PlaybackSeekPolicyTest {
         // boundaries (backward: decoded ahead of target)
         assertFalse(PlaybackSeekPolicy.needsSeek(1_000_000L, 1_150_000L, 1_000_000L, true)) // 150k edge
         assertTrue(PlaybackSeekPolicy.needsSeek(1_000_000L, 1_150_001L, 1_000_000L, true))
-        // forward lag: only seek when target is > 1s ahead
-        assertFalse(PlaybackSeekPolicy.needsSeek(2_000_000L, 1_000_000L, 1_000_000L, true)) // exactly 1s
-        assertTrue(PlaybackSeekPolicy.needsSeek(2_000_001L, 1_000_000L, 1_000_000L, true))
+        // forward lag: a discontinuous jump of >= 1s seeks
+        assertTrue(PlaybackSeekPolicy.needsSeek(2_000_000L, 1_000_000L, 1_000_000L, true)) // exactly 1s
+        assertFalse(PlaybackSeekPolicy.needsSeek(1_999_999L, 1_000_000L, 1_000_000L, true))
         assertFalse(PlaybackSeekPolicy.shouldDropFrame(900_000L, 1_000_000L)) // exactly 100k
         assertTrue(PlaybackSeekPolicy.shouldDropFrame(899_999L, 1_000_000L))
         assertTrue(PlaybackSeekPolicy.shouldWaitForClock(1_033_000L, 1_000_000L)) // exactly 33k
@@ -104,6 +104,8 @@ class PlaybackSeekPolicyTest {
 
         // paused cold start
         assertTrue(PlaybackSeekPolicy.needsSeek(0L, -1L, -1L, false))
+        // paused cold start after the decoder already auto-seeded 0L: no redundant second seek
+        assertFalse(PlaybackSeekPolicy.needsSeek(0L, 0L, -1L, false))
         // negative target
         assertFalse(PlaybackSeekPolicy.needsSeek(-1L, -1L, -1L, true))
         assertFalse(PlaybackSeekPolicy.needsSeek(-1L, 0L, 0L, false))

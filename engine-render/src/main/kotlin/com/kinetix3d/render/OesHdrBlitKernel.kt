@@ -160,7 +160,7 @@ class OesHdrBlitKernel {
         GLES20.glEnableVertexAttribArray(positionLocation)
         GLES20.glVertexAttribPointer(positionLocation, 2, GLES20.GL_FLOAT, false, 0, 0)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        GLES20.glDisableVertexAttribArray(0)
+        positionLocation.disableAttributeIfEnabled { GLES20.glDisableVertexAttribArray(it) }
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
     }
 
@@ -241,6 +241,10 @@ class OesHdrBlitKernel {
 
     companion object {
         private const val TAG = "KinetixOesHdrBlit"
+
+        internal fun Int.disableAttributeIfEnabled(disabler: (Int) -> Unit) {
+            if (this >= 0) disabler(this)
+        }
 
         private val VERTICES = floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
 
