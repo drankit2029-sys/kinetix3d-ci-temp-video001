@@ -106,12 +106,13 @@ internal fun launchMotionTrackingJob(
                         val progress = if (total > 0) (index + 1).toFloat() / total.toFloat() else 0f
                         // State writes are Main-dispatched from the IO sampler callback.
                         holder.mediaImport.scope.launch(Dispatchers.Main) {
-                            holder.trackingProgressState.floatValue = progress
+                            if (holder.motionTrackJob === currentJob) holder.trackingProgressState.floatValue = progress
                         }
                     }
                 }
                 if (frames.size < 2) {
                     withContext(Dispatchers.Main) {
+                        if (holder.motionTrackJob !== currentJob) return@withContext
                         holder.trackingStatusMessageState.value =
                             "Unable to decode enough video frames for tracking"
                         holder.postStatusBanner("Unable to decode enough video frames for tracking")
@@ -151,6 +152,7 @@ internal fun launchMotionTrackingJob(
                         }
                     }
                 withContext(Dispatchers.Main) {
+                    if (holder.motionTrackJob !== currentJob) return@withContext
                     val liveClip =
                         holder.timeline.demoState
                             .activeComposition()
@@ -175,6 +177,14 @@ internal fun launchMotionTrackingJob(
                     }
                 }
                 throw ce
+            } catch (t: Throwable) {
+                withContext(NonCancellable + Dispatchers.Main) {
+                    if (holder.motionTrackJob === currentJob) {
+                        holder.trackingStatusMessageState.value =
+                            "Tracking failed: ${t.message ?: t::class.simpleName}"
+                        holder.postStatusBanner("Tracking failed")
+                    }
+                }
             } finally {
                 withContext(NonCancellable + Dispatchers.Main) {
                     if (holder.motionTrackJob === currentJob) {
@@ -186,7 +196,7 @@ internal fun launchMotionTrackingJob(
             }
         }
     holder.motionTrackJob = currentJob
-    currentJob.start()
+    if (!currentJob.start() && holder.motionTrackJob === currentJob) holder.motionTrackJob = null
 }
 
 /**
@@ -231,6 +241,7 @@ internal fun launchAutoCutoutJob(
                     }
                 if (frame == null) {
                     withContext(Dispatchers.Main) {
+                        if (holder.matteGenJob !== currentJob) return@withContext
                         holder.matteStatusMessageState.value = "Unable to decode video frame for cutout"
                         holder.postStatusBanner("Unable to decode video frame for cutout")
                     }
@@ -242,6 +253,7 @@ internal fun launchAutoCutoutJob(
                     }
                 if (result.foregroundCoverage == 0f) {
                     withContext(Dispatchers.Main) {
+                        if (holder.matteGenJob !== currentJob) return@withContext
                         holder.matteStatusMessageState.value = "No distinct foreground subject detected"
                         holder.postStatusBanner("No distinct foreground subject detected")
                     }
@@ -270,6 +282,7 @@ internal fun launchAutoCutoutJob(
                         destFile.absolutePath
                     }
                 withContext(Dispatchers.Main) {
+                    if (holder.matteGenJob !== currentJob) return@withContext
                     val liveClip =
                         holder.timeline.demoState
                             .activeComposition()
@@ -299,6 +312,14 @@ internal fun launchAutoCutoutJob(
                     }
                 }
                 throw ce
+            } catch (t: Throwable) {
+                withContext(NonCancellable + Dispatchers.Main) {
+                    if (holder.matteGenJob === currentJob) {
+                        holder.matteStatusMessageState.value =
+                            "Cutout failed: ${t.message ?: t::class.simpleName}"
+                        holder.postStatusBanner("Cutout failed")
+                    }
+                }
             } finally {
                 withContext(NonCancellable + Dispatchers.Main) {
                     if (holder.matteGenJob === currentJob) {
@@ -309,5 +330,5 @@ internal fun launchAutoCutoutJob(
             }
         }
     holder.matteGenJob = currentJob
-    currentJob.start()
+    if (!currentJob.start() && holder.matteGenJob === currentJob) holder.matteGenJob = null
 }

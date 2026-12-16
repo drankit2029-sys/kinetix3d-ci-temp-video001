@@ -82,8 +82,9 @@ class PlaybackCoordinator(
 
     /** User scrub / keyboard seek only: this is the ONLY path that re-anchors the clock. */
     fun onPlayheadChange(ptsUs: Long) {
-        playheadUsState.longValue = ptsUs
-        clock.seekTo(ptsUs, System.nanoTime())
+        val clamped = ptsUs.coerceIn(0L, clock.durationUs.coerceAtLeast(0L))
+        playheadUsState.longValue = clamped
+        clock.seekTo(clamped, System.nanoTime())
     }
 
     /**
@@ -148,6 +149,7 @@ class PlaybackCoordinator(
         sourcePath: String?,
         context: Context? = null,
     ): AudioPlayback? {
+        audioPlaybackState.value?.close()
         val playback = sourcePath?.let { AudioPlayback(it, context) }
         audioPlaybackState.value = playback
         return playback
@@ -201,16 +203,20 @@ class PlaybackCoordinator(
         val startNanos = System.nanoTime()
         val startUs = resolvePlaybackStartUs(playheadUs(), clock.durationUs)
         clock.seekTo(startUs, startNanos)
-        clock.play(startNanos)
-        while (isPlaying()) {
-            androidx.compose.runtime.withFrameNanos { frameNanos ->
-                val audio = audioPositionUs()
-                val nextPts = advanceFrame(frameNanos, audio)
-                // Audio-master EOF: the clamped playhead reaches durationUs
-                // while clock.isPlaying stays true (seekTo re-anchors), so
-                // stop on the playhead bound for both clock sources.
-                if ((audio == null && !clock.isPlaying) || nextPts >= clock.durationUs) stop()
+        try {
+            clock.play(startNanos)
+            while (isPlaying()) {
+                androidx.compose.runtime.withFrameNanos { frameNanos ->
+                    val audio = audioPositionUs()
+                    val nextPts = advanceFrame(frameNanos, audio)
+                    // Audio-master EOF: the clamped playhead reaches durationUs
+                    // while clock.isPlaying stays true (seekTo re-anchors), so
+                    // stop on the playhead bound for both clock sources.
+                    if ((audio == null && !clock.isPlaying) || nextPts >= clock.durationUs) stop()
+                }
             }
+        } finally {
+            pause()
         }
     }
 }

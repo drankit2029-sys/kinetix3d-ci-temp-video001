@@ -227,6 +227,7 @@ internal fun StudioOverlaySheets(
     // TASK-P0D §3.5: same snapshot-flush dispatchExport pipeline as Tab 2 quick export;
     // sheet stays open across Running -> Success (completion card), dismiss guarded inside.
     val exportSheetContext = LocalContext.current
+    val exportDispatchScope = rememberCoroutineScope()
     val exportAvailableBytes by
         produceState<Long?>(initialValue = null, exportSheetContext, export.showExportSheetState.value) {
             if (export.showExportSheetState.value) {
@@ -244,7 +245,11 @@ internal fun StudioOverlaySheets(
             export.snapshotContextProvider = { exportSheetContext }
             export.snapshotProjectProvider = { timeline.demoState }
             if (request.lowRamMode) export.lowRamDirectExportActiveState.value = true
-            onExportWithFlush?.invoke(request) ?: export.dispatchExport(request)
+            if (onExportWithFlush != null) {
+                onExportWithFlush(request)
+            } else {
+                exportDispatchScope.launch { export.dispatchExport(request) }
+            }
         },
         onCancel = { export.onCancelExport() },
         onOpen = { uri -> export.onOpenExport(uri) },

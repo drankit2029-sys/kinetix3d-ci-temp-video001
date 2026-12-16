@@ -121,6 +121,8 @@ internal fun TimelineTrackHeaderRail(
                 trackHeight = trackHeight,
                 rowColor = if (index % 2 == 0) colors.surfaceElevated else colors.surfaceChrome,
                 index = index,
+                prevTrackType = tracks.getOrNull(index - 1)?.type,
+                nextTrackType = tracks.getOrNull(index + 1)?.type,
                 locked = isTrackLockedProvider(track.trackId),
                 shy = isTrackShyProvider(track.trackId),
                 expandedRail = expandedRail,
@@ -153,10 +155,17 @@ private class MenuEntry(
 
 @Composable
 private fun TrackRow(
-    track: TimelineTrackUi, trackCount: Int,
-    trackHeight: Dp, rowColor: Color,
-    index: Int, locked: Boolean, shy: Boolean,
-    expandedRail: Boolean, actions: TrackRailActions,
+    track: TimelineTrackUi,
+    trackCount: Int,
+    trackHeight: Dp,
+    rowColor: Color,
+    index: Int,
+    prevTrackType: String?,
+    nextTrackType: String?,
+    locked: Boolean,
+    shy: Boolean,
+    expandedRail: Boolean,
+    actions: TrackRailActions,
 ) {
     val colors = LocalKinetixColors.current
     var menuOpen by remember { mutableStateOf(false) }
@@ -205,7 +214,6 @@ private fun TrackRow(
                 StatusPips(track = track, locked = locked, shy = shy)
             }
         }
-        val deleteAction = actions.onDeleteTrack
         val entries =
             buildList {
                 if (!expandedRail) {
@@ -224,13 +232,25 @@ private fun TrackRow(
                 val shyIcon = if (shy) StudioIcons.EyeOpen else StudioIcons.EyeClosed
                 val shyLabel = if (shy) "Show Track" else "Hide Track"
                 add(MenuEntry(shyLabel, shyIcon) { actions.onToggleTrackShy(track.trackId) })
-                add(MenuEntry("Move Up", StudioIcons.ArrowUp, enabled = index > 0) {
-                    actions.onReorderTrack(index, index - 1)
-                })
-                add(MenuEntry("Move Down", StudioIcons.ArrowDown, enabled = index < trackCount - 1) {
-                    actions.onReorderTrack(index, index + 1)
-                })
-                if (deleteAction != null) {
+                add(
+                    MenuEntry(
+                        "Move Up",
+                        StudioIcons.ArrowUp,
+                        enabled = index > 0 && prevTrackType == track.type,
+                    ) {
+                        actions.onReorderTrack(index, index - 1)
+                    },
+                )
+                add(
+                    MenuEntry(
+                        "Move Down",
+                        StudioIcons.ArrowDown,
+                        enabled = index < trackCount - 1 && nextTrackType == track.type,
+                    ) {
+                        actions.onReorderTrack(index, index + 1)
+                    },
+                )
+                actions.onDeleteTrack?.let { deleteAction ->
                     val canDelete = trackCount > 1 && !locked
                     val suffix = if (locked) " (Locked)" else if (trackCount <= 1) " (Last)" else ""
                     add(
@@ -265,7 +285,12 @@ private fun TrackOptionsMenu(
                     onDismiss()
                     entry.action()
                 },
-                modifier = Modifier.heightIn(min = 44.dp).alpha(entry.alpha).trackMenuTag(entry.testTag, entry.label),
+                enabled = entry.enabled,
+                modifier =
+                    Modifier
+                        .heightIn(min = 44.dp)
+                        .alpha(if (entry.enabled) entry.alpha else 0.38f)
+                        .trackMenuTag(entry.testTag, entry.label),
             )
         }
     }

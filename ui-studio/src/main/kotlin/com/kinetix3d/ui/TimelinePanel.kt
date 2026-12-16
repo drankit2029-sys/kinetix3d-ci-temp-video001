@@ -66,6 +66,7 @@ import com.kinetix3d.model.Stage3DAndSimSchemas
 import com.kinetix3d.model.TextClipPayload
 import com.kinetix3d.model.TimeRemapSpec
 import com.kinetix3d.model.TimelineMarker
+import com.kinetix3d.model.TrackNode
 import com.kinetix3d.model.TrackType
 import com.kinetix3d.model.VideoClipPayload
 import com.kinetix3d.ui.state.FilmstripLruCache
@@ -149,12 +150,21 @@ data class TimelineProjectUi(
     val fps: Double = 60.0,
 )
 
+/**
+ * NLE partition order: VIDEO (and any non-audio) tracks on top, AUDIO tracks
+ * below, each partition keeping its model order. demoProjectState()
+ * ([V2, V1, A1]) is an identity transform; legacy out-of-order `.kproj` files
+ * still render every video lane above every audio lane.
+ */
+internal fun orderTracksForTimeline(tracks: List<TrackNode>): List<TrackNode> =
+    tracks.filter { it.type != TrackType.AUDIO } + tracks.filter { it.type == TrackType.AUDIO }
+
 fun CompositionGraph.toTimelineProjectUi(
     mediaNames: Map<String, String> = emptyMap(),
     mediaNamesAssetDuration: Map<String, Long> = emptyMap(),
 ): TimelineProjectUi {
     val tracksUi =
-        tracks.mapIndexed { index, track ->
+        orderTracksForTimeline(tracks).mapIndexed { index, track ->
             val baseTone = timelineTrackToneFor(track.type)
             val clipsUi =
                 clips.values
@@ -616,7 +626,14 @@ fun TimelinePanel(
                                 onMoveCommit(id, newStart)
                                 onDragMetric?.invoke("clip_move", 0, undoStackDepthProvider() - before)
                             },
-                            onMoveToTrackCommit = onMoveToTrackCommit,
+                            onMoveToTrackCommit =
+                                onMoveToTrackCommit?.let { commit ->
+                                    { id, targetTrackId, newStart ->
+                                        val before = undoStackDepthProvider()
+                                        commit(id, targetTrackId, newStart)
+                                        onDragMetric?.invoke("clip_move_track", 0, undoStackDepthProvider() - before)
+                                    }
+                                },
                             onOpenNodeStudio = onOpenNodeStudio,
                         )
                         if (showBeatMarkers && beatMarkersUs.isNotEmpty()) {

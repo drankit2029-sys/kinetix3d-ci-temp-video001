@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -64,6 +65,7 @@ import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioIcons
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -248,6 +250,7 @@ internal fun ExportTabContent(
     val timeline = holder.timeline
     val export = holder.export
     val media = holder.mediaImport
+    val exportDispatchScope = rememberCoroutineScope()
     val selectedEffects = holder.nodeGraph.selectedEffectsState.value
     ExportSettingsPanel(minTouchTarget = minTouchTarget)
     Text(
@@ -285,7 +288,11 @@ internal fun ExportTabContent(
                     bitRate = export.exportBitRateState.intValue,
                     projectId = timeline.demoState.projectId,
                 )
-            onExportWithFlush?.invoke(quickExportRequest) ?: export.dispatchExport(quickExportRequest)
+            if (onExportWithFlush != null) {
+                onExportWithFlush(quickExportRequest)
+            } else {
+                exportDispatchScope.launch { export.dispatchExport(quickExportRequest) }
+            }
         }
     }
     ExportActionLeaf(
