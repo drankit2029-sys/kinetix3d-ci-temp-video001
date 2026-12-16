@@ -14,11 +14,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -43,6 +45,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -203,7 +206,7 @@ fun LiveGlslEditorSheet(
         onSourceChange(newText)
     }
 
-    val content: @Composable () -> Unit = {
+    val content: @Composable (Boolean, Boolean) -> Unit = { compactOuterScroll, boundedHeight ->
         Column(modifier = Modifier.fillMaxWidth()) {
             // Pinned header.
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -235,12 +238,15 @@ fun LiveGlslEditorSheet(
                 }
             }
 
-            // Scrollable body.
+            // Scrollable body: never nested under the host's outer scroll, and never
+            // measured with an unbounded vertical scroll under Constraints.Infinity.
             Column(
                 modifier =
-                    Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
+                    if (boundedHeight && !compactOuterScroll) {
+                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                    } else {
+                        Modifier
+                    },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 // 1-tap horizontal recipe strip above the code editor.
@@ -288,13 +294,20 @@ fun LiveGlslEditorSheet(
                                 RoundedCornerShape(StudioShapeTokens.radiusMd),
                             ),
                 ) {
+                    // Gutter + field share one vertical scroll so line numbers never drift.
                     Row(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
                                 .padding(10.dp),
                     ) {
-                        Column(modifier = Modifier.width(34.dp)) {
+                        Column(
+                            modifier =
+                                Modifier.width(
+                                    if (LocalDensity.current.fontScale > 1.2f) 48.dp else 34.dp,
+                                ),
+                        ) {
                             val lineCount = maxOf(1, draft.lines().size)
                             for (idx in 1..lineCount) {
                                 val isError = activeError?.lineNumber == idx
@@ -434,20 +447,30 @@ fun LiveGlslEditorSheet(
             sheetGesturesEnabled = gesturesEnabled,
             maxHeightFraction = 0.55f,
         ) {
-            Box(modifier = modifier) { content() }
+            // Measure inside the sheet's own Dialog window, never outside StudioBottomSheet.
+            BoxWithConstraints(modifier = modifier) {
+                val boundedHeight = maxHeight != Dp.Infinity
+                val compactOuterScroll = boundedHeight && maxHeight < 220.dp
+                content(compactOuterScroll, boundedHeight)
+            }
         }
     } else {
         if (!visible) return
-        Column(
-            modifier =
-                modifier
-                    .fillMaxWidth()
-                    .background(LocalKinetixColors.current.surfaceChrome)
-                    .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(title, color = LocalKinetixColors.current.inkPrimary, fontWeight = FontWeight.SemiBold)
-            content()
+        BoxWithConstraints(modifier = modifier.imePadding().fillMaxWidth()) {
+            val boundedHeight = maxHeight != Dp.Infinity
+            val compactOuterScroll = boundedHeight && maxHeight < 320.dp
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .background(LocalKinetixColors.current.surfaceChrome)
+                        .then(if (compactOuterScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                        .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(title, color = LocalKinetixColors.current.inkPrimary, fontWeight = FontWeight.SemiBold)
+                content(compactOuterScroll, boundedHeight)
+            }
         }
     }
 }

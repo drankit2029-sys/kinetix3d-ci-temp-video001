@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -263,6 +264,11 @@ internal fun MaskInspectorHost(
     val invert = (polygonNode?.params?.get("invert")?.value ?: 0f) >= 0.5f
     val isLocked = clipId.isNotEmpty() && holder.timeline.isClipOnLockedTrack(clipId)
 
+    // Transient live-scrub previews must never outlive the clip they were drawn for.
+    DisposableEffect(clipId) {
+        onDispose { holder.renderViewState.value?.setPolygons(emptyMap()) }
+    }
+
     fun afterMaskCommit() {
         holder.renderViewState.value?.setPolygons(emptyMap())
         val updatedClip =
@@ -289,24 +295,21 @@ internal fun MaskInspectorHost(
             }
         },
         onFeatherChange = { feather, commit ->
-            val current = shape
-            if (current != null) {
+            if (clipId.isNotEmpty()) {
                 if (commit) {
-                    if (clipId.isNotEmpty()) {
-                        holder.timeline.applyClipMaskPreset(clipId, current, mode, feather, invert)
-                        afterMaskCommit()
-                    }
+                    val current = maskEditShape(shape, clipId)
+                    holder.timeline.applyClipMaskPreset(clipId, current, mode, feather, invert)
+                    afterMaskCommit()
                 } else {
-                    holder.renderViewState.value?.setPolygons(
-                        mapOf(current.polygonId to current.copy(feather = feather.coerceAtLeast(0f))),
-                    )
+                    // Live scrub: preview only, never the Undo stack.
+                    holder.renderViewState.value?.setPolygons(maskFeatherPreview(shape, clipId, feather))
                 }
             }
         },
         onOpacityChange = { opacity, commit ->
-            val current = shape
-            if (current != null && clipId.isNotEmpty()) {
+            if (clipId.isNotEmpty()) {
                 if (commit) {
+                    val current = maskEditShape(shape, clipId)
                     holder.timeline.applyClipMaskPreset(
                         clipId,
                         current.copy(opacity = opacity.coerceIn(0f, 1f)),
@@ -316,26 +319,21 @@ internal fun MaskInspectorHost(
                     )
                     afterMaskCommit()
                 } else {
-                    holder.renderViewState.value?.setPolygons(
-                        mapOf(current.polygonId to current.copy(opacity = opacity.coerceIn(0f, 1f))),
-                    )
+                    // Live scrub: preview only, never the Undo stack.
+                    holder.renderViewState.value?.setPolygons(maskOpacityPreview(shape, clipId, opacity))
                 }
             }
         },
         onInvertToggle = { inv ->
-            val current =
-                shape ?: com.kinetix3d.model.ParametricPolygons
-                    .ellipse(if (clipId.isNotEmpty()) "mask-$clipId" else "mask-1")
             if (clipId.isNotEmpty()) {
+                val current = maskEditShape(shape, clipId)
                 holder.timeline.applyClipMaskPreset(clipId, current, mode, current.feather, inv)
                 afterMaskCommit()
             }
         },
         onModeChange = { newMode ->
-            val current =
-                shape ?: com.kinetix3d.model.ParametricPolygons
-                    .ellipse(if (clipId.isNotEmpty()) "mask-$clipId" else "mask-1")
             if (clipId.isNotEmpty()) {
+                val current = maskEditShape(shape, clipId)
                 holder.timeline.applyClipMaskPreset(clipId, current, newMode, current.feather, invert)
                 afterMaskCommit()
             }
@@ -351,4 +349,30 @@ internal fun MaskInspectorHost(
             holder.viewportOverlayModeState.value = ViewportOverlayMode.POLYGON_PEN
         },
     )
+}
+
+/** Fallback ellipse shared by every mask edit when no polygon is selected yet. */
+internal fun maskEditShape(
+    shape: PolygonShape?,
+    clipId: String,
+): PolygonShape = shape ?: ParametricPolygons.ellipse(if (clipId.isNotEmpty()) "mask-$clipId" else "mask-1")
+
+/** Live-scrub preview keyed by polygonId so unrelated or evicted polygons are never mutated. */
+internal fun maskFeatherPreview(
+    shape: PolygonShape?,
+    clipId: String,
+    feather: Float,
+): Map<String, PolygonShape> {
+    val current = maskEditShape(shape, clipId)
+    return mapOf(current.polygonId to current.copy(feather = feather.coerceAtLeast(0f)))
+}
+
+/** Live-scrub preview keyed by polygonId so unrelated or evicted polygons are never mutated. */
+internal fun maskOpacityPreview(
+    shape: PolygonShape?,
+    clipId: String,
+    opacity: Float,
+): Map<String, PolygonShape> {
+    val current = maskEditShape(shape, clipId)
+    return mapOf(current.polygonId to current.copy(opacity = opacity.coerceIn(0f, 1f)))
 }
