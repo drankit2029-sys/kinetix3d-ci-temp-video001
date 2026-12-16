@@ -7,12 +7,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.kinetix3d.model.BuiltInTransitions
 import com.kinetix3d.model.HandlePolicy
 import com.kinetix3d.model.NodeGraph
-import com.kinetix3d.model.TransitionOverlap
 import com.kinetix3d.render.CompositeKernel
 import com.kinetix3d.render.DagRenderExecutor
 import com.kinetix3d.render.export.TransitionCompositeCall
 import com.kinetix3d.render.export.TransitionFrameParams
 import com.kinetix3d.render.export.TransitionKind
+import com.kinetix3d.render.export.TransitionOverlap
 import com.kinetix3d.render.export.TransitionPlanEvaluator
 import com.kinetix3d.render.export.resolveCompositeCall
 import com.kinetix3d.render.stage3d.Camera3DController
