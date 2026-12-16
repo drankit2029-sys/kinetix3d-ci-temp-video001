@@ -780,6 +780,8 @@ class CompositeKernel {
     private var blendModeExt = -1
     private var overlayHdrModeExt = -1
     private var premul2d = -1
+    private var transitionMode2d = -1
+    private var transitionParam2d = -1
 
     fun initialize(): Boolean {
         if (!quad2d.create(FRAGMENT_SHADER_2D)) return false
@@ -790,6 +792,8 @@ class CompositeKernel {
         matrix2d = GLES20.glGetUniformLocation(quad2d.programId, "uOverlayMatrix")
         blendMode2d = GLES20.glGetUniformLocation(quad2d.programId, "uBlendMode")
         premul2d = GLES20.glGetUniformLocation(quad2d.programId, "uOverlayPremultiplied")
+        transitionMode2d = GLES20.glGetUniformLocation(quad2d.programId, "uTransitionMode")
+        transitionParam2d = GLES20.glGetUniformLocation(quad2d.programId, "uTransitionParam")
         baseExt = GLES20.glGetUniformLocation(quadExternal.programId, "uBase")
         overlayExt = GLES20.glGetUniformLocation(quadExternal.programId, "uOverlay")
         opacityExt = GLES20.glGetUniformLocation(quadExternal.programId, "uOpacity")
@@ -811,7 +815,10 @@ class CompositeKernel {
         blendMode: Int = 0,
         overlayPremultiplied: Boolean = false,
         overlayHdrMode: Int = HdrToneMapPolicy.HDR_MODE_SDR,
+        transitionMode: Int = TRANSITION_MODE_NONE,
+        transitionParam: Float = 0f,
     ) {
+        val safeTransitionParam = if (transitionParam.isFinite()) transitionParam else 0f
         val quad = if (overlayExternal) quadExternal else quad2d
         val baseLoc = if (overlayExternal) baseExt else base2d
         val overlayLoc = if (overlayExternal) overlayExt else overlay2d
@@ -835,6 +842,8 @@ class CompositeKernel {
         GLES20.glUniform1i(blendLoc, blendMode)
         if (overlayExternal && overlayHdrModeExt >= 0) GLES20.glUniform1i(overlayHdrModeExt, overlayHdrMode)
         if (!overlayExternal && premul2d >= 0) GLES20.glUniform1i(premul2d, if (overlayPremultiplied) 1 else 0)
+        if (!overlayExternal && transitionMode2d >= 0) GLES20.glUniform1i(transitionMode2d, transitionMode)
+        if (!overlayExternal && transitionParam2d >= 0) GLES20.glUniform1f(transitionParam2d, safeTransitionParam)
         quad.draw()
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
@@ -852,6 +861,11 @@ class CompositeKernel {
     }
 
     companion object {
+        const val TRANSITION_MODE_NONE = 0
+        const val TRANSITION_MODE_LUMA_WIPE = 1
+        const val TRANSITION_MODE_RGB_SPLIT = 2
+        const val TRANSITION_MODE_GLITCH_SLICE = 3
+
         private val IDENTITY =
             floatArrayOf(
                 1f,
@@ -881,6 +895,8 @@ class CompositeKernel {
             uniform mat4 uOverlayMatrix;
             uniform int uBlendMode;
             uniform int uOverlayPremultiplied;
+            uniform int uTransitionMode;
+            uniform float uTransitionParam;
             vec3 blendOverlay(vec3 b, vec3 s) {
                 return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(vec3(0.5), b));
             }
@@ -899,9 +915,32 @@ class CompositeKernel {
                 vec4 base = texture2D(uBase, vUv);
                 vec2 uv = (uOverlayMatrix * vec4(vUv, 0.0, 1.0)).xy;
                 vec4 overlay = texture2D(uOverlay, uv);
-                float effAlpha = clamp(overlay.a * uOpacity, 0.0, 1.0);
+                if (uTransitionMode == 2) {
+                    float split = clamp(uTransitionParam, 0.0, 0.25);
+                    vec2 uvR = clamp(uv + vec2(split, 0.0), 0.0, 1.0);
+                    vec2 uvB = clamp(uv - vec2(split, 0.0), 0.0, 1.0);
+                    overlay = vec4(texture2D(uOverlay, uvR).r, overlay.g, texture2D(uOverlay, uvB).b, overlay.a);
+                }
+                if (uTransitionMode == 3) {
+                    float band = floor(vUv.y * 16.0);
+                    float glitchAmt = clamp(uTransitionParam, 0.0, 1.0);
+                    float angle = mod(band * 12.9898 + floor(glitchAmt * 10.0) * 7.233, 6.2831853);
+                    float sliceHash = fract(sin(angle) * 251.31) - 0.5;
+                    uv = clamp(vec2(uv.x + sliceHash * 0.18 * glitchAmt, uv.y), 0.0, 1.0);
+                    overlay = texture2D(uOverlay, uv);
+                }
+                float wipeMask = 1.0;
+                if (uTransitionMode == 1) {
+                    float luma = dot(base.rgb, vec3(0.299, 0.587, 0.114));
+                    float feather = 0.08;
+                    float t = clamp(uTransitionParam, 0.0, 1.0);
+                    float edge = mix(-feather, 1.0 + feather, t);
+                    wipeMask = 1.0 - smoothstep(edge - feather, edge + feather, luma);
+                }
+                float overlayAlphaScale = (uTransitionMode == 1) ? wipeMask : uOpacity;
+                float effAlpha = clamp(overlay.a * overlayAlphaScale, 0.0, 1.0);
                 if (uOverlayPremultiplied == 1 && uBlendMode == 0) {
-                    gl_FragColor = vec4(overlay.rgb * uOpacity + base.rgb * (1.0 - effAlpha), 1.0);
+                    gl_FragColor = vec4(overlay.rgb * overlayAlphaScale + base.rgb * (1.0 - effAlpha), 1.0);
                 } else {
                     vec3 straightOverlay = (uOverlayPremultiplied == 1 && overlay.a > 1e-4)
                         ? clamp(overlay.rgb / overlay.a, 0.0, 1.0)

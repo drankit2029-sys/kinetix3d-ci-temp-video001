@@ -30,6 +30,7 @@
 -keep class com.google.android.filament.Stream { *; }
 -keep class com.google.android.filament.Material { *; }
 -keep class com.google.android.filament.MaterialInstance { *; }
+-keep class com.google.android.filament.Box { *; }
 -keep class com.google.android.filament.RenderableManager { *; }
 -keep class com.google.android.filament.TransformManager { *; }
 -keep class com.google.android.filament.gltfio.** { *; }

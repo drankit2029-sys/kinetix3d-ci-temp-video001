@@ -189,26 +189,19 @@ internal class DagScenePassHandlers(
             )?.value
         val produced =
             if (stage != null && stage.ensureCreated(ctx.roiWidth, ctx.roiHeight, transparency)) {
-                val camera = stage.cameraController
-                camera
-                    .setFov(ctx.param(nodeId, "fov", 60f))
-                    .setOrbit(
-                        ctx.param(nodeId, "orbitYaw", 0f),
-                        ctx.param(nodeId, "orbitPitch", 0f),
-                    )
-                // Dolly is an additive user offset around the auto-framed 0f.
-                val dolly = ctx.param(nodeId, "dolly", 0f)
-                if (dolly != 0f) camera.dollyTo(dolly)
-                // GLB lifecycle + auto-framing (frameBounds sets dolly = 0f).
-                stage.ensureModelLoaded(modelUri)
-                // Inspector clip-plane overrides apply to the procedural mesh;
-                // with a GLB loaded, frameBounds defaults are preserved.
-                if (modelUri.isNullOrBlank()) {
-                    camera.setClipPlanes(
-                        ctx.param(nodeId, "nearPlane", camera.state.near),
-                        ctx.param(nodeId, "farPlane", camera.state.far),
-                    )
-                }
+                applyStage3DCameraParams(
+                    camera = stage.cameraController,
+                    fov = ctx.param(nodeId, "fov", 60f),
+                    yaw = ctx.param(nodeId, "orbitYaw", 0f),
+                    pitch = ctx.param(nodeId, "orbitPitch", 0f),
+                    dolly = ctx.param(nodeId, "dolly", 0f),
+                    // Evaluated after model-load framing so unset overrides keep frameBounds defaults.
+                    resolveClipPlanes = { defaultNear, defaultFar ->
+                        ctx.param(nodeId, "nearPlane", defaultNear) to
+                            ctx.param(nodeId, "farPlane", defaultFar)
+                    },
+                    onEnsureModelLoaded = { stage.ensureModelLoaded(modelUri) },
+                )
                 val ibl = ctx.param(nodeId, "iblIntensity", 1f)
                 val autoIbl = ctx.param(nodeId, "autoIbl", 0f) != 0f
                 stage.lightRig?.let { rig ->
@@ -749,5 +742,29 @@ internal class DagScenePassHandlers(
     companion object {
         internal const val PARTICLE_POINT_SIZE = 0.02f
         internal const val MAX_GLSL_NODE_CACHE = 8
+    }
+}
+
+/**
+ * Applies one Stage3D pass's camera state in dependency order: orbit/FOV, then
+ * model-load framing (frameBounds resets dolly to 0f), then the user dolly
+ * offset, then clip planes. Pure-JVM so the ordering contract is unit-testable
+ * without a GL context.
+ */
+internal fun applyStage3DCameraParams(
+    camera: Camera3DController,
+    fov: Float,
+    yaw: Float,
+    pitch: Float,
+    dolly: Float,
+    resolveClipPlanes: (defaultNear: Float, defaultFar: Float) -> Pair<Float, Float>,
+    onEnsureModelLoaded: () -> Unit,
+) {
+    camera.setFov(fov).setOrbit(yaw, pitch)
+    onEnsureModelLoaded()
+    camera.dollyTo(dolly)
+    val (nearPlane, farPlane) = resolveClipPlanes(camera.state.near, camera.state.far)
+    if (nearPlane.isFinite() && farPlane.isFinite() && nearPlane > 0f && farPlane > nearPlane) {
+        camera.setClipPlanes(nearPlane, farPlane)
     }
 }
