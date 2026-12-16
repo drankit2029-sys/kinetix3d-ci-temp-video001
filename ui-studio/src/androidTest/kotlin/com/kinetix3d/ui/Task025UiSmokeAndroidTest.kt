@@ -158,9 +158,12 @@ class Task025UiSmokeAndroidTest {
             }
         }
         composeRule.onNodeWithTag("inspector_pill_fx_stack_content").assertExists()
-        composeRule.onNodeWithText("FX Stack", substring = true).assertExists()
+        // The smoke composition hosts two ClipFxStackPanel instances (side panel + standalone),
+        // so assert the exact header count and that it stays stable across the reserve toggle.
+        composeRule.onAllNodesWithText("FX Stack", substring = true).assertCountEquals(2)
         composeRule.runOnIdle { reserve = false }
         composeRule.onNodeWithTag("inspector_pill_fx_stack_content").assertExists()
+        composeRule.onAllNodesWithText("FX Stack", substring = true).assertCountEquals(2)
     }
 
     @Test
