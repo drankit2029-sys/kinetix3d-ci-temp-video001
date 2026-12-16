@@ -16,7 +16,6 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.util.Log
-import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -690,8 +689,15 @@ class OfflineAudioMixer(
                         return
                     }
 
-            var srcSampleRate = inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(1)
-            var srcChannels = inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+            var srcSampleRate =
+                AudioFormatDecodeHelper
+                    .intOrDefault(inputFormat, MediaFormat.KEY_SAMPLE_RATE, outputSampleRate)
+                    .coerceAtLeast(1)
+            var srcChannels =
+                AudioFormatDecodeHelper
+                    .intOrDefault(inputFormat, MediaFormat.KEY_CHANNEL_COUNT, OFFLINE_OUTPUT_CHANNELS)
+                    .coerceAtLeast(1)
+            var pcmEncoding = AudioFormatDecodeHelper.resolvePcmEncoding(inputFormat)
 
             // No DecoderPool lease: software AAC must not consume a hardware
             // video slot (see class doc).
@@ -776,37 +782,33 @@ class OfflineAudioMixer(
                     val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     val buffer = codec.getOutputBuffer(outIndex)
                     if (buffer != null && info.size > 0) {
-                        // Slice every decoded ByteBuffer exactly as required.
-                        val byteCount = (info.size / 2) * 2
-                        val slice =
-                            buffer
-                                .duplicate()
-                                .apply {
-                                    position(info.offset)
-                                    limit(info.offset + byteCount)
-                                }.slice()
-                                .order(ByteOrder.nativeOrder())
-                        val shorts = ShortArray(byteCount / 2)
-                        slice.asShortBuffer().get(shorts)
-                        val ch = srcChannels.coerceAtLeast(1)
-                        val frames = shorts.size / ch
-                        val pcmFloats = FloatArray(shorts.size) { shorts[it] / 32768f }
-                        val stereoSource = OfflineAudioResampler.toStereo(pcmFloats, ch, frames)
-                        // SEEK_TO_PREVIOUS_SYNC decodes from the prior keyframe: drop
-                        // lead-in frames that precede the requested seek point.
-                        val skipFrames =
-                            SeekLeadInTrimmer.framesToSkip(
-                                bufferPtsUs = info.presentationTimeUs,
-                                seekToUs = seekToUs.coerceAtLeast(0L),
-                                srcSampleRate = srcSampleRate,
-                                decodedFrames = frames,
+                        val pcmFloats =
+                            AudioFormatDecodeHelper.decodePcmBytesToFloats(
+                                buffer,
+                                info.offset,
+                                info.size,
+                                pcmEncoding,
                             )
-                        if (skipFrames < frames) {
-                            val from = skipFrames * OFFLINE_OUTPUT_CHANNELS
-                            val kept =
-                                if (from > 0) stereoSource.copyOfRange(from, stereoSource.size) else stereoSource
-                            for (i in kept.indices) kept[i] *= gain
-                            resampler.acceptStereo(kept)
+                        val ch = srcChannels.coerceAtLeast(1)
+                        val frames = pcmFloats.size / ch
+                        if (frames > 0) {
+                            val stereoSource = OfflineAudioResampler.toStereo(pcmFloats, ch, frames)
+                            // SEEK_TO_PREVIOUS_SYNC decodes from the prior keyframe: drop
+                            // lead-in frames that precede the requested seek point.
+                            val skipFrames =
+                                SeekLeadInTrimmer.framesToSkip(
+                                    bufferPtsUs = info.presentationTimeUs,
+                                    seekToUs = seekToUs.coerceAtLeast(0L),
+                                    srcSampleRate = srcSampleRate,
+                                    decodedFrames = frames,
+                                )
+                            if (skipFrames < frames) {
+                                val from = skipFrames * OFFLINE_OUTPUT_CHANNELS
+                                val kept =
+                                    if (from > 0) stereoSource.copyOfRange(from, stereoSource.size) else stereoSource
+                                for (i in kept.indices) kept[i] *= gain
+                                resampler.acceptStereo(kept)
+                            }
                         }
                         // Drain bounded output blocks.
                         var block = resampler.drain(blockFrames)
@@ -820,8 +822,11 @@ class OfflineAudioMixer(
                 } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     // Read ACTUAL sample rate & channel count; never assume 48 kHz stereo.
                     val outFmt = codec.outputFormat
-                    val newRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                    val newChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    val newRate =
+                        AudioFormatDecodeHelper.intOrDefault(outFmt, MediaFormat.KEY_SAMPLE_RATE, srcSampleRate)
+                    val newChannels =
+                        AudioFormatDecodeHelper.intOrDefault(outFmt, MediaFormat.KEY_CHANNEL_COUNT, srcChannels)
+                    pcmEncoding = AudioFormatDecodeHelper.resolvePcmEncoding(outFmt)
                     if (newRate > 0 && newRate != srcSampleRate) {
                         srcSampleRate = newRate
                         resampler.setSourceSampleRate(srcSampleRate)
@@ -1199,7 +1204,7 @@ class StreamingLinearResampler(
  * raised-cosine micro-fades at adjacent cuts, fills gaps and trailing range
  * with silence, and never buffers the full timeline. Pure JVM.
  */
-internal class StreamingTimelineAssembler(
+class StreamingTimelineAssembler(
     private val outputSampleRate: Int,
     blockFrames: Int,
     private val sink: (FloatArray) -> Unit,
@@ -1214,6 +1219,7 @@ internal class StreamingTimelineAssembler(
     private var prevSegFrames = 0L
     private var fadeInCount = 0
     private var segmentFrameIndex = 0L
+    private var incomingSkipFrames = 0L
     private var sawSegment = false
 
     var emittedTimelineFrames: Long = 0L
@@ -1233,12 +1239,25 @@ internal class StreamingTimelineAssembler(
             // Gap: flush the held tail unattenuated, then silence up to the cut.
             flushTail()
             emitSilence(segStartFrame - emittedTimelineFrames)
-        } else if (tailValidFrames > 0) {
-            // Adjacent cut: fade the outgoing tail out, then flush every held frame.
+            incomingSkipFrames = 0L
+        } else if (segStartFrame + segFrames <= emittedTimelineFrames) {
+            // Segment lies completely behind already-emitted frames: keep the
+            // queued tail intact and skip the incoming segment entirely.
+            incomingSkipFrames = segFrames
+        } else if (segStartFrame + segFrames <= effectiveTailEnd) {
+            // Segment is engulfed by the queued tail: keep the tail intact and
+            // skip the duplicate incoming frames.
+            incomingSkipFrames = segFrames
+        } else {
+            // Partial overlap: keep the non-overlapping head of the tail, fade
+            // its end out, and skip the incoming frames already queued.
+            val overlapInTail =
+                (effectiveTailEnd - segStartFrame).coerceIn(0L, tailValidFrames.toLong()).toInt()
+            val keptTailFrames = tailValidFrames - overlapInTail
             val fadeOutCount =
-                minOf(tailValidFrames.toLong(), halfFadeFrames.toLong(), prevSegFrames / 2L).toInt()
+                minOf(keptTailFrames.toLong(), halfFadeFrames.toLong(), prevSegFrames / 2L).toInt()
             if (fadeOutCount > 0) {
-                val fadeStart = tailValidFrames - fadeOutCount
+                val fadeStart = keptTailFrames - fadeOutCount
                 for (i in 0 until fadeOutCount) {
                     val weight = 0.5f * (1f + cos((PI * i / fadeOutCount).toFloat()))
                     val index = frameIndex(fadeStart + i)
@@ -1246,7 +1265,8 @@ internal class StreamingTimelineAssembler(
                     tailBuffer[index + 1] *= weight
                 }
             }
-            flushTail()
+            flushTail(keptTailFrames)
+            incomingSkipFrames = (emittedTimelineFrames - segStartFrame).coerceAtLeast(0L)
         }
         fadeInCount = minOf(halfFadeFrames.toLong(), segFrames / 2L).toInt()
         segmentFrameIndex = 0L
@@ -1256,6 +1276,10 @@ internal class StreamingTimelineAssembler(
     fun acceptSegmentBlock(block: FloatArray) {
         val frames = block.size / OFFLINE_OUTPUT_CHANNELS
         for (frame in 0 until frames) {
+            if (incomingSkipFrames > 0L) {
+                incomingSkipFrames--
+                continue
+            }
             val base = frame * OFFLINE_OUTPUT_CHANNELS
             var left = block[base]
             var right = block[base + 1]
@@ -1281,7 +1305,8 @@ internal class StreamingTimelineAssembler(
     }
 
     fun endSegment() {
-        prevSegFrames = segmentFrameIndex
+        incomingSkipFrames = 0L
+        if (segmentFrameIndex > 0L) prevSegFrames = segmentFrameIndex
     }
 
     fun finish(rangeFrames: Long) {
@@ -1312,9 +1337,9 @@ internal class StreamingTimelineAssembler(
         sink(out)
     }
 
-    private fun flushTail() {
+    private fun flushTail(frames: Int = tailValidFrames) {
         var frame = 0
-        while (frame < tailValidFrames) {
+        while (frame < frames) {
             val index = frameIndex(frame)
             emitFrame(tailBuffer[index], tailBuffer[index + 1])
             frame++
@@ -1339,5 +1364,5 @@ internal class StreamingTimelineAssembler(
         }
     }
 
-    private fun frameIndex(frame: Int): Int = (tailHead + frame) % halfFadeFrames
+    private fun frameIndex(frame: Int): Int = ((tailHead + frame) % halfFadeFrames) * OFFLINE_OUTPUT_CHANNELS
 }
