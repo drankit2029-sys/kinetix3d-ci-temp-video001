@@ -105,6 +105,7 @@ class RenderThread(
     private var lastFrameNanos = 0L
     private var hasRenderedTicket = false
     private var unlatchedTicketRetries = 0
+    private var latchWatchdogScheduled = false
     private var retryTicket: RenderTicket? = null
     private var lastRenderNanos = 0L
     private var emaFrameNanos = 0.0
@@ -148,6 +149,9 @@ class RenderThread(
         handler.post {
             if (appliedQuirks == quirks) return@post
             appliedQuirks = quirks
+            cancelLatchWatchdog()
+            unlatchedTicketRetries = 0
+            retryTicket = null
             runCatching { eglCore?.makeCurrent() }
             executor?.close()
             executor = null
@@ -204,6 +208,7 @@ class RenderThread(
     fun pauseForExport(timeoutMs: Long = 1_500L) {
         pausedForExport = true
         if (Thread.currentThread() === thread) {
+            cancelLatchWatchdog()
             runCatching { eglCore?.makeCurrent() }
             executor?.close()
             executor = null
@@ -215,6 +220,7 @@ class RenderThread(
         val posted =
             handler.post {
                 try {
+                    cancelLatchWatchdog()
                     runCatching { eglCore?.makeCurrent() }
                     executor?.close()
                     executor = null
@@ -232,6 +238,9 @@ class RenderThread(
     fun resumeAfterExport() {
         pausedForExport = false
         handler.post {
+            cancelLatchWatchdog()
+            unlatchedTicketRetries = 0
+            retryTicket = null
             if (eglCore != null && executor == null) {
                 createSource()
                 lastTicketRef.get()?.let { pendingTicket.set(it) }
@@ -249,6 +258,8 @@ class RenderThread(
             executor = null
             activeSource = null
             overlaySource = null
+            cancelLatchWatchdog()
+            unlatchedTicketRetries = 0
             createSource()
             frameRequested.set(false)
             lastLoggedLatched = false
@@ -267,6 +278,8 @@ class RenderThread(
             executor = null
             activeSource = null
             overlaySource = null
+            cancelLatchWatchdog()
+            unlatchedTicketRetries = 0
             createSource()
             frameRequested.set(false)
             lastLoggedLatched = false
@@ -294,6 +307,9 @@ class RenderThread(
         height: Int,
     ) {
         handler.post {
+            cancelLatchWatchdog()
+            unlatchedTicketRetries = 0
+            retryTicket = null
             this.width = width.coerceAtLeast(1)
             this.height = height.coerceAtLeast(1)
             val core = eglCore
@@ -550,7 +566,11 @@ class RenderThread(
                 unlatchedTicketRetries = 0
             }
             if (executor == null) {
-                if (!pausedForExport) pendingTicket.compareAndSet(ticket, null)
+                if (!pausedForExport) {
+                    cancelLatchWatchdog()
+                    unlatchedTicketRetries = 0
+                    pendingTicket.compareAndSet(ticket, null)
+                }
                 return
             }
             val plan =
@@ -563,6 +583,8 @@ class RenderThread(
                     )
                 }.getOrNull()
             if (plan == null) {
+                cancelLatchWatchdog()
+                unlatchedTicketRetries = 0
                 pendingTicket.compareAndSet(ticket, null)
             } else {
                 val needsCompositeFbo =
@@ -675,6 +697,7 @@ class RenderThread(
                             hasRenderedTicket = true
                             if (fullyLatched) {
                                 unlatchedTicketRetries = 0
+                                cancelLatchWatchdog()
                                 pendingTicket.compareAndSet(ticket, null)
                             } else {
                                 noteUnlatchedRetry(ticket)
@@ -732,9 +755,42 @@ class RenderThread(
         }
     }
 
+    /** Delayed watchdog: re-queues the last ticket when a missed frame callback strands a paused player. */
+    private val latchWatchdogRunnable =
+        Runnable {
+            latchWatchdogScheduled = false
+            if (eglCore == null || pausedForExport) return@Runnable
+            if (pendingTicket.get() == null) {
+                if (unlatchedTicketRetries > 0 &&
+                    unlatchedTicketRetries < LatchWatchdogPolicy.DEFAULT_MAX_RETRIES
+                ) {
+                    lastTicketRef.get()?.let { pendingTicket.compareAndSet(null, it) }
+                }
+            }
+            if (pendingTicket.get() != null) renderFrame()
+        }
+
+    private fun cancelLatchWatchdog() {
+        handler.removeCallbacks(latchWatchdogRunnable)
+        latchWatchdogScheduled = false
+    }
+
     /** Bounded retry for a ticket that is not yet fully latched; never re-plans forever. */
     private fun noteUnlatchedRetry(ticket: RenderTicket) {
-        if (++unlatchedTicketRetries >= MAX_UNLATCHED_TICKET_RETRIES) pendingTicket.compareAndSet(ticket, null)
+        val decision =
+            LatchWatchdogPolicy.nextRetryDecision(
+                currentRetries = unlatchedTicketRetries,
+                watchdogAlreadyScheduled = latchWatchdogScheduled,
+                hasEgl = eglCore != null,
+                pausedForExport = pausedForExport,
+            )
+        unlatchedTicketRetries = decision.nextRetries
+        if (decision.clearPendingTicket) pendingTicket.compareAndSet(ticket, null)
+        if (decision.cancelWatchdog) cancelLatchWatchdog()
+        if (decision.scheduleWatchdog) {
+            latchWatchdogScheduled = true
+            handler.postDelayed(latchWatchdogRunnable, UNLATCHED_WATCHDOG_DELAY_MS)
+        }
     }
 
     /**
@@ -745,6 +801,8 @@ class RenderThread(
         core: EglCore,
         startNanos: Long,
     ) {
+        cancelLatchWatchdog()
+        unlatchedTicketRetries = 0
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, width, height)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
@@ -823,6 +881,9 @@ class RenderThread(
     }
 
     private fun releaseGl() {
+        cancelLatchWatchdog()
+        unlatchedTicketRetries = 0
+        retryTicket = null
         runCatching { eglCore?.makeCurrent() }
         // Phase 6D: Filament stage must be destroyed while the EGL context is current,
         // strictly BEFORE eglCore.destroy().
@@ -847,6 +908,7 @@ class RenderThread(
             fallbackDecoderPool?.close()
             fallbackDecoderPool = null
             renderLock.close()
+            cancelLatchWatchdog()
             thread.quitSafely()
         }
         if (Thread.currentThread() !== thread) {
@@ -860,7 +922,7 @@ class RenderThread(
         private const val DEFAULT_HW_DECODERS = 4
         private const val STATS_INTERVAL_NANOS = 250_000_000L
         private const val SURFACE_DESTROY_TIMEOUT_MS = 1_500L
-        private const val MAX_UNLATCHED_TICKET_RETRIES = 6
+        private const val UNLATCHED_WATCHDOG_DELAY_MS = 32L
 
         /** Bounded GPU fence wait: never ANR/hang on a stalled driver. */
         private const val FENCE_WAIT_TIMEOUT_NANOS: Long = 16_000_000L
@@ -879,4 +941,34 @@ fun isVideoPath(path: String): Boolean {
         p.endsWith(".mkv") ||
         p.endsWith(".webm") ||
         p.endsWith(".3gp")
+}
+
+/** Outcome of one unlatched retry: counter advance plus the watchdog actions to apply. */
+data class WatchdogDecision(
+    val nextRetries: Int,
+    val clearPendingTicket: Boolean,
+    val scheduleWatchdog: Boolean,
+    val cancelWatchdog: Boolean,
+)
+
+/** Pure-JVM latch-watchdog policy, public so :ui-studio smoke tests can verify it cross-module. */
+object LatchWatchdogPolicy {
+    const val DEFAULT_MAX_RETRIES: Int = 6
+
+    fun nextRetryDecision(
+        currentRetries: Int,
+        maxRetries: Int = DEFAULT_MAX_RETRIES,
+        watchdogAlreadyScheduled: Boolean,
+        hasEgl: Boolean,
+        pausedForExport: Boolean,
+    ): WatchdogDecision {
+        val nextRetries = currentRetries + 1
+        val exhausted = nextRetries >= maxRetries
+        return WatchdogDecision(
+            nextRetries = nextRetries,
+            clearPendingTicket = exhausted,
+            scheduleWatchdog = !exhausted && !watchdogAlreadyScheduled && hasEgl && !pausedForExport,
+            cancelWatchdog = exhausted,
+        )
+    }
 }

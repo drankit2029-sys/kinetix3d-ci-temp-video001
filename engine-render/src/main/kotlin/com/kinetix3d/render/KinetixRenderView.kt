@@ -57,6 +57,8 @@ class KinetixRenderView
 
         private var projectState: ProjectState? = null
         private var projectGraph: NodeGraph? = null
+        private var currentSourcePath: String? = null
+        private var hasSetSourcePath = false
         private var playheadUs = 0L
         private var lastPostedPlayheadUs = -1L
         private var lastPostedOverlayPtsUs = -1L
@@ -96,7 +98,10 @@ class KinetixRenderView
 
         init {
             if (allowTestFixtureAutoload) {
-                renderThread.setSourcePath(findTestMedia(context))
+                val autoloadPath = findTestMedia(context)
+                currentSourcePath = autoloadPath
+                hasSetSourcePath = true
+                renderThread.setSourcePath(autoloadPath)
             }
             renderThread.setStatsListener { stats -> post { onStats?.invoke(stats) } }
             renderThread.setSourceErrorListener { message -> post { onSourceError?.invoke(message) } }
@@ -110,6 +115,15 @@ class KinetixRenderView
         }
 
         fun setSourcePath(path: String?) {
+            // Deduplicate identical pushes only after an explicit set (or for non-null
+            // matches) so an initial setSourcePath(null) still clears cleanly.
+            if ((hasSetSourcePath && currentSourcePath == path) ||
+                (path != null && currentSourcePath == path)
+            ) {
+                return
+            }
+            hasSetSourcePath = true
+            currentSourcePath = path
             renderThread.setSourcePath(path)
         }
 
@@ -197,16 +211,24 @@ class KinetixRenderView
             playing: Boolean,
         ) {
             val isColdStart = lastPostedPlayheadUs < 0L
-            if (isColdStart || playheadUs != lastPostedPlayheadUs || overlayPtsUs != lastPostedOverlayPtsUs ||
-                playing != isPlaying
+            if (!AutoloadPlaybackPolicy.shouldPostPlaybackTicket(
+                    isColdStart = isColdStart,
+                    playheadUs = playheadUs,
+                    lastPostedPlayheadUs = lastPostedPlayheadUs,
+                    overlayPtsUs = overlayPtsUs,
+                    lastPostedOverlayPtsUs = lastPostedOverlayPtsUs,
+                    playing = playing,
+                    currentPlaying = isPlaying,
+                )
             ) {
-                this.playheadUs = playheadUs
-                this.overlayPtsUs = overlayPtsUs
-                this.isPlaying = playing
-                lastPostedPlayheadUs = playheadUs
-                lastPostedOverlayPtsUs = overlayPtsUs
-                if (ticketPosted) postDemoTicket()
+                return
             }
+            this.playheadUs = playheadUs
+            this.overlayPtsUs = overlayPtsUs
+            this.isPlaying = playing
+            lastPostedPlayheadUs = playheadUs
+            lastPostedOverlayPtsUs = overlayPtsUs
+            if (ticketPosted) postDemoTicket()
         }
 
         fun setPreviewScale(scale: Float) {
@@ -380,3 +402,24 @@ class KinetixRenderView
             }
         }
     }
+
+/**
+ * Pure-JVM policy for the autoload direct-source playback state machine: a ticket is posted
+ * on cold start, on any playhead/overlay change, and on a paused->playing transition even when
+ * the playhead is unchanged (an autoload source parked by an initial paused seek).
+ */
+object AutoloadPlaybackPolicy {
+    fun shouldPostPlaybackTicket(
+        isColdStart: Boolean,
+        playheadUs: Long,
+        lastPostedPlayheadUs: Long,
+        overlayPtsUs: Long,
+        lastPostedOverlayPtsUs: Long,
+        playing: Boolean,
+        currentPlaying: Boolean,
+    ): Boolean =
+        isColdStart ||
+            playheadUs != lastPostedPlayheadUs ||
+            overlayPtsUs != lastPostedOverlayPtsUs ||
+            playing != currentPlaying
+}
