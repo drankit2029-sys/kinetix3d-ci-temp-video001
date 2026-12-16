@@ -32,7 +32,11 @@ object PlaybackSeekPolicy {
         eofReached: Boolean = false,
     ): Boolean {
         if (targetUs < 0L) return false
-        if (!playing) return targetUs != lastTargetUs || decodedPtsUs < 0L
+        if (!playing) {
+            // Cold start: the decoder already auto-seeded 0L, so a paused 0L target is not a seek.
+            if (lastTargetUs < 0L && targetUs == 0L && decodedPtsUs >= 0L) return false
+            return targetUs != lastTargetUs || decodedPtsUs < 0L
+        }
         if (decodedPtsUs < 0L) return false
         if (decodedPtsUs - targetUs > BACKWARD_SEEK_TOLERANCE_US) return true
         // At EOF the decoder has no more frames to give: a target at or past the
@@ -40,9 +44,9 @@ object PlaybackSeekPolicy {
         if (eofReached && targetUs >= decodedPtsUs) return false
         val forwardLag = targetUs - decodedPtsUs
         val discontinuousForwardJump =
-            lastTargetUs >= 0L && targetUs - lastTargetUs > SEEK_THRESHOLD_US
+            lastTargetUs >= 0L && targetUs - lastTargetUs >= SEEK_THRESHOLD_US
         return if (discontinuousForwardJump) {
-            forwardLag > SEEK_THRESHOLD_US
+            forwardLag >= SEEK_THRESHOLD_US
         } else {
             forwardLag > CONTINUOUS_LAG_SEEK_THRESHOLD_US
         }

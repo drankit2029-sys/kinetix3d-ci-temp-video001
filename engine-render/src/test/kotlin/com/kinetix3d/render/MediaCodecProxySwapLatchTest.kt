@@ -152,4 +152,40 @@ class MediaCodecProxySwapLatchTest {
             ),
         )
     }
+
+    @Test
+    fun shouldMarkTicketRendered_waitsForOverlayLatch() {
+        assertFalse(
+            MediaCodecProxyLatchPolicy.shouldMarkTicketRendered(
+                hasActiveSource = true,
+                isSourceFrameReady = true,
+                hasOverlaySource = true,
+                isOverlayFrameReady = false,
+            ),
+        )
+        assertTrue(
+            MediaCodecProxyLatchPolicy.shouldMarkTicketRendered(
+                hasActiveSource = true,
+                isSourceFrameReady = true,
+                hasOverlaySource = true,
+                isOverlayFrameReady = true,
+            ),
+        )
+        assertFalse(
+            MediaCodecProxyLatchPolicy.shouldMarkTicketRendered(
+                hasActiveSource = false,
+                isSourceFrameReady = false,
+                hasOverlaySource = true,
+                isOverlayFrameReady = false,
+            ),
+        )
+        assertTrue(
+            MediaCodecProxyLatchPolicy.shouldMarkTicketRendered(
+                hasActiveSource = false,
+                isSourceFrameReady = false,
+                hasOverlaySource = false,
+                isOverlayFrameReady = false,
+            ),
+        )
+    }
 }

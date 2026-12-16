@@ -102,7 +102,7 @@ class ProxyEglTranscoder(
         var muxStarted = false
         var encodedFrames = 0
         var hasPresentationTimeExt = false
-
+        var glProgram: GlOesProgram? = null
         try {
             val ex = MediaExtractor()
             extractor = ex
@@ -246,7 +246,7 @@ class ProxyEglTranscoder(
                 }
             }, cbHandler)
             decoderSurface = Surface(surfaceTexture)
-            val program = GlOesProgram(encW, encH)
+            glProgram = GlOesProgram(encW, encH)
 
             // P0-1: mutate inputFormat directly so csd-0/csd-1, crop, and color keys are preserved.
             inputFormat.setInteger(MediaFormat.KEY_ROTATION, 0)
@@ -335,7 +335,7 @@ class ProxyEglTranscoder(
                         surfaceTexture!!.getTransformMatrix(stMatrix)
                         val emit = decision as CfrResampler.Decision.Emit
                         for (emitPts in emit.ptsUsList) {
-                            program.draw(texId, stMatrix, hdrMode)
+                            glProgram?.draw(texId, stMatrix, hdrMode)
                             if (hasPresentationTimeExt) {
                                 EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, emitPts * 1000L)
                             }
@@ -428,6 +428,7 @@ class ProxyEglTranscoder(
             runCatching { encoder?.stop() }
             runCatching { encoder?.release() }
             // P1-5: delete GL resources while context is still current.
+            runCatching { glProgram?.release() }
             if (texId != 0 && eglDisplay != EGL14.EGL_NO_DISPLAY && eglContext != EGL14.EGL_NO_CONTEXT) {
                 runCatching { GLES20.glDeleteTextures(1, intArrayOf(texId), 0) }
             }
@@ -568,14 +569,14 @@ class ProxyEglTranscoder(
         private val width: Int,
         private val height: Int,
     ) {
-        private val program: Int
+        private var program: Int = 0
         private val aPos: Int
         private val aTex: Int
         private val uMvp: Int
         private val uTex: Int
         private val uTexMatrix: Int
         private val uHdrMode: Int
-        private val vbo: Int
+        private var vbo: Int = 0
 
         init {
             val vss =
@@ -647,11 +648,26 @@ class ProxyEglTranscoder(
                 }
                 """.trimIndent()
             val vs = compile(GLES20.GL_VERTEX_SHADER, vss)
-            val fs = compile(GLES20.GL_FRAGMENT_SHADER, fss)
+            val fs =
+                runCatching { compile(GLES20.GL_FRAGMENT_SHADER, fss) }
+                    .onFailure { GLES20.glDeleteShader(vs) }
+                    .getOrThrow()
             program = GLES20.glCreateProgram()
+            if (program == 0) {
+                GLES20.glDeleteShader(vs)
+                GLES20.glDeleteShader(fs)
+                throw IllegalStateException("glCreateProgram failed")
+            }
             GLES20.glAttachShader(program, vs)
             GLES20.glAttachShader(program, fs)
             GLES20.glLinkProgram(program)
+            GLES20.glDeleteShader(vs)
+            GLES20.glDeleteShader(fs)
+            val linkStatus = IntArray(1).apply { GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, this, 0) }
+            if (linkStatus[0] == 0) {
+                GLES20.glDeleteProgram(program)
+                throw IllegalStateException("Program link failed")
+            }
             aPos = GLES20.glGetAttribLocation(program, "aPosition")
             aTex = GLES20.glGetAttribLocation(program, "aTexCoord")
             uMvp = GLES20.glGetUniformLocation(program, "uMvp")
@@ -682,9 +698,21 @@ class ProxyEglTranscoder(
             val bufs = IntArray(1)
             GLES20.glGenBuffers(1, bufs, 0)
             vbo = bufs[0]
+            if (vbo == 0) {
+                GLES20.glDeleteProgram(program)
+                program = 0
+                throw IllegalStateException("glGenBuffers failed")
+            }
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
             GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, verts.size * 4, bb, GLES20.GL_STATIC_DRAW)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        }
+
+        fun release() {
+            if (program != 0) GLES20.glDeleteProgram(program)
+            if (vbo != 0) GLES20.glDeleteBuffers(1, intArrayOf(vbo), 0)
+            program = 0
+            vbo = 0
         }
 
         fun draw(
@@ -721,6 +749,7 @@ class ProxyEglTranscoder(
             src: String,
         ): Int {
             val shader = GLES20.glCreateShader(type)
+            if (shader == 0) throw IllegalStateException("glCreateShader failed for type $type")
             GLES20.glShaderSource(shader, src)
             GLES20.glCompileShader(shader)
             val status = IntArray(1)
