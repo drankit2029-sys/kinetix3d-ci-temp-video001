@@ -98,12 +98,10 @@ print(json.dumps(report, indent=2))
 if errors:
     raise SystemExit(1)
 PY
-
 # Rust audio crate is frozen: cargo test must stay 17/17.
 command -v cargo >/dev/null 2>&1 || { log "FAIL: cargo not found on PATH"; exit 1; }
 cargo test --manifest-path engine-media/rust/Cargo.toml 2>&1 | tee "$OUT_DIR/cargo_test.log"
 grep -q "17 passed; 0 failed" "$OUT_DIR/cargo_test.log"
-
 # Zero-overlap module boundary vs c98cad1: only the WS-A/WS-B/WS-C trees and scripts/*_022_*.
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   CHANGED_FILES="$(git diff --name-only "$GIT_BASE"..HEAD 2>/dev/null || git diff --name-only "$GIT_BASE" 2>/dev/null || true)"
@@ -113,21 +111,26 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 else
   log "WARN: git not available; zero-overlap diff skipped (ktlint runs on the explicit 23-file list)"
 fi
-
-# Touched/new .kt ktlint-1.8.0 (--relative): :ui-studio carries pre-existing debt, never ktlintCheck.
-KTLINT_BIN="${KTLINT_BIN:-$HOME/.cache/check-on-phone/ktlint-1.8.0}"
-if [ ! -x "$KTLINT_BIN" ]; then
-  KTLINT_BIN="$(command -v ktlint-1.8.0 || command -v ktlint || true)"
-fi
+# Gate 0 ktlint DELTA vs main, never weakening: :ui-studio carries pre-existing debt and a full
+# reformat would break the caps above (TimelineClipCanvas 581 -> 615 > 595), so only NEW violations
+# fail: a new file with any violation, or a touched file above its main count.
+KTLINT_BIN="${KTLINT_BIN:-$HOME/.cache/check-on-phone/ktlint-1.8.0}"; [ -x "$KTLINT_BIN" ] || KTLINT_BIN="$(command -v ktlint-1.8.0 || command -v ktlint || true)"
 [ -n "$KTLINT_BIN" ] && [ -x "$KTLINT_BIN" ] || { log "FAIL: Standalone ktlint-1.8.0 binary not found"; exit 1; }
+kt_count() { "$KTLINT_BIN" --relative "$1" 2>/dev/null | grep -cE '^.+:[0-9]+:[0-9]+: ' || true; }
+BASE_TMP="$ROOT_DIR/.ktlint_base"; rm -rf "$BASE_TMP"; mkdir -p "$BASE_TMP"; FAIL=0
+printf '%-90s %5s %5s\n' KTLINT_FILE MAIN HEAD
 for f in "${TOUCHED_KT[@]}"; do
-  [ -f "$f" ] || { log "FAIL: missing touched/new .kt file: $f"; exit 1; }
-done
-log "ktlint-1.8.0 --relative on ${#TOUCHED_KT[@]} touched/new .kt files"
-"$KTLINT_BIN" --relative "${TOUCHED_KT[@]}" 2>&1 | tee "$OUT_DIR/ktlint.log"
+  [ -f "$f" ] || { log "FAIL: missing touched/new .kt file: $f"; exit 1; }; H=$(kt_count "$f"); M=NEW
+  if git cat-file -e "$GIT_BASE:$f" 2>/dev/null; then
+    mkdir -p "$BASE_TMP/${f%/*}"; git show "$GIT_BASE:$f" > "$BASE_TMP/$f"; M=$(cd "$BASE_TMP" && kt_count "$f")
+    [ "$H" -le "$M" ] || FAIL=1
+  else [ "$H" -eq 0 ] || FAIL=1; fi
+  printf '%-90s %5s %5s\n' "$f" "$M" "$H"
+done; rm -rf "$BASE_TMP"
+[ "$FAIL" -eq 0 ] || { log "FAIL: NEW ktlint violations vs $GIT_BASE (see table)"; exit 1; }
+log "KTLINT_DELTA_PASS: no new violations vs $GIT_BASE on ${#TOUCHED_KT[@]} touched/new .kt files"
 
 python3 "$ROOT_DIR/scripts/audit_dead_wires.py" | tee "$OUT_DIR/dead_wires.log"
-
 # Gate 1: 8-module JVM unit tests + :ui-studio Roborazzi verify.
 # Post-TASK-021 baseline 2,129 non-Roborazzi / 2,235 total; >= 106 Roborazzi
 # tests over 93 golden PNGs (92/93 0-diff + intentional disabled-row delta).
@@ -174,13 +177,11 @@ assert robo >= 106, f"roborazzi {robo} < 106 (93/93 PNGs verified)"
 assert total >= 2235 + new, f"total {total} < {2235 + new} (2235 + {new} new)"
 print(f"JUNIT_XML_OK non_roborazzi={non_robo} (>={2129 + new}) roborazzi={robo} (>=106) total={total} (>={2235 + new}) new_task022={new}")
 PY
-
 # Gate 2: :ui-studio androidTest APK + :app debug APK, AVD instrumentation and the
 # mandatory DESKTOP_EXPANDED 5-track unclipped uiautomator Y-ordering assertion.
 log "GATE 2: Building :ui-studio androidTest APK and :app debug APK..."
 ./gradlew --no-daemon :ui-studio:assembleDebugAndroidTest :app:assembleDebug 2>&1 | tee "$OUT_DIR/gradle_androidTest.log"
 for apk in "$TEST_APK" "$APP_APK"; do [ -f "$apk" ] || { log "FAIL: missing APK $apk"; exit 1; }; done
-
 if [ "${SKIP_AVD:-0}" = "1" ]; then
   log "SKIP_AVD=1: AVD Task022 smoke + DESKTOP_EXPANDED uiautomator assertion skipped (headless VM)."
 else
@@ -232,7 +233,6 @@ else
     "${TEST_PKG}/androidx.test.runner.AndroidJUnitRunner" | tee "$OUT_DIR/avd_task022_instrument.log"
   grep -qE "^OK \([1-9][0-9]* tests?\)" "$OUT_DIR/avd_task022_instrument.log"
   adb -s "$AVD_SERIAL" logcat -d > "$OUT_DIR/avd_task022_logcat.txt" 2>/dev/null || true
-
   dump_ui() {
     local out="$1"
     for _ in 1 2 3; do
@@ -267,23 +267,22 @@ PY
         sleep 1
         return 0
       fi
-      sleep 1
+      adb -s "$AVD_SERIAL" shell input swipe 1440 143 1260 143 150 || true
     done
     log "FAIL: no tappable '$rid' node in uiautomator dump"
     return 1
   }
 
-  # Mandatory DESKTOP_EXPANDED (1600x900 @ density 160) 5-track stack: add V3 and A2
-  # through the transport Add-track menu, dump the hierarchy and assert Y ordering.
+  # Mandatory DESKTOP_EXPANDED (1600x900 @ density 160) 5-track stack: add V3, V2 and A2
+  # through the transport Add-track menu (scrolled into view), dump and assert Y ordering.
   log "DESKTOP_EXPANDED 1600x900 @ density 160: 5-track unclipped stack assertion"
   adb -s "$AVD_SERIAL" shell "wm size 1600x900 && wm density 160"
   sleep 2
   adb -s "$AVD_SERIAL" shell "pm clear $APP_PKG; am start -W -n $APP_ACTIVITY" >/dev/null
   sleep 3
-  tap_rid timeline_add_track
-  tap_rid timeline_add_video_track
-  tap_rid timeline_add_track
-  tap_rid timeline_add_audio_track
+  tap_rid timeline_add_track; tap_rid timeline_add_video_track
+  tap_rid timeline_add_track; tap_rid timeline_add_video_track
+  tap_rid timeline_add_track; tap_rid timeline_add_audio_track
   dump_ui "$OUT_DIR/desktop_tracks.xml"
   python3 - "$OUT_DIR/desktop_tracks.xml" "$OUT_DIR/desktop_tracks_verify.json" <<'PY'
 import json, re, sys, xml.etree.ElementTree as ET

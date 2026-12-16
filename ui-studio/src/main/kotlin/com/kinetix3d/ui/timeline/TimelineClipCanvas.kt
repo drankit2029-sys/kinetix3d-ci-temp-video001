@@ -215,7 +215,7 @@ internal fun TimelineClipCanvas(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (down.isConsumed) return@awaitEachGesture
                         down.consume()
-                        if (project.tracks.isEmpty() || trackHeightPx <= 0f) return@awaitEachGesture
+                            if (project.tracks.isEmpty() || trackHeightPx <= 0f) return@awaitEachGesture
                         val innerEdgeHitPx = TRIM_EDGE_INNER_HIT_DP.dp.toPx()
                         val outerEdgeHitPx = TRIM_EDGE_OUTER_HIT_DP.dp.toPx()
                         val edgeHit =
@@ -249,9 +249,9 @@ internal fun TimelineClipCanvas(
                         onSelectClip(hitClip.id)
                         val slop = viewConfiguration.touchSlop
                         val longPressMs = viewConfiguration.longPressTimeoutMillis
-                        val allowVerticalDrag = edgeHit == null && currentOnMoveToTrackCommit != null
+                            val allowVerticalDrag = edgeHit == null && currentOnMoveToTrackCommit != null
                         var totalDx = 0f
-                        var totalDy = 0f
+                            var totalDy = 0f
                         var dragged = false
                         var longPressed = false
                         while (true) {
@@ -263,7 +263,7 @@ internal fun TimelineClipCanvas(
                                     awaitPointerEvent()
                                 }
                             if (event == null) {
-                                if (!dragged && abs(totalDx) <= slop && abs(totalDy) <= slop) {
+                                    if (!dragged && abs(totalDx) <= slop && abs(totalDy) <= slop) {
                                     longPressed = true
                                     longPressClipId = hitClip.id
                                 }
@@ -273,16 +273,16 @@ internal fun TimelineClipCanvas(
                             if (!change.pressed) break
                             change.consume()
                             totalDx += change.positionChange().x
-                            totalDy += change.positionChange().y
-                            if (!dragged && (abs(totalDx) > slop || (allowVerticalDrag && abs(totalDy) > slop))) {
-                                dragged = true
-                            }
+                                totalDy += change.positionChange().y
+                                if (!dragged && (abs(totalDx) > slop || (allowVerticalDrag && abs(totalDy) > slop))) {
+                                    dragged = true
+                                }
                         }
                         if (longPressed) return@awaitEachGesture
                         if (!dragged || timelineWidthPx <= 0f || durationUs <= 0L) return@awaitEachGesture
                         val deltaUs = (totalDx / timelineWidthPx * durationUs).roundToLong()
                         if (edgeHit != null) {
-                            if (deltaUs == 0L) return@awaitEachGesture
+                                if (deltaUs == 0L) return@awaitEachGesture
                             val startUs = edgeHit.clip.startUs
                             val endUs = startUs + edgeHit.clip.durationUs
                             val (newIn, newOut) =
@@ -294,22 +294,22 @@ internal fun TimelineClipCanvas(
                                 }
                             onTrimCommit(edgeHit.clip.id, newIn, newOut)
                         } else {
-                            val releaseY =
-                                (down.position.y + totalDy)
-                                    .coerceIn(0f, (project.tracks.size * trackHeightPx - 1f).coerceAtLeast(0f))
-                            val targetTrack =
-                                resolveTrackAtY(y = releaseY, project = project, rulerPx = 0f, trackPx = trackHeightPx)
+                                val releaseY =
+                                    (down.position.y + totalDy)
+                                        .coerceIn(0f, (project.tracks.size * trackHeightPx - 1f).coerceAtLeast(0f))
+                                val targetTrack =
+                                    resolveTrackAtY(y = releaseY, project = project, rulerPx = 0f, trackPx = trackHeightPx)
                             val sourceIndex =
                                 project.tracks.indexOfFirst { track -> track.clips.any { it.id == hitClip.id } }
-                            val sourceTrack = project.tracks.getOrNull(sourceIndex)
-                            val canCrossTrack =
-                                currentOnMoveToTrackCommit != null && targetTrack != null && sourceTrack != null &&
-                                    targetTrack.trackId != sourceTrack.trackId && targetTrack.type == sourceTrack.type
-                            if (deltaUs == 0L && !canCrossTrack) return@awaitEachGesture
-                            val newStart = (hitClip.startUs + deltaUs).coerceAtLeast(0L)
-                            val crossTrackCommit = currentOnMoveToTrackCommit
-                            if (canCrossTrack && crossTrackCommit != null) {
-                                crossTrackCommit.invoke(hitClip.id, targetTrack!!.trackId, newStart)
+                                val sourceTrack = project.tracks.getOrNull(sourceIndex)
+                                val canCrossTrack =
+                                    currentOnMoveToTrackCommit != null && targetTrack != null && sourceTrack != null &&
+                                        targetTrack.trackId != sourceTrack.trackId && targetTrack.type == sourceTrack.type
+                                if (deltaUs == 0L && !canCrossTrack) return@awaitEachGesture
+                                val newStart = (hitClip.startUs + deltaUs).coerceAtLeast(0L)
+                                val crossTrackCommit = currentOnMoveToTrackCommit
+                                if (canCrossTrack && crossTrackCommit != null) {
+                                    crossTrackCommit.invoke(hitClip.id, targetTrack!!.trackId, newStart)
                             } else {
                                 onMoveCommit(hitClip.id, newStart)
                             }
