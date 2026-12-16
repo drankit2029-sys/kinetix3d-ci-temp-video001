@@ -4,16 +4,23 @@ import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kinetix3d.ui.theme.KinetixTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,6 +70,24 @@ class Task026UiSmokeAndroidTest {
         }
     }
 
+    /**
+     * The sheet body sits in a nested verticalScroll viewport, so performScrollTo() only reaches
+     * the nearest horizontal segmented-bar ancestor and a tab below the fold stays fully clipped
+     * (a click on it is then a no-op). Scroll the content viewport itself until the target is in.
+     */
+    private fun scrollSheetContentTo(matcher: SemanticsMatcher) {
+        val scrollable = composeRule.onNode(hasScrollAction() and hasAnyDescendant(hasText("FORMAT")))
+        val scrollableNode = scrollable.fetchSemanticsNode()
+        val range = scrollableNode.config[SemanticsProperties.VerticalScrollAxisRange]
+        val value = range.value()
+        val maxValue = range.maxValue()
+        val viewportTop = scrollableNode.boundsInRoot.top
+        val targetNode = composeRule.onNode(matcher).fetchSemanticsNode()
+        val targetTop = targetNode.positionInRoot.y
+        val delta = (targetTop - viewportTop).coerceIn(-value, maxValue - value)
+        scrollable.performSemanticsAction(SemanticsActions.ScrollBy) { it.invoke(0f, delta) }
+    }
+
     @Test
     fun compactLandscapeKeepsStartExportAndCancelClickable() {
         assertEquals(
@@ -99,13 +124,10 @@ class Task026UiSmokeAndroidTest {
     @Test
     fun initialSelectionIs720pAt24Fps() {
         setSheet(MutableStateFlow<ExportState>(ExportState.Idle))
-        composeRule.onNodeWithText("720p").performScrollTo().assertIsSelected()
-        composeRule.onNodeWithText("24 fps").performScrollTo().assertIsSelected()
-        composeRule
-            .onNodeWithText("30 fps")
-            .performScrollTo()
-            .performClick()
-            .assertIsSelected()
+        composeRule.onNodeWithText("720p").assertIsSelected()
+        composeRule.onNodeWithText("24 fps").assertIsSelected()
+        scrollSheetContentTo(hasText("30 fps"))
+        composeRule.onNodeWithText("30 fps").performClick().assertIsSelected()
     }
 
     @Test
