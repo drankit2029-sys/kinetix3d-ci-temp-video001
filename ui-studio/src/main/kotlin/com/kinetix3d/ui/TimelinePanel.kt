@@ -599,6 +599,12 @@ fun TimelinePanel(
                                     0
                                 }
                             },
+                            filmstripRevisionProvider = filmstripRevisionProvider,
+                            filmstripBucketCount = TimelineFilmstripBuckets,
+                            filmstripTileProvider = { id, bucket ->
+                                val sourcePath = clipSourcePaths[id]
+                                if (sourcePath != null) filmstripCache?.get(sourcePath, bucket) else null
+                            },
                             liveZoomFactorProvider = { liveZoomFactorState.floatValue },
                             liveZoomPivotOffsetPxProvider = { liveZoomPivotOffsetPxState.floatValue },
                             trimGripEnabledProvider = { clipWidthDp -> resolveTrimGripSpec(clipWidthDp).enabled },
