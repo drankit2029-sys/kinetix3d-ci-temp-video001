@@ -122,11 +122,13 @@ class TimelineTrackLockAndEditTest {
         val persisted = mutableListOf<String>()
         coordinator.onPersist = { _, status -> persisted += status }
         assertEquals(listOf("V2", "V1", "A1"), coordinator.trackIds())
-        assertTrue(coordinator.reorderTrack(0, 2))
-        assertEquals(listOf("V1", "A1", "V2"), coordinator.trackIds())
+        assertTrue(coordinator.reorderTrack(0, 1))
+        assertEquals(listOf("V1", "V2", "A1"), coordinator.trackIds())
         assertEquals(listOf("track reordered"), persisted)
         coordinator.undo()
         assertEquals(listOf("V2", "V1", "A1"), coordinator.trackIds())
+        // Cross-partition moves (VIDEO <-> AUDIO) are rejected.
+        assertFalse(coordinator.reorderTrack(0, 2))
     }
 
     @Test

@@ -17,6 +17,9 @@ import com.kinetix3d.platform.project.LoadResult
 import com.kinetix3d.platform.project.ProjectStore
 import com.kinetix3d.ui.ExportFormat
 import com.kinetix3d.ui.ExportRequest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Stable
@@ -72,22 +75,39 @@ class ExportCoordinator {
     /**
      * Flush a binary ProtoBuf project snapshot (ProjectFileCodec.encode) to
      * cacheDir and return a copy of [request] carrying its path, or the
-     * original request when no snapshot providers are installed.
+     * original request when no snapshot providers are installed. Disk I/O runs
+     * on [Dispatchers.IO] (StrictMode-safe); a failed snapshot never drops the
+     * export request.
      */
-    fun withProjectSnapshot(request: ExportRequest): ExportRequest {
+    suspend fun withProjectSnapshot(request: ExportRequest): ExportRequest {
         val context = snapshotContextProvider?.invoke() ?: return request
         val state = snapshotProjectProvider?.invoke() ?: return request
-        return runCatching {
-            val file = File(context.cacheDir, "export_snapshot_${state.projectId}.kproj.bin")
-            file.writeBytes(ProjectFileCodec.encode(state))
-            request.copy(projectSnapshotPath = file.absolutePath)
-        }.getOrDefault(request)
+        val safeProjectId = state.projectId.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "project" }
+        return withContext(Dispatchers.IO) {
+            val tmpFile = File(context.cacheDir, "export_snapshot_$safeProjectId.kproj.bin.tmp")
+            val snapshotFile = File(context.cacheDir, "export_snapshot_$safeProjectId.kproj.bin")
+            try {
+                tmpFile.writeBytes(ProjectFileCodec.encode(state))
+                if (snapshotFile.isFile) snapshotFile.delete()
+                if (!tmpFile.renameTo(snapshotFile)) {
+                    tmpFile.copyTo(snapshotFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                request.copy(projectSnapshotPath = snapshotFile.absolutePath)
+            } catch (ce: CancellationException) {
+                if (tmpFile.exists()) tmpFile.delete()
+                throw ce
+            } catch (t: Throwable) {
+                if (tmpFile.exists()) tmpFile.delete()
+                request
+            }
+        }
     }
 
     /** Dispatch one assembled request (with snapshot handoff) to the host service. */
-    fun dispatchExport(request: ExportRequest) {
-        // Persist latest edits first when a store is installed (best-effort, sync encode path above).
-        onExport(withProjectSnapshot(request))
+    suspend fun dispatchExport(request: ExportRequest) {
+        val snappedRequest = withProjectSnapshot(request)
+        withContext(Dispatchers.Main) { onExport(snappedRequest) }
     }
 
     /** Safe 4K fallback when the device cannot encode it. */

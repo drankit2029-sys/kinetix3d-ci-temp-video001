@@ -13,6 +13,7 @@ import com.kinetix3d.model.CompSettings
 import com.kinetix3d.model.CompositionGraph
 import com.kinetix3d.model.MediaAssetDescriptor
 import com.kinetix3d.model.NodeGraph
+import com.kinetix3d.model.ProjectEditor
 import com.kinetix3d.model.ProjectState
 import com.kinetix3d.model.TextClipPayload
 import com.kinetix3d.model.TextSource
@@ -160,7 +161,7 @@ internal fun rebindV1ClipForAsset(
     val v1TrackId = v1Track?.trackId ?: "V1"
     val tracks =
         if (v1Track == null) {
-            composition.tracks.add(TrackNode(v1TrackId, TrackType.VIDEO))
+            ProjectEditor.insertTrackOrdered(composition.tracks, TrackNode(v1TrackId, TrackType.VIDEO))
         } else {
             composition.tracks
         }
@@ -251,7 +252,7 @@ internal fun appendV1ClipForAsset(
         if (hasV1) {
             state
         } else {
-            val tracks = composition.tracks.add(TrackNode("V1", TrackType.VIDEO))
+            val tracks = ProjectEditor.insertTrackOrdered(composition.tracks, TrackNode("V1", TrackType.VIDEO))
             state.copy(
                 compositions = state.compositions.putting(composition.compositionId, composition.copy(tracks = tracks)),
             )
@@ -305,7 +306,7 @@ internal fun appendClipNonOverlappingForAsset(
         if (hasA1) {
             state
         } else {
-            val tracks = composition.tracks.add(TrackNode("A1", TrackType.AUDIO))
+            val tracks = ProjectEditor.insertTrackOrdered(composition.tracks, TrackNode("A1", TrackType.AUDIO))
             state.copy(
                 compositions =
                     state.compositions.putting(

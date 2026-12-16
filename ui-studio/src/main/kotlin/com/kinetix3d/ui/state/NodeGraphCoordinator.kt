@@ -220,6 +220,13 @@ class NodeGraphCoordinator(
         effective: NodeGraph,
         nodeId: String,
     ) {
+        val schemaId = effective.nodes[nodeId]?.schemaId
+        // NS-04: IO boundary nodes are immutable - never delete them.
+        if (nodeId == NodeSchemaIds.GROUP_INPUT || nodeId == NodeSchemaIds.GROUP_OUTPUT ||
+            schemaId == NodeSchemaIds.GROUP_INPUT || schemaId == NodeSchemaIds.GROUP_OUTPUT
+        ) {
+            return
+        }
         if (selectedNodeStudioIdState.value == nodeId) selectedNodeStudioIdState.value = null
         transientMutationManager.clearTarget(nodeId)
         mutateGraph(effective) { g ->
@@ -384,6 +391,7 @@ class NodeGraphCoordinator(
         timeUs: Long,
         value: Float,
     ) {
+        if (!value.isFinite()) return
         val safeTime = timeUs.coerceAtLeast(0L)
         mutateGraph(effective) { g ->
             val node = g.nodes[nodeId] ?: return@mutateGraph g
@@ -395,7 +403,7 @@ class NodeGraphCoordinator(
                 if (nearIndex >= 0) {
                     val remaining = keyframes.filterIndexed { idx, _ -> idx != nearIndex }
                     if (remaining.isEmpty()) {
-                        ParamChannel.constant(value)
+                        existing.copy(value = value, curve = null)
                     } else {
                         existing.copy(
                             curve =
@@ -433,20 +441,26 @@ class NodeGraphCoordinator(
         clipLocalTimeUs: Long,
         newValueY: Float? = null,
     ): ParamChannel {
-        val valueY = newValueY ?: existing?.valueY ?: 0f
-        val base = existing ?: return ParamChannel(value = newValue, valueY = valueY)
+        val value = if (newValue.isFinite()) newValue else existing?.value ?: 0f
+        val valueY =
+            when {
+                newValueY == null -> existing?.valueY ?: 0f
+                newValueY.isFinite() -> newValueY
+                else -> existing?.valueY ?: 0f
+            }
+        val base = existing ?: return ParamChannel(value = value, valueY = valueY)
         val curve =
             base.curve
-                ?: return ParamChannel(value = newValue, valueY = valueY, expression = base.expression)
+                ?: return ParamChannel(value = value, valueY = valueY, expression = base.expression)
         val safeTime = clipLocalTimeUs.coerceAtLeast(0L)
         val nearIndex = curve.keyframes.indexOfFirst { abs(it.timeUs - safeTime) <= KEYFRAME_SNAP_TOLERANCE_US }
         val keyframes =
             if (nearIndex >= 0) {
-                curve.keyframes.toMutableList().also { it[nearIndex] = it[nearIndex].copy(value = newValue) }
+                curve.keyframes.toMutableList().also { it[nearIndex] = it[nearIndex].copy(value = value) }
             } else {
-                (curve.keyframes + Keyframe(safeTime, newValue)).sortedBy { it.timeUs }
+                (curve.keyframes + Keyframe(safeTime, value)).sortedBy { it.timeUs }
             }
-        return base.copy(value = newValue, valueY = valueY, curve = curve.copy(keyframes = keyframes))
+        return base.copy(value = value, valueY = valueY, curve = curve.copy(keyframes = keyframes))
     }
 
     /** Move [nodeId] one step in the linear effect chain (-1 up, +1 down). */
