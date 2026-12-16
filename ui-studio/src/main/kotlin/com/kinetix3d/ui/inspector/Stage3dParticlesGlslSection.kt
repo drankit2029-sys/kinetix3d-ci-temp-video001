@@ -252,7 +252,7 @@ private fun GlslRecipeList(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 44.dp)
+                        .defaultMinSize(minHeight = 48.dp)
                         .background(
                             if (selected) colors.surfaceControl else colors.surfaceChrome,
                             RoundedCornerShape(StudioShapeTokens.radiusSm),
@@ -289,7 +289,7 @@ private fun GlslRecipeList(
             overflow = TextOverflow.Ellipsis,
             modifier =
                 Modifier
-                    .defaultMinSize(minHeight = 44.dp)
+                    .defaultMinSize(minHeight = 48.dp)
                     .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusSm))
                     .clickable(role = Role.Button) {
                         if (isLocked) {
@@ -316,7 +316,7 @@ private fun GlslRecipeList(
             overflow = TextOverflow.Ellipsis,
             modifier =
                 Modifier
-                    .defaultMinSize(minHeight = 44.dp)
+                    .defaultMinSize(minHeight = 48.dp)
                     .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusSm))
                     .clickable(role = Role.Button) {
                         holder.nodeGraph.showGlslEditorState.value = true
