@@ -191,7 +191,9 @@ TCPIP_FALLBACK="${TCPIP_FALLBACK:-100.82.141.117:5555}"
 PKG="com.kinetix3d.studio"
 ACTIVITY="${PKG}/.MainActivity"
 DEBUG_APK="${KINETIX_APK:-app/build/outputs/apk/debug/app-debug.apk}"
-MEDIA_DIR="/sdcard/Android/data/com.kinetix3d.studio/files/p0int_fixtures"
+# TASK-022 SCR-01: public Movies dir (not app-private Android/data) so MediaStore
+# indexes the fixtures and the SAF import path can receive a content:// URI.
+MEDIA_DIR="/sdcard/Movies/Kinetix3D_p0int"
 
 
 PHONE=""
@@ -296,6 +298,30 @@ PY
 }
 
 
+# TASK-022 SCR-01: register a pushed fixture with MediaStore and resolve its
+# content:// URI. content call scan_file is the Android 10+ replacement for the
+# deprecated MEDIA_SCANNER_SCAN_FILE broadcast, which stays as a fallback. The
+# video table query polls because the scan is asynchronous.
+register_media_uri() {
+  local path="$1" id="" uri=""
+  adb -s "$PHONE" shell content call --uri content://media/external/file --method scan_file --arg "$path" >/dev/null 2>&1 \
+    || adb -s "$PHONE" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$path" >/dev/null 2>&1 \
+    || true
+  for _ in $(seq 1 15); do
+    id="$(adb -s "$PHONE" shell content query --uri content://media/external/video/media --projection _id --where "_data='$path'" 2>/dev/null \
+      | tr -d '\r' | sed -n 's/.*_id=\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+    if [ -n "$id" ]; then
+      uri="content://media/external/video/media/$id"
+      echo "$uri"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "FAIL: MediaStore did not resolve a content URI for $path" >&2
+  return 1
+}
+
+
 cleanup_vd() {
   if [ -n "${SCRCPY_PID:-}" ] && kill -0 "$SCRCPY_PID" 2>/dev/null; then
     kill -TERM "$SCRCPY_PID" 2>/dev/null || true
@@ -321,6 +347,11 @@ cleanup_gate_e() {
     adb -s "$PHONE" shell "settings put global overlay_display_devices null" || rc=1
     adb -s "$PHONE" shell "settings put global window_animation_scale 1.0 && settings put global transition_animation_scale 1.0 && settings put global animator_duration_scale 1.0" || rc=1
     adb -s "$PHONE" shell "rm -rf '$MEDIA_DIR' /sdcard/kinetix_ui.xml" || rc=1
+    # TASK-022 SCR-01: after removing the Movies fixtures, rescan the directory so
+    # MediaStore purges the stale rows, and drop SAF-import copies left in app storage.
+    adb -s "$PHONE" shell content call --uri content://media/external/file --method scan_file --arg "$MEDIA_DIR" >/dev/null 2>&1 || true
+    adb -s "$PHONE" shell "rm -f /sdcard/Android/data/$PKG/files/kinetix-import-*.mp4" || rc=1
+    adb -s "$PHONE" shell "pm path $PKG >/dev/null 2>&1 && run-as $PKG sh -c 'rm -f files/kinetix-import-*.mp4 cache/kinetix-import-*.mp4'" || rc=1
     if [ -n "${EXPORTED_MP4:-}" ]; then
       adb -s "$PHONE" shell "rm -f '$EXPORTED_MP4'" || rc=1
     fi
@@ -691,7 +722,7 @@ tap_display0_ui() {
 
 
 # Deterministic V1 import-readiness poll (Scenario A).
-# The kinetix_import_path debug import is asynchronous (StudioDebugAutomationEffect
+# The kinetix_import_uri debug import is asynchronous (StudioDebugAutomationEffect
 # -> MediaImportCoordinator.importMediaFile probe on Dispatchers.IO ->
 # selectAssetForPreview V1 rebind) with no readiness handshake to the harness.
 # A fixed sleep raced it on a busy/cold device: capture/tap landed while the
@@ -865,13 +896,16 @@ ffmpeg -y -f lavfi -i smptebars=size=480x480:rate=30:duration=3 \
 adb -s "$PHONE" shell "mkdir -p '$MEDIA_DIR'"
 adb -s "$PHONE" push "$V1_LOCAL" "$MEDIA_DIR/v1_base.mp4" >/dev/null
 adb -s "$PHONE" push "$V2_LOCAL" "$MEDIA_DIR/v2_overlay.mp4" >/dev/null
+V1_IMPORT_URI="$(register_media_uri "$MEDIA_DIR/v1_base.mp4")"
+V2_IMPORT_URI="$(register_media_uri "$MEDIA_DIR/v2_overlay.mp4")"
 
 
 # ---- Scenario A: Display 0 Native Portrait (384x832 dp) + Timeline Mask (P0-B) + Audio (P0-D AUDIO_TAB=7) ----
 echo "=== [Scenario A] Cross-Track Layout, Timeline Mask & Audio Mixer (Display 0 + 4 Canonical VDs) ==="
 adb -s "$PHONE" logcat -c
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
-  --es kinetix_import_path "$MEDIA_DIR/v1_base.mp4" \
+  --grant-read-uri-permission -d "$V1_IMPORT_URI" -t "video/mp4" \
+  --es kinetix_import_uri "$V1_IMPORT_URI" --es kinetix_import_mode "replace" \
   --ez kinetix_autoload_test_fixture true >/dev/null
 # Deterministic readiness instead of a fixed sleep: the async debug import must
 # land (v1_base pill + V1 header) before capture/selection (see poll above).
@@ -914,14 +948,16 @@ for entry in \
   adb -s "$PHONE" shell am force-stop "$PKG"
   adb -s "$PHONE" logcat -c
   adb -s "$PHONE" shell am start --display "$VD_ID" -W -n "$ACTIVITY" \
-    --es kinetix_import_path "$MEDIA_DIR/v1_base.mp4" >/dev/null
+    --grant-read-uri-permission -d "$V1_IMPORT_URI" -t "video/mp4" \
+    --es kinetix_import_uri "$V1_IMPORT_URI" --es kinetix_import_mode "replace" >/dev/null
   wait_for_vd_ready "$tag" "" 15
   capture_vd_png_checked "$OUT_DIR/shots/p0int_ff_${tag}_workspace.png" "$tag"
   if [ "$tag" = "foldable" ]; then
     adb -s "$PHONE" shell am force-stop "$PKG"
     adb -s "$PHONE" logcat -c
     adb -s "$PHONE" shell am start --display "$VD_ID" -W -n "$ACTIVITY" \
-      --es kinetix_import_path "$MEDIA_DIR/v1_base.mp4" \
+      --grant-read-uri-permission -d "$V1_IMPORT_URI" -t "video/mp4" \
+      --es kinetix_import_uri "$V1_IMPORT_URI" --es kinetix_import_mode "replace" \
       --es kinetix_debug_fx "audio_mixer" >/dev/null
     wait_for_vd_ready "foldable_audio_mixer" "audio_mixer" 15
     capture_vd_png_checked "$OUT_DIR/shots/p0int_ff_foldable_audio_mixer.png" "foldable"
@@ -944,13 +980,14 @@ adb -s "$PHONE" shell am force-stop "$PKG"
 adb -s "$PHONE" logcat -c
 # Launch 1: import V1 at playhead 0.0s so V2 overlay is placed at [0.0s, 3.0s)
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
-  --es kinetix_import_path "$MEDIA_DIR/v1_base.mp4" \
+  --grant-read-uri-permission -d "$V1_IMPORT_URI" -t "video/mp4" \
+  --es kinetix_import_uri "$V1_IMPORT_URI" --es kinetix_import_mode "replace" \
   --el kinetix_seek_us 0 >/dev/null
 sleep 3
 # Launch 2: attach V2 overlay at [0.0s, 3.0s) (overlapping the [0.0s, 2.0s) export window)
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
-  --es kinetix_import_path "$MEDIA_DIR/v2_overlay.mp4" \
-  --es kinetix_import_mode "overlay_v2" >/dev/null
+  --grant-read-uri-permission -d "$V2_IMPORT_URI" -t "video/mp4" \
+  --es kinetix_import_uri "$V2_IMPORT_URI" --es kinetix_import_mode "overlay_v2" >/dev/null
 sleep 2
 
 
@@ -1509,7 +1546,8 @@ echo "=== [Scenario B2] Stage3D + Cubemap Reflections, Display 0 4K Chip & Warm-
 adb -s "$PHONE" shell am force-stop "$PKG"
 adb -s "$PHONE" logcat -c
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
-  --es kinetix_import_path "$MEDIA_DIR/v1_base.mp4" \
+  --grant-read-uri-permission -d "$V1_IMPORT_URI" -t "video/mp4" \
+  --es kinetix_import_uri "$V1_IMPORT_URI" --es kinetix_import_mode "replace" \
   --ez kinetix_open_stage3d true >/dev/null
 sleep 3
 # kinetix_open_stage3d alone does NOT open the Stage3D panel (verified: fresh
@@ -1758,7 +1796,8 @@ echo "=== [Scenario B3] P0-C A7 Closures: Text2D Post-Dismissal Persistence & Po
 adb -s "$PHONE" shell am force-stop "$PKG"
 adb -s "$PHONE" logcat -c
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
-  --es kinetix_import_path "$MEDIA_DIR/v1_base.mp4" \
+  --grant-read-uri-permission -d "$V1_IMPORT_URI" -t "video/mp4" \
+  --es kinetix_import_uri "$V1_IMPORT_URI" --es kinetix_import_mode "replace" \
   --el kinetix_seek_us 0 >/dev/null
 sleep 3
 capture_display0_png "$OUT_DIR/a7_checks/a7_clean_preview.png"
@@ -2017,6 +2056,8 @@ echo "=== [Scenario C] Steady-Playback Telemetry Window ==="
 # post-EOF duplicate presents pollute the fps median.
 ffmpeg -y -stream_loop 4 -i "$V1_LOCAL" -c copy "$OUT_DIR/v1_long20.mp4" >/dev/null 2>&1
 adb -s "$PHONE" push "$OUT_DIR/v1_long20.mp4" "$MEDIA_DIR/v1_base.mp4" >/dev/null
+# Re-resolve V1 after overwriting the fixture with the 20s loop variant.
+V1_IMPORT_URI="$(register_media_uri "$MEDIA_DIR/v1_base.mp4")"
 adb -s "$PHONE" shell am force-stop "$PKG"
 # Deterministic playback duration: wipe ONLY the persisted project store
 # (files/projects + files/wal) so the debug import below starts from the
@@ -2035,7 +2076,8 @@ adb -s "$PHONE" shell am force-stop "$PKG"
 adb -s "$PHONE" shell "run-as $PKG rm -rf files/projects files/wal" || { echo "FAIL: Scenario C could not wipe persisted project store (run-as rm files/projects files/wal)" >&2; exit 1; }
 adb -s "$PHONE" logcat -c
 adb -s "$PHONE" shell am start -W -n "$ACTIVITY" \
-  --es kinetix_import_path "$MEDIA_DIR/v1_base.mp4" \
+  --grant-read-uri-permission -d "$V1_IMPORT_URI" -t "video/mp4" \
+  --es kinetix_import_uri "$V1_IMPORT_URI" --es kinetix_import_mode "replace" \
   --ez kinetix_autoplay true >/dev/null
 # Deterministic import readiness (Scenario A poll) instead of a fixed
 # sleep: the v1_base pill only publishes after the V1 rebind lands, at
