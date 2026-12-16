@@ -40,22 +40,43 @@ data class TransitionFrameParams(
 )
 
 /** Resolved [CompositeKernel.render] arguments for one transition frame. */
-internal data class TransitionCompositeCall(
+data class TransitionCompositeCall(
     val swapBaseAndOverlay: Boolean,
     val opacity: Float,
     val blendMode: Int,
+    val transitionMode: Int = CompositeKernel.TRANSITION_MODE_NONE,
+    val transitionParam: Float = 0f,
 )
 
 /**
  * EXP-03: FLASH_BLOOM composites as a symmetric additive bloom (midpoint swap,
- * opacity = sin(pi * p)); other families keep their blend mode and `mixAlpha`.
+ * opacity = sin(pi * p)); LUMA_WIPE / RGB_SPLIT_CUT / GLITCH_SLICE dispatch to the
+ * matching [CompositeKernel] transition modes, and the remaining families keep
+ * their blend mode and `mixAlpha`. Non-finite parameters are sanitized to 0.
  */
-internal fun resolveCompositeCall(params: TransitionFrameParams): TransitionCompositeCall =
+fun resolveCompositeCall(params: TransitionFrameParams): TransitionCompositeCall {
+    val wipe = sanitize(params.wipeThreshold).coerceIn(0f, 1f)
+    val split = sanitize(params.splitOffset).coerceAtLeast(0f)
+    val glitch = sanitize(params.effectIntensity).coerceIn(0f, 1f)
+    val (transitionMode, transitionParam) =
+        when (params.kind) {
+            TransitionKind.LUMA_WIPE -> CompositeKernel.TRANSITION_MODE_LUMA_WIPE to wipe
+            TransitionKind.RGB_SPLIT_CUT -> CompositeKernel.TRANSITION_MODE_RGB_SPLIT to split
+            TransitionKind.GLITCH_SLICE -> CompositeKernel.TRANSITION_MODE_GLITCH_SLICE to glitch
+            else -> CompositeKernel.TRANSITION_MODE_NONE to 0f
+        }
     if (params.kind == TransitionKind.FLASH_BLOOM) {
-        TransitionCompositeCall(params.progress >= 0.5f, params.flashBoost.coerceIn(0f, 1f), BlendModeMapper.MODE_ADD)
-    } else {
-        TransitionCompositeCall(false, params.mixAlpha, params.blendShaderMode)
+        return TransitionCompositeCall(
+            params.progress >= 0.5f,
+            sanitize(params.flashBoost).coerceIn(0f, 1f),
+            BlendModeMapper.MODE_ADD,
+        )
     }
+    return TransitionCompositeCall(false, params.mixAlpha, params.blendShaderMode, transitionMode, transitionParam)
+}
+
+/** Clamps a raw transition parameter before it reaches the shader uniforms. */
+private fun sanitize(rawParam: Float): Float = if (rawParam.isFinite()) rawParam else 0f
 
 /** Pure-JVM transition classifier + per-frame evaluator. */
 object TransitionPlanEvaluator {
@@ -180,6 +201,8 @@ class TransitionCompositor(
             overlayMatrix = matrix,
             blendMode = call.blendMode,
             overlayPremultiplied = false,
+            transitionMode = call.transitionMode,
+            transitionParam = call.transitionParam,
         )
     }
 
