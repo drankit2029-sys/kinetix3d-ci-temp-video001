@@ -1,10 +1,12 @@
 package com.kinetix3d.media
 
 import android.content.Context
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import java.io.FileDescriptor
 import kotlin.math.PI
 import kotlin.math.cos
@@ -125,15 +127,32 @@ private class BiquadFilter(
     }
 }
 
+/** Minimal primitive-backed growable list: zero boxing for per-hop RMS values. */
+private class PrimitiveFloatList(
+    initialCapacity: Int = 256,
+) {
+    private var values = FloatArray(initialCapacity.coerceAtLeast(1))
+    var size: Int = 0
+        private set
+
+    fun add(value: Float) {
+        if (size == values.size) values = values.copyOf(values.size * 2)
+        values[size++] = value
+    }
+
+    operator fun get(index: Int): Float = values[index]
+
+    fun maxOrZero(): Float {
+        var max = 0f
+        for (i in 0 until size) if (values[i] > max) max = values[i]
+        return max
+    }
+}
+
 /**
- * Pure-JVM streaming core: consumes interleaved PCM16 in arbitrary chunks,
- * keeps only a fixed [FRAME_SIZE] ring per stream, and emits one hop of
- * full/bass/mid/high RMS every [HOP_SIZE] mono samples.
- *
- * Malformed rates/channel counts are clamped up front ([safeSampleRate] /
- * [safeChannelCount]) before any cutoff or de-interleave math, so bad
- * [MediaFormat] headers never throw or divide by zero. [finish] is a
- * non-destructive snapshot and may be called repeatedly (e.g. per sensitivity).
+ * Pure-JVM streaming core: consumes interleaved PCM in arbitrary chunks, keeps only a fixed
+ * [FRAME_SIZE] ring per stream, and emits one hop of full/bass/mid/high RMS every [HOP_SIZE] mono
+ * samples. [finish] is a non-destructive snapshot and may be called repeatedly.
  */
 class StreamingBeatAccumulator(
     sampleRate: Int,
@@ -156,36 +175,82 @@ class StreamingBeatAccumulator(
     private val bassRing = FloatArray(FRAME_SIZE)
     private val midRing = FloatArray(FRAME_SIZE)
     private val highRing = FloatArray(FRAME_SIZE)
-
-    // Per-hop RMS grows at hop rate (~1.5 KB/s), not at PCM rate.
-    private val fullRmsHops = ArrayList<Float>()
-    private val bassRmsHops = ArrayList<Float>()
-    private val midRmsHops = ArrayList<Float>()
-    private val highRmsHops = ArrayList<Float>()
+    private val fullRmsHops = PrimitiveFloatList()
+    private val bassRmsHops = PrimitiveFloatList()
+    private val midRmsHops = PrimitiveFloatList()
+    private val highRmsHops = PrimitiveFloatList()
 
     private var pendingFrameSum = 0f
     private var pendingFrameChannels = 0
+
+    private fun feedInterleavedSample(sample: Float) {
+        pendingFrameSum += sample
+        pendingFrameChannels++
+        if (pendingFrameChannels >= safeChannelCount) {
+            val mono = pendingFrameSum / safeChannelCount
+            pendingFrameSum = 0f
+            pendingFrameChannels = 0
+            processMonoSample(mono)
+        }
+    }
 
     /** Feeds [sampleCount] valid interleaved shorts from [pcm] (frames may split across chunks). */
     fun feedInterleavedPcm16(
         pcm: ShortArray,
         sampleCount: Int,
     ) {
-        val limit = sampleCount.coerceIn(0, pcm.size)
-        for (i in 0 until limit) {
-            pendingFrameSum += pcm[i] / 32768f
-            pendingFrameChannels++
-            if (pendingFrameChannels >= safeChannelCount) {
-                val mono = pendingFrameSum / safeChannelCount
-                pendingFrameSum = 0f
-                pendingFrameChannels = 0
-                processMonoSample(mono)
-            }
-        }
+        for (i in 0 until sampleCount.coerceIn(0, pcm.size)) feedInterleavedSample(pcm[i] / 32768f)
     }
 
     /** Convenience overload feeding all of [pcm]. */
     fun feedInterleavedPcm16(pcm: ShortArray) = feedInterleavedPcm16(pcm, pcm.size)
+
+    /** Feeds unsigned 8-bit PCM: 0x80 -> 0, 0xFF -> +127/128, 0x00 -> -1. */
+    fun feedInterleavedPcm8(
+        pcm: ByteArray,
+        byteCount: Int,
+    ) {
+        val limit = byteCount.coerceIn(0, pcm.size)
+        for (i in 0 until limit) feedInterleavedSample(((pcm[i].toInt() and 0xFF) - 128) / 128f)
+    }
+
+    /** Feeds little-endian signed 24-bit packed PCM (3 bytes per sample). */
+    fun feedInterleavedPcm24Packed(
+        pcm: ByteArray,
+        byteCount: Int,
+    ) {
+        val limit = (byteCount.coerceIn(0, pcm.size) / 3) * 3
+        var i = 0
+        while (i < limit) {
+            var value =
+                (pcm[i].toInt() and 0xFF) or
+                    ((pcm[i + 1].toInt() and 0xFF) shl 8) or
+                    ((pcm[i + 2].toInt() and 0xFF) shl 16)
+            if (value and 0x800000 != 0) value -= 0x1000000
+            feedInterleavedSample(value / 8_388_608f)
+            i += 3
+        }
+    }
+
+    /** Feeds signed 32-bit PCM. */
+    fun feedInterleavedPcm32(
+        pcm: IntArray,
+        sampleCount: Int,
+    ) {
+        for (i in 0 until sampleCount.coerceIn(0, pcm.size)) feedInterleavedSample(pcm[i] / 2_147_483_648f)
+    }
+
+    /** Feeds float PCM in -1..1, sanitizing non-finite values to silence. */
+    fun feedInterleavedPcmFloat(
+        pcm: FloatArray,
+        sampleCount: Int,
+    ) {
+        val limit = sampleCount.coerceIn(0, pcm.size)
+        for (i in 0 until limit) {
+            val value = pcm[i]
+            feedInterleavedSample(if (value.isFinite()) value.coerceIn(-1f, 1f) else 0f)
+        }
+    }
 
     private fun processMonoSample(mono: Float) {
         val bass = bassFilter.process(mono)
@@ -238,15 +303,13 @@ class StreamingBeatAccumulator(
             )
         }
 
-        val maxFullRms = fullRmsHops.maxOrNull() ?: 0f
+        val maxFullRms = fullRmsHops.maxOrZero()
         val silent = maxFullRms < MAX_RMS_EPSILON
 
-        fun normalized(source: List<Float>): FloatArray =
-            if (silent) {
-                FloatArray(hopCount)
-            } else {
-                FloatArray(hopCount) { i -> (source[i] / maxFullRms).coerceIn(0f, 1f) }
-            }
+        fun normalized(source: PrimitiveFloatList): FloatArray {
+            if (silent) return FloatArray(hopCount)
+            return FloatArray(hopCount) { i -> (source[i] / maxFullRms).coerceIn(0f, 1f) }
+        }
 
         val envelope = AudioEnvelope(hopUs, normalized(fullRmsHops))
         val threeBand =
@@ -261,8 +324,7 @@ class StreamingBeatAccumulator(
 
         // Weighted positive energy flux: 0.55*bass + 0.30*full + 0.15*high.
         val flux = FloatArray(hopCount)
-        flux[0] =
-            0.55f * bassRmsHops[0] + 0.30f * fullRmsHops[0] + 0.15f * highRmsHops[0]
+        flux[0] = 0.55f * bassRmsHops[0] + 0.30f * fullRmsHops[0] + 0.15f * highRmsHops[0]
         for (i in 1 until hopCount) {
             flux[i] =
                 0.55f * maxOf(0f, bassRmsHops[i] - bassRmsHops[i - 1]) +
@@ -316,9 +378,7 @@ class StreamingBeatAccumulator(
             if (intervals.size % 2 == 1) {
                 intervals[mid]
             } else {
-                val lo = intervals[mid - 1]
-                val hi = intervals[mid]
-                lo + (hi - lo) / 2L
+                intervals[mid - 1] + (intervals[mid] - intervals[mid - 1]) / 2L
             }
         if (medianIoiUs <= 0L) return 0f
         return 60_000_000f / medianIoiUs
@@ -334,10 +394,7 @@ class StreamingBeatAccumulator(
     }
 }
 
-/**
- * SAF-safe streaming wrapper: chunked [MediaExtractor]/[MediaCodec] decode
- * into a [StreamingBeatAccumulator] with one reusable `ShortArray(4096)`.
- */
+/** SAF-safe streaming wrapper: chunked [MediaExtractor]/[MediaCodec] decode into a [StreamingBeatAccumulator]. */
 object StreamingBeatAnalyzer {
     fun analyze(
         path: String,
@@ -385,8 +442,8 @@ object StreamingBeatAnalyzer {
     ): StreamingBeatResult {
         var extractor: MediaExtractor? = null
         var codec: MediaCodec? = null
-        var accumulator: StreamingBeatAccumulator? = null
         var hasAudioTrack = false
+        if (isCancelled()) throw CancellationException("Beat analysis cancelled")
         try {
             val mediaExtractor = MediaExtractor()
             extractor = mediaExtractor
@@ -405,27 +462,18 @@ object StreamingBeatAnalyzer {
             hasAudioTrack = true
             mediaExtractor.selectTrack(trackIndex)
             val mime = format.getString(MediaFormat.KEY_MIME) ?: return emptyResult(hasAudioTrack = true)
-            val sampleRate =
-                if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                    format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                } else {
-                    0
-                }
-            val channels =
-                if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                    format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                } else {
-                    1
-                }
+            val sampleRate = format.intOrNull(MediaFormat.KEY_SAMPLE_RATE) ?: 0
+            val channels = format.intOrNull(MediaFormat.KEY_CHANNEL_COUNT) ?: 1
+            var pcmEncoding = resolvePcmEncoding(format.intOrNull(MediaFormat.KEY_PCM_ENCODING))
             var acc = StreamingBeatAccumulator(sampleRate, channels)
-            accumulator = acc
             val decoder = MediaCodec.createDecoderByType(mime)
             codec = decoder
             decoder.configure(format, null, null, 0)
             decoder.start()
             val info = MediaCodec.BufferInfo()
             var inputDone = false
-            val scratch = ShortArray(4096)
+            var idleOutputCycles = 0
+            val scratch = PcmScratch()
             while (true) {
                 if (isCancelled()) break
                 if (!inputDone) {
@@ -434,13 +482,7 @@ object StreamingBeatAnalyzer {
                         val buffer = decoder.getInputBuffer(inputIndex)
                         val size = if (buffer != null) mediaExtractor.readSampleData(buffer, 0) else -1
                         if (size < 0) {
-                            decoder.queueInputBuffer(
-                                inputIndex,
-                                0,
-                                0,
-                                0L,
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                            )
+                            decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
                             decoder.queueInputBuffer(inputIndex, 0, size, mediaExtractor.sampleTime, 0)
@@ -451,69 +493,119 @@ object StreamingBeatAnalyzer {
                 if (isCancelled()) break
                 val outputIndex = decoder.dequeueOutputBuffer(info, DEQUEUE_TIMEOUT_US)
                 if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    // Re-anchor before feeding decoded PCM at the real rate/channels
-                    // (HE-AAC/SBR tracks: token rate would skew BPM/timestamps 2x).
+                    idleOutputCycles = 0
+                    // Re-anchor to the real rate/channels before feeding (HE-AAC/SBR skews BPM 2x).
                     val outputFormat = runCatching { decoder.outputFormat }.getOrNull()
-                    if (outputFormat != null && acc.totalMonoSamples == 0L) {
-                        val newRate =
-                            if (outputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                                outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                            } else {
-                                acc.safeSampleRate
+                    if (outputFormat != null) {
+                        val newEncoding = outputFormat.intOrNull(MediaFormat.KEY_PCM_ENCODING)
+                        if (newEncoding != null) pcmEncoding = resolvePcmEncoding(newEncoding)
+                        if (acc.totalMonoSamples == 0L) {
+                            val newRate = outputFormat.intOrNull(MediaFormat.KEY_SAMPLE_RATE) ?: acc.safeSampleRate
+                            val newChannels =
+                                outputFormat.intOrNull(MediaFormat.KEY_CHANNEL_COUNT) ?: acc.safeChannelCount
+                            if (newRate.coerceAtLeast(StreamingBeatAccumulator.MIN_SAMPLE_RATE) != acc.safeSampleRate ||
+                                newChannels.coerceAtLeast(1) != acc.safeChannelCount
+                            ) {
+                                acc = StreamingBeatAccumulator(newRate, newChannels)
                             }
-                        val newChannels =
-                            if (outputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                                outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                            } else {
-                                acc.safeChannelCount
-                            }
-                        if (newRate.coerceAtLeast(StreamingBeatAccumulator.MIN_SAMPLE_RATE) !=
-                            acc.safeSampleRate ||
-                            newChannels.coerceAtLeast(1) != acc.safeChannelCount
-                        ) {
-                            acc = StreamingBeatAccumulator(newRate, newChannels)
-                            accumulator = acc
                         }
                     }
                 } else if (outputIndex >= 0) {
+                    idleOutputCycles = 0
                     val buffer = decoder.getOutputBuffer(outputIndex)
-                    val byteCount = (info.size / 2) * 2
-                    if (buffer != null && byteCount > 0) {
-                        val slice =
-                            buffer
-                                .duplicate()
-                                .apply {
-                                    position(info.offset)
-                                    limit(info.offset + byteCount)
-                                }.slice()
-                                .order(java.nio.ByteOrder.nativeOrder())
-                        val shortBuffer = slice.asShortBuffer()
-                        while (shortBuffer.hasRemaining()) {
-                            val chunkCount = minOf(shortBuffer.remaining(), scratch.size)
-                            shortBuffer.get(scratch, 0, chunkCount)
-                            acc.feedInterleavedPcm16(scratch, chunkCount)
-                        }
-                    }
+                    if (buffer != null && info.size > 0) feedOutputBuffer(buffer, info, pcmEncoding, acc, scratch)
                     decoder.releaseOutputBuffer(outputIndex, false)
                     if (isCancelled()) break
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                } else if (inputDone && outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                    idleOutputCycles++
+                    if (BeatDrainLoopPolicy.shouldBreakStalledDrain(inputDone, idleOutputCycles)) {
+                        Log.w(TAG, "stalled drain after EOS ($idleOutputCycles idle cycles) for $label")
+                        break
+                    }
                 }
             }
+            if (isCancelled()) throw CancellationException("Beat analysis cancelled")
             return acc.finish(sensitivity = sensitivity, minSpacingMs = minSpacingMs)
-        } catch (throwable: Throwable) {
-            Log.w(TAG, "streaming beat analysis failed for $label", throwable)
-            val acc = accumulator
-            return if (acc != null) {
-                acc.finish(sensitivity = sensitivity, minSpacingMs = minSpacingMs)
-            } else {
-                emptyResult(hasAudioTrack = hasAudioTrack)
-            }
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
             runCatching { extractor?.release() }
         }
     }
+
+    private fun feedOutputBuffer(
+        buffer: java.nio.ByteBuffer,
+        info: MediaCodec.BufferInfo,
+        pcmEncoding: Int,
+        acc: StreamingBeatAccumulator,
+        scratch: PcmScratch,
+    ) {
+        val slice = buffer.duplicate()
+        slice.position(info.offset)
+        slice.limit(info.offset + info.size)
+        slice.order(java.nio.ByteOrder.nativeOrder())
+        when (pcmEncoding) {
+            AudioFormat.ENCODING_PCM_8BIT -> {
+                var offset = 0
+                while (offset < info.size) {
+                    val chunk = minOf(info.size - offset, scratch.bytes.size)
+                    slice.get(scratch.bytes, 0, chunk)
+                    acc.feedInterleavedPcm8(scratch.bytes, chunk)
+                    offset += chunk
+                }
+            }
+
+            AudioFormat.ENCODING_PCM_FLOAT -> {
+                val floats = slice.asFloatBuffer()
+                while (floats.hasRemaining()) {
+                    val chunk = minOf(floats.remaining(), scratch.floats.size)
+                    floats.get(scratch.floats, 0, chunk)
+                    acc.feedInterleavedPcmFloat(scratch.floats, chunk)
+                }
+            }
+
+            PCM_32BIT -> {
+                val ints = slice.asIntBuffer()
+                while (ints.hasRemaining()) {
+                    val chunk = minOf(ints.remaining(), scratch.ints.size)
+                    ints.get(scratch.ints, 0, chunk)
+                    acc.feedInterleavedPcm32(scratch.ints, chunk)
+                }
+            }
+
+            PCM_24BIT_PACKED -> {
+                val usable = (info.size / 3) * 3
+                var offset = 0
+                while (offset < usable) {
+                    val chunk = (minOf(usable - offset, scratch.bytes.size) / 3) * 3
+                    if (chunk <= 0) break
+                    slice.get(scratch.bytes, 0, chunk)
+                    acc.feedInterleavedPcm24Packed(scratch.bytes, chunk)
+                    offset += chunk
+                }
+            }
+
+            else -> {
+                val shorts = slice.asShortBuffer()
+                while (shorts.hasRemaining()) {
+                    val chunk = minOf(shorts.remaining(), scratch.shorts.size)
+                    shorts.get(scratch.shorts, 0, chunk)
+                    acc.feedInterleavedPcm16(scratch.shorts, chunk)
+                }
+            }
+        }
+    }
+
+    /** Reusable decode-side scratch buffers. */
+    private class PcmScratch {
+        val shorts = ShortArray(4096)
+        val bytes = ByteArray(4095)
+        val ints = IntArray(2048)
+        val floats = FloatArray(2048)
+    }
+
+    private fun MediaFormat.intOrNull(key: String): Int? = if (containsKey(key)) getInteger(key) else null
 
     private fun emptyResult(hasAudioTrack: Boolean): StreamingBeatResult {
         val empty = AudioEnvelope(1L, FloatArray(0))
@@ -529,3 +621,29 @@ object StreamingBeatAnalyzer {
     private const val TAG = "KinetixBeatStream"
     private const val DEQUEUE_TIMEOUT_US = 10_000L
 }
+
+/** Bounded drain policy for a decoder that never emits output EOS after input EOS. */
+object BeatDrainLoopPolicy {
+    const val MAX_IDLE_OUTPUT_CYCLES_AFTER_EOS = 250
+
+    fun shouldBreakStalledDrain(
+        inputDone: Boolean,
+        idleOutputCycles: Int,
+        maxIdleCycles: Int = MAX_IDLE_OUTPUT_CYCLES_AFTER_EOS,
+    ): Boolean = inputDone && idleOutputCycles >= maxIdleCycles
+}
+
+/** Maps a KEY_PCM_ENCODING value (or its absence) to a supported decoding encoding. */
+internal fun resolvePcmEncoding(formatEncoding: Int?): Int {
+    if (formatEncoding == null) return AudioFormat.ENCODING_PCM_16BIT
+    return when (formatEncoding) {
+        AudioFormat.ENCODING_PCM_8BIT, AudioFormat.ENCODING_PCM_16BIT, AudioFormat.ENCODING_PCM_FLOAT,
+        PCM_24BIT_PACKED, PCM_32BIT,
+        -> formatEncoding
+
+        else -> AudioFormat.ENCODING_PCM_16BIT
+    }
+}
+
+private const val PCM_24BIT_PACKED = 21
+private const val PCM_32BIT = 22
