@@ -325,7 +325,7 @@ fun DualModeGraphEditor(
                         .background(LocalKinetixColors.current.canvas, RoundedCornerShape(StudioShapeTokens.radiusSm)),
             ) {
                 GraphCanvas(
-                    modifier = Modifier.matchParentSize(),
+                    modifier = Modifier.matchParentSize().testTag("curve_graph_canvas"),
                     curve = curve,
                     mode = currentMode,
                     easing = easing,

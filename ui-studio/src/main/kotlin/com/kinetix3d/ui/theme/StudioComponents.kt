@@ -39,8 +39,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -90,6 +91,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -486,6 +488,25 @@ fun StudioCapsuleSlider(
     }
 }
 
+/** TASK-025 §3.1: PHONE_LANDSCAPE + visible IME (mirrors StudioWindowLayout.kt:106). */
+internal fun isCompactLandscapeIme(
+    screenHeightDp: Int,
+    imeBottomPx: Int,
+): Boolean = screenHeightDp < 480 && imeBottomPx > 0
+
+/** TASK-025 §3.1: compact-landscape keeps >= 85% (<= 88%); otherwise the historical 30%..75% clamp. */
+internal fun computeEffectiveSheetFraction(
+    maxHeightFraction: Float,
+    compactLandscape: Boolean,
+): Float {
+    val safeFraction = if (maxHeightFraction.isFinite()) maxHeightFraction else 0.55f
+    return if (compactLandscape) {
+        maxOf(safeFraction, 0.85f).coerceAtMost(0.88f)
+    } else {
+        safeFraction.coerceIn(0.30f, 0.75f)
+    }
+}
+
 @Composable
 fun StudioBottomSheet(
     show: Boolean,
@@ -514,8 +535,11 @@ fun StudioBottomSheet(
     val coroutineScope = rememberCoroutineScope()
     val snapBackJobRef = remember { arrayOfNulls<Job>(1) }
     val dismissThresholdPx = with(density) { 96.dp.toPx() }
+    // TASK-025 §3.1: compact-landscape is IME-gated; without the IME the historical fraction applies.
+    val compactLandscape = isCompactLandscapeIme(configuration.screenHeightDp, WindowInsets.ime.getBottom(density))
+    val effectiveFraction = computeEffectiveSheetFraction(maxHeightFraction, compactLandscape)
     // TASK-012D §4.1: height-capped compact sheet (no skipPartiallyExpanded full-screen takeover).
-    val maxSheetHeight = (configuration.screenHeightDp * maxHeightFraction.coerceIn(0.30f, 0.75f)).dp
+    val maxSheetHeight = (configuration.screenHeightDp * effectiveFraction).dp
     val sheetNestedScrollConnection =
         remember(dismissThresholdPx, reduceMotion) {
             object : NestedScrollConnection {
@@ -667,17 +691,17 @@ fun StudioBottomSheet(
                         Modifier
                             .widthIn(max = 640.dp)
                             .fillMaxWidth()
-                            .heightIn(max = maxSheetHeight)
                             .windowInsetsPadding(
+                                WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom),
+                            ).windowInsetsPadding(
                                 WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top),
-                            ).graphicsLayer { translationY = dragOffsetYState.floatValue }
+                            ).windowInsetsPadding(
+                                WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
+                            ).heightIn(max = maxSheetHeight)
+                            .graphicsLayer { translationY = dragOffsetYState.floatValue }
                             .clip(sheetShape)
                             .background(colors.surfaceElevated, sheetShape)
-                            .imePadding()
-                            .navigationBarsPadding()
-                            .windowInsetsPadding(
-                                WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
-                            ).then(
+                            .then(
                                 if (sheetGesturesEnabled) {
                                     Modifier.nestedScroll(sheetNestedScrollConnection)
                                 } else {
@@ -747,25 +771,36 @@ fun StudioBottomSheet(
                                         }
                                     }
                                 }
-                            }.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                            }.padding(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = if (compactLandscape) 4.dp else 8.dp,
+                                bottom = if (compactLandscape) 4.dp else 10.dp,
+                            ),
+                    verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 4.dp else 8.dp),
                 ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .padding(top = 6.dp, bottom = 4.dp)
-                                .width(36.dp)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(StudioShapeTokens.radiusPill))
-                                .background(colors.inkMuted),
-                    )
+                    if (!compactLandscape) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .padding(top = 6.dp, bottom = 4.dp)
+                                    .width(36.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(StudioShapeTokens.radiusPill))
+                                    .background(colors.inkMuted)
+                                    .testTag("studio_bottom_sheet_drag_handle"),
+                        )
+                    }
                     Text(
                         text = title,
                         color = colors.inkPrimary,
                         fontSize = 16.sp,
                         lineHeight = 22.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = if (compactLandscape) 1 else Int.MAX_VALUE,
+                        softWrap = !compactLandscape,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.semantics { heading() },
                     )
                     Box(
@@ -1046,6 +1081,10 @@ fun StudioDialog(
     val configuration = LocalConfiguration.current
     // TASK-023 IME-01: keep the body cap responsive for compact heights (PHONE_LANDSCAPE).
     val maxBodyHeight = (configuration.screenHeightDp * if (configuration.screenHeightDp < 480) 0.34f else 0.52f).dp
+    // TASK-025 §3.1: IME-gated compact-landscape guard; zero IME leaves every golden untouched.
+    val compactDialogLandscape =
+        isCompactLandscapeIme(configuration.screenHeightDp, WindowInsets.ime.getBottom(LocalDensity.current))
+    val dialogScrollModifier = if (compactDialogLandscape) Modifier.verticalScroll(rememberScrollState()) else Modifier
     val visibleState = remember { MutableTransitionState(false) }
     LaunchedEffect(Unit) { visibleState.targetState = true }
     Dialog(
@@ -1107,10 +1146,17 @@ fun StudioDialog(
                             .fillMaxWidth(0.92f)
                             .wrapContentHeight()
                             .imePadding()
-                            .clip(RoundedCornerShape(StudioShapeTokens.radiusLg))
+                            .then(
+                                if (compactDialogLandscape) {
+                                    Modifier.windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+                                } else {
+                                    Modifier
+                                },
+                            ).clip(RoundedCornerShape(StudioShapeTokens.radiusLg))
                             .background(colors.surfaceElevated)
-                            .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(horizontal = 16.dp, vertical = if (compactDialogLandscape) 6.dp else 16.dp)
+                            .then(dialogScrollModifier),
+                    verticalArrangement = Arrangement.spacedBy(if (compactDialogLandscape) 4.dp else 12.dp),
                 ) {
                     CompositionLocalProvider(
                         LocalContentColor provides colors.inkPrimary,
@@ -1132,11 +1178,16 @@ fun StudioDialog(
                         ) {
                             Column(
                                 modifier =
-                                    Modifier
-                                        .weight(1f, fill = false)
-                                        .fillMaxWidth()
-                                        .heightIn(max = maxBodyHeight)
-                                        .verticalScroll(rememberScrollState()),
+                                    if (compactDialogLandscape) {
+                                        // No weight()/heightIn/nested verticalScroll inside the outer scroll.
+                                        Modifier.fillMaxWidth()
+                                    } else {
+                                        Modifier
+                                            .weight(1f, fill = false)
+                                            .fillMaxWidth()
+                                            .heightIn(max = maxBodyHeight)
+                                            .verticalScroll(rememberScrollState())
+                                    },
                             ) {
                                 text()
                             }

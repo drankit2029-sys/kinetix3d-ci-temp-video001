@@ -112,19 +112,26 @@ internal fun InspectorFxRootPanel(
     onAddEffectClick: () -> Unit = { holder.showOperatorSearchState.value = true },
     onGraphChanged: () -> Unit = {},
     onTextInputOrModalActiveChange: (Boolean) -> Unit = {},
+    reserveBottomNavInset: Boolean = true,
+    enableScroll: Boolean = true,
 ) {
-    val safeTab = selectedTab.coerceIn(0, InspectorPillContentTags.lastIndex)
+    // TASK-025 §3.3: when the outer StudioSidePanelHost scrolls, only non-scrolling tabs survive
+    // (0 = FX stack, 2 = color/mask already hosts MaskInspectorHost with enableScroll = false).
+    val safeTab =
+        selectedTab.coerceIn(0, InspectorPillContentTags.lastIndex).let {
+            if (!enableScroll && it !in setOf(0, 2)) 0 else it
+        }
     val targetClipId =
         resolveFxTargetClipId(holder.timeline.demoState, holder.selectedClipIdState.value, activeClipProvider())
     val isLocked = targetClipId?.let { holder.timeline.isClipOnLockedTrack(it) } == true
     val density = LocalDensity.current
     val bottomInset =
-        if (WindowInsets.navigationBars.getBottom(density) > 0) {
+        if (enableScroll && reserveBottomNavInset && WindowInsets.navigationBars.getBottom(density) > 0) {
             Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
         } else {
             Modifier
         }
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(modifier = if (enableScroll) modifier.fillMaxSize() else modifier) {
         if (showHeader) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
@@ -146,7 +153,7 @@ internal fun InspectorFxRootPanel(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .then(if (enableScroll) Modifier.weight(1f) else Modifier)
                     .testTag(InspectorPillContentTags[safeTab])
                     .padding(bottom = 16.dp)
                     .then(bottomInset),
@@ -160,12 +167,13 @@ internal fun InspectorFxRootPanel(
                         onAddEffectClick,
                         onGraphChanged,
                         onTextInputOrModalActiveChange,
+                        enableScroll = enableScroll,
                     )
                 }
 
                 1 -> {
                     OmniTrackpadDeckHost(
-                        Modifier.fillMaxSize(),
+                        if (enableScroll) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
                         holder,
                         effectiveNodeGraph,
                         activeClipProvider,
@@ -174,7 +182,13 @@ internal fun InspectorFxRootPanel(
                 }
 
                 2 -> {
-                    ColorMaskPillContent(holder, effectiveNodeGraph, activeClipProvider, layoutMode)
+                    ColorMaskPillContent(
+                        holder,
+                        effectiveNodeGraph,
+                        activeClipProvider,
+                        layoutMode,
+                        enableScroll = enableScroll,
+                    )
                 }
 
                 else -> {
@@ -184,7 +198,7 @@ internal fun InspectorFxRootPanel(
                         layoutMode = layoutMode,
                         isTier3 = isTier3,
                         activeClipProvider = activeClipProvider,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = if (enableScroll) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
                     )
                 }
             }
@@ -277,6 +291,7 @@ private fun FxStackPillContent(
     onAddEffectClick: () -> Unit,
     onGraphChanged: () -> Unit,
     onTextInputOrModalActiveChange: (Boolean) -> Unit,
+    enableScroll: Boolean = true,
 ) {
     val targetClipId =
         resolveFxTargetClipId(holder.timeline.demoState, holder.selectedClipIdState.value, activeClipProvider())
@@ -288,7 +303,12 @@ private fun FxStackPillContent(
                     .clips[it]
             }?.let { (it.payload as? TextClipPayload)?.textSource }
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier =
+            if (enableScroll) {
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            } else {
+                Modifier.fillMaxWidth()
+            },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ClipFxStackPanel(
@@ -322,6 +342,7 @@ private fun ColorMaskPillContent(
     effectiveNodeGraph: NodeGraph,
     activeClipProvider: () -> ScheduledClip?,
     layoutMode: StudioLayoutMode,
+    enableScroll: Boolean = true,
 ) {
     val targetClipId =
         resolveFxTargetClipId(holder.timeline.demoState, holder.selectedClipIdState.value, activeClipProvider())
@@ -342,7 +363,12 @@ private fun ColorMaskPillContent(
             )
         }
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier =
+            if (enableScroll) {
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            } else {
+                Modifier.fillMaxWidth()
+            },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ColorLookRow(

@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
@@ -96,6 +97,20 @@ fun PrecisionValuePill(
 
     // pill
     val layoutMode = resolvePrecisionPillLayout(showLabel, compactStacked)
+    // TASK-025 §3.4: cap the effective font scale at 1.25x so readouts never clip at fontScale 1.5f
+    // (StudioDialog already owns the single .imePadding(); nothing is added here).
+    val fontScale = LocalDensity.current.fontScale
+    val downscale = if (fontScale > 1.25f) 1.25f / fontScale else 1f
+    val baseTimecode = studioTimecodeStyle()
+    val timecode =
+        if (downscale < 1f) {
+            baseTimecode.copy(
+                fontSize = baseTimecode.fontSize * downscale,
+                lineHeight = baseTimecode.lineHeight * downscale,
+            )
+        } else {
+            baseTimecode
+        }
     val pillModifier =
         modifier
             .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
@@ -115,10 +130,10 @@ fun PrecisionValuePill(
                 Text(
                     text = valueText,
                     color = LocalKinetixColors.current.inkPrimary,
-                    style = studioTimecodeStyle(),
+                    style = timecode,
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Clip,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -133,21 +148,21 @@ fun PrecisionValuePill(
                     text = label,
                     color = LocalKinetixColors.current.inkSecondary,
                     style =
-                        studioTimecodeStyle().copy(
+                        timecode.copy(
                             color = LocalKinetixColors.current.inkSecondary,
-                            fontSize = 10.sp,
+                            fontSize = (10f * downscale).sp,
                         ),
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Clip,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = valueText,
                     color = LocalKinetixColors.current.inkPrimary,
-                    style = studioTimecodeStyle().copy(fontSize = 11.sp),
+                    style = timecode.copy(fontSize = (11f * downscale).sp),
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Clip,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -161,18 +176,19 @@ fun PrecisionValuePill(
                 Text(
                     text = label,
                     color = LocalKinetixColors.current.inkSecondary,
-                    style = studioTimecodeStyle().copy(color = LocalKinetixColors.current.inkSecondary),
+                    style = timecode.copy(color = LocalKinetixColors.current.inkSecondary),
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Clip,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 Text(
                     text = valueText,
                     color = LocalKinetixColors.current.inkPrimary,
-                    style = studioTimecodeStyle(),
+                    style = timecode,
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Clip,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
