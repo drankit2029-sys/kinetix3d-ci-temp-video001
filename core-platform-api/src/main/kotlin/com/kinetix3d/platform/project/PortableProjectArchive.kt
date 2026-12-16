@@ -311,6 +311,7 @@ object PortableProjectArchive {
         val baseWithSep = baseCanonical + File.separator
 
         val extractedMedia = LinkedHashMap<String, File>()
+        val rawMediaEntries = LinkedHashMap<String, File>()
         var entryCount = 0
         var totalRead = 0L
         var kprojFile: File? = null
@@ -364,8 +365,8 @@ object PortableProjectArchive {
 
                     if (name == PROJECT_ENTRY) kprojFile = target
                     if (name.startsWith(MEDIA_PREFIX)) {
-                        val assetId = name.removePrefix(MEDIA_PREFIX).substringBeforeLast('.')
-                        if (assetId.isNotEmpty() && target.isFile) extractedMedia[assetId] = target
+                        val relative = name.removePrefix(MEDIA_PREFIX)
+                        if (relative.isNotEmpty() && target.isFile) rawMediaEntries[relative] = target
                     }
                 }
             }
@@ -379,6 +380,12 @@ object PortableProjectArchive {
             }
             val kprojBytes = kproj.readBytes()
             val projectState = decodeProject(kprojBytes)
+
+            // ---- canonicalize extracted media keys (dot-containing asset IDs) ----
+            val knownMediaKeys = projectState.mediaPool.keys + projectState.mediaPool.values.map { it.assetId }
+            for ((relative, target) in rawMediaEntries) {
+                extractedMedia[resolveArchiveEntryKey(relative, knownMediaKeys)] = target
+            }
 
             // ---- rebind mediaPool ----
             val rebound =
@@ -422,6 +429,24 @@ object PortableProjectArchive {
         nodeId: String,
         inputKey: String,
     ): String = "${compId}__${ownerId}__${nodeId}__$inputKey".replace(Regex("[^A-Za-z0-9_-]"), "_")
+
+    /**
+     * Resolves one extracted archive entry (path relative to `media/` or
+     * `assets/`, extension included) to exactly one canonical key:
+     * 1. the whole relative name when it is a [knownKeys] entry (dot-containing
+     *    IDs with no extension, e.g. `clip.v1`);
+     * 2. otherwise its extension-stripped stem when the stem is known
+     *    (`clip.v1.mp4` -> `clip.v1`);
+     * 3. otherwise the stem (or the relative name when there is no dot), preserving extra entries.
+     */
+    fun resolveArchiveEntryKey(
+        relative: String,
+        knownKeys: Set<String> = emptySet(),
+    ): String {
+        if (relative in knownKeys) return relative
+        val stem = relative.substringBeforeLast('.', "")
+        return if (stem.isNotEmpty() && stem in knownKeys) stem else stem.ifEmpty { relative }
+    }
 
     /**
      * Stream export: writes manifest + project + media + custom assets to
@@ -573,6 +598,8 @@ object PortableProjectArchive {
 
         val extractedMedia = LinkedHashMap<String, File>()
         val extractedCustomAssets = LinkedHashMap<String, File>()
+        val rawMediaEntries = LinkedHashMap<String, File>()
+        val rawCustomAssetEntries = LinkedHashMap<String, File>()
         var entryCount = 0
         var totalRead = 0L
         var kprojFile: File? = null
@@ -629,12 +656,12 @@ object PortableProjectArchive {
 
                 if (name == PROJECT_ENTRY) kprojFile = target
                 if (name.startsWith(MEDIA_PREFIX)) {
-                    val assetId = name.removePrefix(MEDIA_PREFIX).substringBeforeLast('.')
-                    if (assetId.isNotEmpty() && target.isFile) extractedMedia[assetId] = target
+                    val relative = name.removePrefix(MEDIA_PREFIX)
+                    if (relative.isNotEmpty() && target.isFile) rawMediaEntries[relative] = target
                 }
                 if (name.startsWith(ASSETS_PREFIX)) {
-                    val key = name.removePrefix(ASSETS_PREFIX).substringBeforeLast('.')
-                    if (key.isNotEmpty() && target.isFile) extractedCustomAssets[key] = target
+                    val relative = name.removePrefix(ASSETS_PREFIX)
+                    if (relative.isNotEmpty() && target.isFile) rawCustomAssetEntries[relative] = target
                 }
             }
 
@@ -647,6 +674,16 @@ object PortableProjectArchive {
             }
             val kprojBytes = kproj.readBytes()
             val decoded = decodeProject(kprojBytes)
+
+            // ---- canonicalize extracted keys (dot-containing IDs, one key per file) ----
+            val knownMediaKeys = decoded.mediaPool.keys + decoded.mediaPool.values.map { it.assetId }
+            for ((relative, target) in rawMediaEntries) {
+                extractedMedia[resolveArchiveEntryKey(relative, knownMediaKeys)] = target
+            }
+            val knownCustomAssetKeys = customAssetKeysOf(decoded)
+            for ((relative, target) in rawCustomAssetEntries) {
+                extractedCustomAssets[resolveArchiveEntryKey(relative, knownCustomAssetKeys)] = target
+            }
 
             // ---- rebind mediaPool ----
             val rebound =
@@ -890,6 +927,28 @@ object PortableProjectArchive {
                     compId to comp.copy(clips = newClips, transitions = newTransitions)
                 }.toPersistentMap()
         return projectState.copy(compositions = newCompositions)
+    }
+
+    /** Every canonical custom-asset key referenced by a [NodeInput.Literal] in [projectState]. */
+    private fun customAssetKeysOf(projectState: ProjectState): Set<String> {
+        val keys = LinkedHashSet<String>()
+
+        fun collect(
+            graph: NodeGraph,
+            compId: String,
+            ownerId: String,
+        ) {
+            for ((nodeId, node) in graph.nodes) {
+                for ((inputKey, input) in node.inputs) {
+                    if (input is NodeInput.Literal) keys.add(customAssetKey(compId, ownerId, nodeId, inputKey))
+                }
+            }
+        }
+        for ((compId, comp) in projectState.compositions) {
+            for ((clipId, clip) in comp.clips) collect(clip.nodeGraph, compId, clipId)
+            for (transition in comp.transitions) collect(transition.nodeGraph, compId, transition.transitionId)
+        }
+        return keys
     }
 
     private fun rewireGraphLiterals(

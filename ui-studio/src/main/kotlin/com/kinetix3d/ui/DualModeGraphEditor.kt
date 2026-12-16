@@ -457,12 +457,20 @@ private fun GraphKeyframeNavLeaf(
                     minHeight = 44.dp,
                 ).clickable(role = Role.Button, enabled = canPrev) {
                     GraphEditorMath.prevKeyframeTimeUs(currentCurve, provider())?.let(onSeekPlayhead)
-                }.clearAndSetSemantics {
+                }.semantics(mergeDescendants = true) {
                     role = Role.Button
                     contentDescription = "Previous keyframe"
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
-        ) { Text(text = "<", color = LocalKinetixColors.current.inkPrimary, maxLines = 1, softWrap = false) }
+        ) {
+            Text(
+                text = "<",
+                color = LocalKinetixColors.current.inkPrimary,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+        }
         Box(
             Modifier
                 .defaultMinSize(minWidth = 64.dp, minHeight = 44.dp)
@@ -512,12 +520,20 @@ private fun GraphKeyframeNavLeaf(
                     minHeight = 44.dp,
                 ).clickable(role = Role.Button, enabled = canNext) {
                     GraphEditorMath.nextKeyframeTimeUs(currentCurve, provider())?.let(onSeekPlayhead)
-                }.clearAndSetSemantics {
+                }.semantics(mergeDescendants = true) {
                     role = Role.Button
                     contentDescription = "Next keyframe"
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
-        ) { Text(text = ">", color = LocalKinetixColors.current.inkPrimary, maxLines = 1, softWrap = false) }
+        ) {
+            Text(
+                text = ">",
+                color = LocalKinetixColors.current.inkPrimary,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+        }
         // selected keyframe readout (reads provider only via derived above; format from near key if any)
         val readoutText =
             if (nearKeyIdx >= 0) {

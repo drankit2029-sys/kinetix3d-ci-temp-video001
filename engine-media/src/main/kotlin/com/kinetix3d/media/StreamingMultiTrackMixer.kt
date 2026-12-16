@@ -386,6 +386,7 @@ class StreamingMultiTrackMixer(
     private val readers = HashMap<String, ClipBlockReader>()
     private val readerRing = HashMap<String, FloatRingBuffer>()
     private val zeroFrameStreaks = HashMap<String, Int>()
+    private val exhaustedClipIds = HashSet<String>()
     private val clipDiags = HashMap<String, ClipDiag>()
     private val clipResamplers = HashMap<String, AudioTimeRemapResampler>()
     private val remapScratch = FloatArray(blockFrames * 2)
@@ -459,6 +460,7 @@ class StreamingMultiTrackMixer(
             duckingEnvelopeGainDb = Float.NaN
             readerRing.values.forEach { it.clear() }
             zeroFrameStreaks.clear()
+            exhaustedClipIds.clear()
             trackPeaks.fill(0f)
             masterPeak = 0f
             masterRms = 0f
@@ -620,6 +622,7 @@ class StreamingMultiTrackMixer(
         readers.clear()
         readerRing.clear()
         zeroFrameStreaks.clear()
+        exhaustedClipIds.clear()
         clipResamplers.clear()
         clipDiags.clear()
         // Zero-PCM guard runs only after every reader above is closed, so a
@@ -832,6 +835,32 @@ class StreamingMultiTrackMixer(
         clipResamplers.remove(clipId)
     }
 
+    /**
+     * Evicts readers that can no longer feed [blockStartUs] (strictly
+     * out-of-window, or end-of-stream with an empty ring) so a later clip can
+     * open. Still-active EOS clips are recorded in [exhaustedClipIds] so they
+     * are never re-opened within the same playback window. Diagnostics and the
+     * zero-PCM guard run after eviction, so a throw never leaks the reader.
+     * Caller must hold [readerLock].
+     */
+    private fun evictOutOfWindowReadersLocked(blockStartUs: Long) {
+        for (id in readers.keys.toList()) {
+            val candidateReader = readers[id] ?: continue
+            val ringEmptyAtEos = candidateReader.isAtEndOfStream && (readerRing[id]?.sizeFloats ?: 0) == 0
+            val outOfWindow = findClip(id)?.let { it.timelineOutUs <= blockStartUs } == true
+            if (!outOfWindow && !ringEmptyAtEos) continue
+            val stillActive = findClip(id)?.let { it.timelineOutUs > blockStartUs } == true
+            if (ringEmptyAtEos && stillActive) exhaustedClipIds.add(id)
+            val diag = clipDiags[id]
+            evictReaderLocked(id)
+            if (diag != null) {
+                diag.lastState = candidateReader.decoderState
+                logClipDiag(diag, candidateReader)
+                checkZeroPcmGuard(id, diag.sourcePath, candidateReader, diag)
+            }
+        }
+    }
+
     /** Applies per-track bus EQ + gain/pan and accumulates into [target]; returns peak. */
     private fun applyTrackBus(
         track: TrackMixEntry,
@@ -880,7 +909,19 @@ class StreamingMultiTrackMixer(
         val needsReader = blockStartUs + frames * 1_000_000L / SAMPLE_RATE_HZ >= clip.timelineInUs - PREROLL_US
         var reader = readers[clip.clipId]
         if (reader == null && needsReader) {
-            if (readers.size >= MAX_CONCURRENT_AUDIO_CLIPS) return
+            if (clip.clipId in exhaustedClipIds) return
+            if (readers.size >= MAX_CONCURRENT_AUDIO_CLIPS) {
+                evictOutOfWindowReadersLocked(blockStartUs)
+            }
+            if (readers.size >= MAX_CONCURRENT_AUDIO_CLIPS) {
+                if (failOnDecoderOpenFailure) {
+                    throw IllegalStateException(
+                        "Exceeded MAX_CONCURRENT_AUDIO_CLIPS=$MAX_CONCURRENT_AUDIO_CLIPS " +
+                            "while opening clip ${clip.clipId} path=${clip.sourcePath}",
+                    )
+                }
+                return
+            }
             val created = readerFactory(clip)
             if (created == null) {
                 if (failOnDecoderOpenFailure) {
@@ -1171,8 +1212,9 @@ class MediaClipBlockReader(
     private var codec: android.media.MediaCodec? = null
     private var activeAfd: android.content.res.AssetFileDescriptor? = null
     private var resampler: StreamingLinearResampler? = null
-    private var seededSourceRate: Int = 48_000
-    private var seededSourceChannels: Int = 2
+    private var activeSourceRate: Int = 48_000
+    private var activeSourceChannels: Int = 2
+    private var activePcmEncoding: Int = android.media.AudioFormat.ENCODING_PCM_16BIT
     private var pendingPosUs: Long = entry.sourceInUs
     private var exhausted = false
 
@@ -1277,7 +1319,7 @@ class MediaClipBlockReader(
         }
     }
 
-    private fun entrySourceRate(): Int = seededSourceRate
+    private fun entrySourceRate(): Int = activeSourceRate
 
     override fun readStereo48k(
         out: FloatArray,
@@ -1394,33 +1436,27 @@ class MediaClipBlockReader(
                 val endOfStream = info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                 val buffer = dec.getOutputBuffer(outIndex)
                 if (buffer != null && info.size > 0) {
-                    val byteCount = (info.size / 2) * 2
-                    val slice =
-                        buffer
-                            .duplicate()
-                            .apply {
-                                position(info.offset)
-                                limit(info.offset + byteCount)
-                            }.slice()
-                            .order(java.nio.ByteOrder.nativeOrder())
-                    val shorts = ShortArray(byteCount / 2)
-                    slice.asShortBuffer().get(shorts)
                     val fmt = dec.outputFormat
                     val rate =
-                        runCatching {
-                            fmt.getInteger(
-                                android.media.MediaFormat.KEY_SAMPLE_RATE,
-                            )
-                        }.getOrDefault(48_000)
-                    val ch = runCatching { fmt.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(2)
-                    if (rate > 0) rs.setSourceSampleRate(rate)
-                    val floats = FloatArray(shorts.size) { shorts[it] / 32768f }
-                    val stereo =
-                        OfflineAudioResampler.toStereo(
-                            floats,
-                            ch.coerceAtLeast(1),
-                            shorts.size / ch.coerceAtLeast(1),
+                        AudioFormatDecodeHelper.intOrDefault(
+                            fmt,
+                            android.media.MediaFormat.KEY_SAMPLE_RATE,
+                            48_000,
                         )
+                    val ch =
+                        AudioFormatDecodeHelper
+                            .intOrDefault(fmt, android.media.MediaFormat.KEY_CHANNEL_COUNT, 2)
+                            .coerceAtLeast(1)
+                    val floats =
+                        AudioFormatDecodeHelper.decodePcmBytesToFloats(
+                            buffer,
+                            info.offset,
+                            info.size,
+                            activePcmEncoding,
+                        )
+                    if (rate > 0) rs.setSourceSampleRate(rate)
+                    val frames = floats.size / ch
+                    val stereo = OfflineAudioResampler.toStereo(floats, ch, frames)
                     rs.acceptStereo(stereo)
                 }
                 dec.releaseOutputBuffer(outIndex, false)
@@ -1429,7 +1465,18 @@ class MediaClipBlockReader(
                 if (drained.isNotEmpty()) break
             } else if (outIndex == android.media.MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 val fmt = dec.outputFormat
-                runCatching { rs.setSourceSampleRate(fmt.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)) }
+                activeSourceRate =
+                    AudioFormatDecodeHelper.intOrDefault(
+                        fmt,
+                        android.media.MediaFormat.KEY_SAMPLE_RATE,
+                        activeSourceRate,
+                    )
+                activeSourceChannels =
+                    AudioFormatDecodeHelper
+                        .intOrDefault(fmt, android.media.MediaFormat.KEY_CHANNEL_COUNT, activeSourceChannels)
+                        .coerceAtLeast(1)
+                activePcmEncoding = AudioFormatDecodeHelper.resolvePcmEncoding(fmt)
+                rs.setSourceSampleRate(activeSourceRate)
             }
         }
         if (outputEosSeen && drained.isEmpty()) {
@@ -1561,8 +1608,19 @@ class MediaClipBlockReader(
     ): FloatArray {
         val info = android.media.MediaCodec.BufferInfo()
         val collected = ArrayList<Float>()
-        var srcRate = seededSourceRate
-        var srcCh = seededSourceChannels.coerceAtLeast(1)
+        // dec.flush() runs before every reversed chunk: refresh the live format
+        // rather than resetting to the values seeded at decoder open.
+        runCatching { dec.outputFormat }.getOrNull()?.let { fmt ->
+            activeSourceRate =
+                AudioFormatDecodeHelper.intOrDefault(fmt, android.media.MediaFormat.KEY_SAMPLE_RATE, activeSourceRate)
+            activeSourceChannels =
+                AudioFormatDecodeHelper
+                    .intOrDefault(fmt, android.media.MediaFormat.KEY_CHANNEL_COUNT, activeSourceChannels)
+                    .coerceAtLeast(1)
+            activePcmEncoding = AudioFormatDecodeHelper.resolvePcmEncoding(fmt)
+        }
+        var srcRate = activeSourceRate
+        var srcCh = activeSourceChannels.coerceAtLeast(1)
         var inputDone = false
         var outputDone = false
         var tryAgainAfterInputDone = 0
@@ -1596,19 +1654,14 @@ class MediaClipBlockReader(
                 val endOfStream = info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                 val buffer = dec.getOutputBuffer(outIndex)
                 if (buffer != null && info.size > 0) {
-                    val byteCount = (info.size / 2) * 2
-                    val slice =
-                        buffer
-                            .duplicate()
-                            .apply {
-                                position(info.offset)
-                                limit(info.offset + byteCount)
-                            }.slice()
-                            .order(java.nio.ByteOrder.nativeOrder())
-                    val shorts = ShortArray(byteCount / 2)
-                    slice.asShortBuffer().get(shorts)
-                    val floats = FloatArray(shorts.size) { shorts[it] / 32768f }
-                    val frames = shorts.size / srcCh
+                    val floats =
+                        AudioFormatDecodeHelper.decodePcmBytesToFloats(
+                            buffer,
+                            info.offset,
+                            info.size,
+                            activePcmEncoding,
+                        )
+                    val frames = floats.size / srcCh
                     val stereo = OfflineAudioResampler.toStereo(floats, srcCh, frames)
                     // SEEK_TO_PREVIOUS_SYNC starts at the prior keyframe: drop lead-in.
                     val skip = SeekLeadInTrimmer.framesToSkip(info.presentationTimeUs, startUs, srcRate, frames)
@@ -1620,12 +1673,14 @@ class MediaClipBlockReader(
                 tryAgainAfterInputDone = 0
                 val fmt = dec.outputFormat
                 srcRate =
-                    runCatching { fmt.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE) }
-                        .getOrDefault(srcRate)
+                    AudioFormatDecodeHelper.intOrDefault(fmt, android.media.MediaFormat.KEY_SAMPLE_RATE, srcRate)
                 srcCh =
-                    runCatching { fmt.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT) }
-                        .getOrDefault(srcCh)
+                    AudioFormatDecodeHelper
+                        .intOrDefault(fmt, android.media.MediaFormat.KEY_CHANNEL_COUNT, srcCh)
                         .coerceAtLeast(1)
+                activeSourceRate = srcRate
+                activeSourceChannels = srcCh
+                activePcmEncoding = AudioFormatDecodeHelper.resolvePcmEncoding(fmt)
             } else if (outIndex == android.media.MediaCodec.INFO_TRY_AGAIN_LATER && inputDone) {
                 // Bounded EOS drain: a stalled codec must never hang the render.
                 if (++tryAgainAfterInputDone >= REVERSED_EOS_TRY_AGAIN) break
@@ -1702,14 +1757,15 @@ class MediaClipBlockReader(
             probeAudioMimeInternal =
                 runCatching { format.getString(android.media.MediaFormat.KEY_MIME) }.getOrNull()
             newEx.selectTrack(trackIdx)
-            seededSourceRate =
+            activeSourceRate =
                 seedSourceSampleRate(
-                    runCatching { format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE) }.getOrNull(),
+                    AudioFormatDecodeHelper.intOrDefault(format, android.media.MediaFormat.KEY_SAMPLE_RATE, 48_000),
                 )
-            seededSourceChannels =
-                runCatching { format.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT) }
-                    .getOrDefault(2)
+            activeSourceChannels =
+                AudioFormatDecodeHelper
+                    .intOrDefault(format, android.media.MediaFormat.KEY_CHANNEL_COUNT, 2)
                     .coerceAtLeast(1)
+            activePcmEncoding = AudioFormatDecodeHelper.resolvePcmEncoding(format)
             val mime =
                 format.getString(android.media.MediaFormat.KEY_MIME)
                     ?: throw IllegalStateException("audio track has no mime for ${entry.sourcePath}")
@@ -1817,8 +1873,15 @@ fun decodeRangeToStereo48k(
         }
         extractor.selectTrack(trackIdx)
         val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: return null
-        var srcRate = format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(1)
-        var srcCh = format.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+        var srcRate =
+            AudioFormatDecodeHelper
+                .intOrDefault(format, android.media.MediaFormat.KEY_SAMPLE_RATE, 48_000)
+                .coerceAtLeast(1)
+        var srcCh =
+            AudioFormatDecodeHelper
+                .intOrDefault(format, android.media.MediaFormat.KEY_CHANNEL_COUNT, 2)
+                .coerceAtLeast(1)
+        var pcmEncoding = AudioFormatDecodeHelper.resolvePcmEncoding(format)
         val dec = android.media.MediaCodec.createDecoderByType(mime)
         decoder = dec
         dec.configure(format, null, null, 0)
@@ -1849,19 +1912,14 @@ fun decodeRangeToStereo48k(
             if (outIndex >= 0) {
                 val buffer = dec.getOutputBuffer(outIndex)
                 if (buffer != null && info.size > 0) {
-                    val byteCount = (info.size / 2) * 2
-                    val slice =
-                        buffer
-                            .duplicate()
-                            .apply {
-                                position(info.offset)
-                                limit(info.offset + byteCount)
-                            }.slice()
-                            .order(java.nio.ByteOrder.nativeOrder())
-                    val shorts = ShortArray(byteCount / 2)
-                    slice.asShortBuffer().get(shorts)
-                    val floats = FloatArray(shorts.size) { shorts[it] / 32768f }
-                    val frames = shorts.size / srcCh
+                    val floats =
+                        AudioFormatDecodeHelper.decodePcmBytesToFloats(
+                            buffer,
+                            info.offset,
+                            info.size,
+                            pcmEncoding,
+                        )
+                    val frames = floats.size / srcCh
                     val stereo = OfflineAudioResampler.toStereo(floats, srcCh, frames)
                     // SEEK_TO_PREVIOUS_SYNC starts at the prior keyframe: drop lead-in.
                     val skip =
@@ -1878,8 +1936,14 @@ fun decodeRangeToStereo48k(
             } else if (outIndex == android.media.MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 val fmt = dec.outputFormat
                 srcRate =
-                    runCatching { fmt.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE) }.getOrDefault(srcRate)
-                srcCh = runCatching { fmt.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(srcCh)
+                    AudioFormatDecodeHelper
+                        .intOrDefault(fmt, android.media.MediaFormat.KEY_SAMPLE_RATE, srcRate)
+                        .coerceAtLeast(1)
+                srcCh =
+                    AudioFormatDecodeHelper
+                        .intOrDefault(fmt, android.media.MediaFormat.KEY_CHANNEL_COUNT, srcCh)
+                        .coerceAtLeast(1)
+                pcmEncoding = AudioFormatDecodeHelper.resolvePcmEncoding(fmt)
             }
         }
         val stereo = collected.toFloatArray()

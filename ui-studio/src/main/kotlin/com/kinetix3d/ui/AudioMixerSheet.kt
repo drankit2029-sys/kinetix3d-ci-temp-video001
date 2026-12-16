@@ -90,7 +90,7 @@ fun AudioMixerSheet(
     onClipAudioChange: (String, ClipAudioSpec) -> Unit,
     onMasterChange: (AudioBusSpec) -> Unit,
     vuSnapshot: StateFlow<AudioVuSnapshot>? = null,
-    minTouchTarget: Dp = 44.dp,
+    minTouchTarget: Dp = 48.dp,
     onReset: () -> Unit = {},
     clipDuckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
     onClipDuckingChange: (String, ClipAudioDuckingConfig) -> Unit = { _, _ -> },
@@ -99,7 +99,7 @@ fun AudioMixerSheet(
         show = visible,
         onDismiss = onDismiss,
         title = "Audio Mixer",
-        maxHeightFraction = 0.55f,
+        maxHeightFraction = if (LocalConfiguration.current.screenHeightDp < 500) 0.85f else 0.55f,
     ) {
         val configuration = LocalConfiguration.current
         Column(
@@ -130,8 +130,14 @@ fun AudioMixerSheet(
                     Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .heightIn(max = minOf(380.dp, (configuration.screenHeightDp * 0.45f).dp))
-                        .verticalScroll(rememberScrollState()),
+                        .heightIn(
+                            max =
+                                if (configuration.screenHeightDp < 500) {
+                                    (configuration.screenHeightDp * 0.65f).dp
+                                } else {
+                                    minOf(380.dp, (configuration.screenHeightDp * 0.45f).dp)
+                                },
+                        ).verticalScroll(rememberScrollState()),
             ) {
                 AudioMixerDeck(
                     tracks = tracks,
@@ -164,7 +170,7 @@ fun AudioMixerDeck(
     onClipAudioChange: (String, ClipAudioSpec) -> Unit,
     onMasterChange: (AudioBusSpec) -> Unit,
     vuSnapshot: StateFlow<AudioVuSnapshot>? = null,
-    minTouchTarget: Dp = 44.dp,
+    minTouchTarget: Dp = 48.dp,
     clipDuckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
     onClipDuckingChange: (String, ClipAudioDuckingConfig) -> Unit = { _, _ -> },
 ) {
@@ -509,6 +515,7 @@ private fun MasterBusCard(
                 valueRange = -60f..0f,
                 format = { "${it.toInt()} dB" },
                 onFinished = { onMasterChange(master.copy(compressorThresholdDb = it)) },
+                defaultValue = -18f,
             )
             MixerSliderRow(
                 label = "Ratio",
@@ -516,6 +523,7 @@ private fun MasterBusCard(
                 valueRange = 1f..20f,
                 format = { "${it.toInt()}:1" },
                 onFinished = { onMasterChange(master.copy(compressorRatio = it)) },
+                defaultValue = 4f,
             )
         }
     }
@@ -734,17 +742,27 @@ private fun MixerSliderRow(
     valueRange: ClosedFloatingPointRange<Float>,
     format: (Float) -> String,
     onFinished: (Float) -> Unit,
+    defaultValue: Float = 0f.coerceIn(valueRange.start, valueRange.endInclusive),
 ) {
-    var local by remember(value) { mutableFloatStateOf(value) }
+    var local by remember { mutableFloatStateOf(value) }
+    var isDragging by remember { mutableStateOf(false) }
+    LaunchedEffect(value, isDragging) { if (!isDragging) local = value }
     StudioCapsuleSlider(
         label = label,
         value = local,
         valueRange = valueRange,
         formattedValue = format(local),
-        onValueChange = { local = it },
-        onValueChangeFinished = { onFinished(local) },
+        onValueChange = {
+            isDragging = true
+            local = it
+        },
+        onValueChangeFinished = {
+            isDragging = false
+            onFinished(local)
+        },
         modifier = Modifier.fillMaxWidth(),
-        defaultValue = 0f,
+        defaultValue = defaultValue,
+        onValueChangeCancelled = { isDragging = false },
     )
 }
 
@@ -838,7 +856,7 @@ private fun MixerActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     accent: Boolean = false,
-    minTouchTarget: Dp = 44.dp,
+    minTouchTarget: Dp = 48.dp,
 ) {
     val colors = LocalKinetixColors.current
     Box(

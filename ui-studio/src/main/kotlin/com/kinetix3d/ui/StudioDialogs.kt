@@ -40,6 +40,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -780,6 +781,9 @@ internal fun StudioDialogHost(
     }
     val tagAsset = holder.tagAssetIdState.value?.let { timeline.demoState.mediaPool[it] }
     if (tagAsset != null) {
+        DisposableEffect(tagAsset.assetId) {
+            onDispose { holder.textInputFocusedRawState.value = false }
+        }
         StudioDialog(
             onDismissRequest = { holder.tagAssetIdState.value = null },
             title = { Text("Tags · ${tagAsset.kind}") },
@@ -1007,7 +1011,7 @@ internal fun StudioDialogHost(
             vuSnapshot =
                 holder.playback.timelineAudioState.value
                     ?.vuSnapshot,
-            minTouchTarget = 44.dp,
+            minTouchTarget = 48.dp,
             clipDuckingByClipId = holder.timeline.clipDuckingByClipIdState.value,
             onClipDuckingChange = { id, cfg ->
                 holder.timeline.setClipAudioDucking(id, cfg.fadeCurve, cfg.duckingRole, cfg.duckGainDb)

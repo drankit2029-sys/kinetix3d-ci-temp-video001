@@ -286,11 +286,22 @@ class AudioPlayback(
                 return
             }
             mediaExtractor.selectTrack(trackIndex)
-            val sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            val sampleRate =
+                AudioFormatDecodeHelper
+                    .intOrDefault(format, MediaFormat.KEY_SAMPLE_RATE, 48_000)
+                    .coerceAtLeast(1)
             this.sampleRate = sampleRate
-            val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val channels =
+                AudioFormatDecodeHelper
+                    .intOrDefault(format, MediaFormat.KEY_CHANNEL_COUNT, 2)
+                    .coerceAtLeast(1)
+            var pcmEncoding = AudioFormatDecodeHelper.resolvePcmEncoding(format)
+            var activeChannels = channels
+            var activeSampleRate = sampleRate
+            var currentTrackRate = sampleRate
             val channelOut =
                 if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
+            val outChannels = if (channelOut == AudioFormat.CHANNEL_OUT_MONO) 1 else 2
             val mime = format.getString(MediaFormat.KEY_MIME) ?: return
             val decoder = MediaCodec.createDecoderByType(mime)
             codec = decoder
@@ -337,40 +348,54 @@ class AudioPlayback(
                 val outputIndex = decoder.dequeueOutputBuffer(info, DEQUEUE_TIMEOUT_US)
                 if (outputIndex >= 0) {
                     val buffer = decoder.getOutputBuffer(outputIndex)
-                    val byteCount = (info.size / 2) * 2
-                    if (buffer != null && byteCount > 0) {
-                        val slice =
-                            buffer
-                                .duplicate()
-                                .apply {
-                                    position(info.offset)
-                                    limit(info.offset + byteCount)
-                                }.slice()
-                                .order(ByteOrder.nativeOrder())
-                        val shorts = ShortArray(byteCount / 2)
-                        slice.asShortBuffer().get(shorts)
-                        val skipShorts =
+                    if (buffer != null && info.size > 0) {
+                        val floats =
+                            AudioFormatDecodeHelper.decodePcmBytesToFloats(
+                                buffer,
+                                info.offset,
+                                info.size,
+                                pcmEncoding,
+                            )
+                        val skipSamples =
                             AudioPrerollTrimmer.samplesToSkip(
                                 info.presentationTimeUs,
                                 startPtsUs,
-                                sampleRate,
-                                channels,
-                                shorts.size,
+                                activeSampleRate,
+                                activeChannels,
+                                floats.size,
                             )
-                        if (skipShorts < shorts.size) {
-                            val trimmed = if (skipShorts > 0) shorts.copyOfRange(skipShorts, shorts.size) else shorts
-                            val floats = FloatArray(trimmed.size) { trimmed[it] / 32768f }
-                            // >2ch (5.1...) is folded to exact-length stereo before
-                            // DSP: writing 6 interleaved channels into a 2ch
-                            // AudioTrack played at 1/3 speed with mis-strided EQ.
-                            val outChannels = if (channels == 1) 1 else 2
+                        if (skipSamples < floats.size) {
+                            val trimmed =
+                                if (skipSamples > 0) floats.copyOfRange(skipSamples, floats.size) else floats
+                            // Normalize to the AudioTrack layout before DSP:
+                            // mismatched stride desyncs frameCount, EQ and PCM framing.
                             val dspSamples =
-                                if (channels > outChannels) {
-                                    downmixForPlayback(floats, channels, stereoDownmixScratch).also {
-                                        stereoDownmixScratch = it
+                                when {
+                                    activeChannels == 1 && outChannels == 2 -> {
+                                        FloatArray(trimmed.size * 2) { i -> trimmed[i / 2] }
                                     }
-                                } else {
-                                    floats
+
+                                    activeChannels > 2 && outChannels == 2 -> {
+                                        downmixForPlayback(trimmed, activeChannels, stereoDownmixScratch).also {
+                                            stereoDownmixScratch = it
+                                        }
+                                    }
+
+                                    activeChannels > 2 && outChannels == 1 -> {
+                                        val stereo =
+                                            downmixForPlayback(trimmed, activeChannels, stereoDownmixScratch).also {
+                                                stereoDownmixScratch = it
+                                            }
+                                        FloatArray(stereo.size / 2) { 0.5f * (stereo[it * 2] + stereo[it * 2 + 1]) }
+                                    }
+
+                                    activeChannels == 2 && outChannels == 1 -> {
+                                        FloatArray(trimmed.size / 2) { 0.5f * (trimmed[it * 2] + trimmed[it * 2 + 1]) }
+                                    }
+
+                                    else -> {
+                                        trimmed
+                                    }
                                 }
                             val frameCount = dspSamples.size / outChannels
                             KinetixAudioNative.applyEqSafe(
@@ -379,7 +404,7 @@ class AudioPlayback(
                                 lowDb = eqLowDb,
                                 midDb = eqMidDb,
                                 highDb = eqHighDb,
-                                sampleRate = sampleRate.toFloat(),
+                                sampleRate = activeSampleRate.toFloat(),
                                 channels = outChannels,
                                 state = eqState,
                             )
@@ -390,7 +415,7 @@ class AudioPlayback(
                                     ratio = 4f,
                                     attackSeconds = 0.01f,
                                     releaseSeconds = 0.1f,
-                                    sampleRate = sampleRate.toFloat(),
+                                    sampleRate = activeSampleRate.toFloat(),
                                     state = compressorState,
                                 )
                             }
@@ -404,6 +429,22 @@ class AudioPlayback(
                     }
                     decoder.releaseOutputBuffer(outputIndex, false)
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                } else if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val outFmt = decoder.outputFormat
+                    pcmEncoding = AudioFormatDecodeHelper.resolvePcmEncoding(outFmt)
+                    activeSampleRate =
+                        AudioFormatDecodeHelper
+                            .intOrDefault(outFmt, MediaFormat.KEY_SAMPLE_RATE, activeSampleRate)
+                            .coerceAtLeast(1)
+                    this.sampleRate = activeSampleRate
+                    activeChannels =
+                        AudioFormatDecodeHelper
+                            .intOrDefault(outFmt, MediaFormat.KEY_CHANNEL_COUNT, activeChannels)
+                            .coerceAtLeast(1)
+                    if (activeSampleRate != currentTrackRate) {
+                        track.setPlaybackRate(activeSampleRate)
+                        currentTrackRate = activeSampleRate
+                    }
                 }
             }
             hasAudioTrack = false

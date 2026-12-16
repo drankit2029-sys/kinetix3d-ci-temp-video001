@@ -47,8 +47,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -274,6 +278,7 @@ fun ObsidianColorPickerSheet(
                                 .fillMaxWidth()
                                 .height(padHeight)
                                 .testTag("color_picker_sv_pad")
+                                .semantics { contentDescription = "Saturation and brightness pad" }
                                 .pointerInput(Unit) {
                                     awaitPointerEventScope {
                                         while (true) {
@@ -317,7 +322,14 @@ fun ObsidianColorPickerSheet(
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                                 .testTag("color_picker_hue_bar")
-                                .pointerInput(Unit) {
+                                .semantics {
+                                    contentDescription = "Hue slider"
+                                    progressBarRangeInfo = ProgressBarRangeInfo(hue / 360f, 0f..1f)
+                                    setProgress { p ->
+                                        hue = p.coerceIn(0f, 1f) * 360f
+                                        true
+                                    }
+                                }.pointerInput(Unit) {
                                     awaitPointerEventScope {
                                         while (true) {
                                             val event = awaitPointerEvent()
@@ -404,11 +416,13 @@ fun ObsidianColorPickerSheet(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
+                                .semantics { contentDescription = "Hex color" }
                                 .onFocusChanged { focus ->
                                     fieldFocused = focus.isFocused
                                     activeChange.value(visible || focus.isFocused)
                                     if (!focus.isFocused) {
-                                        hexToColor4f(hexText)?.let { syncFromColor(it) }
+                                        val parsed = hexToColor4f(hexText)
+                                        if (parsed != null) syncFromColor(parsed) else syncFromColor(currentColor())
                                     }
                                 },
                     )
