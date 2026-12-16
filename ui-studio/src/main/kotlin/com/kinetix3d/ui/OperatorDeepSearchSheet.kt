@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,13 +27,16 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -156,107 +160,135 @@ fun OperatorDeepSearchSheet(
     val results = remember(query, categoryFilter, searchIndex) { searchOperators(searchIndex, query, categoryFilter) }
 
     val content: @Composable () -> Unit = {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // instant prefix/fuzzy search field + onFocusChanged
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .background(
-                            LocalKinetixColors.current.surfaceChrome,
-                            RoundedCornerShape(StudioShapeTokens.radiusMd),
-                        ).padding(horizontal = 10.dp, vertical = 8.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = StudioIcons.Search,
-                        contentDescription = null,
-                        tint = LocalKinetixColors.current.inkSecondary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        if (query.isEmpty()) {
-                            Text(
-                                "Search operators…",
-                                color = LocalKinetixColors.current.inkMuted,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                            )
-                        }
-                        BasicTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = LocalKinetixColors.current.inkPrimary, fontSize = 13.sp),
-                            cursorBrush = SolidColor(LocalKinetixColors.current.accentPrimary),
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .semantics { contentDescription = "Operator search field" }
-                                    .onFocusChanged { focus ->
-                                        fieldFocused = focus.isFocused
-                                        emitActive()
-                                    },
-                        )
-                    }
-                }
-            }
-
-            // horizontally scrollable category filter bar
-            ObsidianSegmentedBar(
-                items = filters.map { it.label },
-                selectedIndex = selectedCategoryIndex,
-                onSelect = { index -> categoryFilter = filters[index].category },
-                modifier = Modifier.fillMaxWidth(),
-                minTouchTarget = 48.dp,
-            )
-
-            // mode-aware results, capped to the compact sheet body budget
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val compactHeight = maxHeight < 220.dp
             val maxResultsHeight =
                 minOf(300.dp, (LocalConfiguration.current.screenHeightDp * 0.38f).dp)
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = maxResultsHeight),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                items(results, key = { it.schema.id + ":" + (it.matchedModeId ?: "") }) { hit ->
-                    OperatorResultRow(
-                        hit = hit,
-                        onInsert = { onInsertOperator(hit.schema.id, hit.matchedModeId) },
-                    )
-                }
-                if (results.isEmpty()) {
-                    item {
-                        Column(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 16.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
+            val header: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // instant prefix/fuzzy search field + onFocusChanged
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .background(
+                                    LocalKinetixColors.current.surfaceChrome,
+                                    RoundedCornerShape(StudioShapeTokens.radiusMd),
+                                ).padding(horizontal = 10.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = StudioIcons.Search,
                                 contentDescription = null,
-                                tint = LocalKinetixColors.current.inkMuted,
-                                modifier = Modifier.size(20.dp),
+                                tint = LocalKinetixColors.current.inkSecondary,
+                                modifier = Modifier.size(18.dp),
                             )
-                            Text(
-                                text =
-                                    if (query.isBlank()) {
-                                        "Search effects, color, audio and 3D operators"
-                                    } else {
-                                        "No operators match \"$query\""
-                                    },
-                                color = LocalKinetixColors.current.inkMuted,
-                                fontSize = 12.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Spacer(Modifier.width(8.dp))
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (query.isEmpty()) {
+                                    Text(
+                                        "Search operators…",
+                                        color = LocalKinetixColors.current.inkMuted,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = query,
+                                    onValueChange = { query = it },
+                                    singleLine = true,
+                                    textStyle =
+                                        TextStyle(
+                                            color = LocalKinetixColors.current.inkPrimary,
+                                            fontSize = 13.sp,
+                                        ),
+                                    cursorBrush = SolidColor(LocalKinetixColors.current.accentPrimary),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .semantics { contentDescription = "Operator search field" }
+                                            .onFocusChanged { focus ->
+                                                fieldFocused = focus.isFocused
+                                                emitActive()
+                                            },
+                                )
+                            }
                         }
                     }
+
+                    // horizontally scrollable category filter bar
+                    ObsidianSegmentedBar(
+                        items = filters.map { it.label },
+                        selectedIndex = selectedCategoryIndex,
+                        onSelect = { index -> categoryFilter = filters[index].category },
+                        modifier = Modifier.fillMaxWidth(),
+                        minTouchTarget = 48.dp,
+                    )
+                }
+            }
+            // mode-aware results, capped to the compact sheet body budget
+            val resultsList: @Composable (Modifier) -> Unit = { listModifier ->
+                LazyColumn(
+                    modifier = listModifier,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(results, key = { it.schema.id + ":" + (it.matchedModeId ?: "") }) { hit ->
+                        OperatorResultRow(
+                            hit = hit,
+                            onInsert = { onInsertOperator(hit.schema.id, hit.matchedModeId) },
+                        )
+                    }
+                    if (results.isEmpty()) {
+                        item {
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.Search,
+                                    contentDescription = null,
+                                    tint = LocalKinetixColors.current.inkMuted,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text =
+                                        if (query.isBlank()) {
+                                            "Search effects, color, audio and 3D operators"
+                                        } else {
+                                            "No operators match \"$query\""
+                                        },
+                                    color = LocalKinetixColors.current.inkMuted,
+                                    fontSize = 12.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            // Compact heights get one outer scroll plus a bounded results list so neither
+            // the header nor the results collapse; taller hosts keep a single LazyColumn.
+            if (compactHeight) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    header()
+                    resultsList(Modifier.fillMaxWidth().height(140.dp))
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    header()
+                    resultsList(
+                        Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = maxResultsHeight),
+                    )
                 }
             }
         }
@@ -277,6 +309,7 @@ fun OperatorDeepSearchSheet(
             modifier =
                 modifier
                     .fillMaxWidth()
+                    .then(if (!sheetHosted) Modifier.imePadding() else Modifier)
                     .background(LocalKinetixColors.current.surfaceChrome)
                     .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
