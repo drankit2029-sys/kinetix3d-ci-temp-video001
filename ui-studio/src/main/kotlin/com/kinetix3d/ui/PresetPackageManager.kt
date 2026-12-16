@@ -214,7 +214,7 @@ fun PresetPackageManager(
                     importError = null
                     onRequestImportBytes()
                 },
-                minTouchTarget = 44.dp,
+                minTouchTarget = 48.dp,
                 tint = LocalKinetixColors.current.accentPrimary,
             )
         }
@@ -262,7 +262,7 @@ private fun PresetRow(
     onApplyPreset: (PresetBundle) -> Unit,
     onExportPresetBytes: (PresetBundle, ByteArray) -> Unit,
 ) {
-    StudioCard(modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp)) {
+    StudioCard(modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -288,14 +288,14 @@ private fun PresetRow(
                 icon = StudioIcons.Check,
                 contentDescription = "Apply preset ${preset.name}",
                 onClick = { onApplyPreset(preset) },
-                minTouchTarget = 44.dp,
+                minTouchTarget = 48.dp,
                 tint = LocalKinetixColors.current.accentPrimary,
             )
             ObsidianIconButton(
                 icon = StudioIcons.ExportShare,
                 contentDescription = "Export preset ${preset.name}",
                 onClick = { onExportPresetBytes(preset, encodePresetBundle(preset)) },
-                minTouchTarget = 44.dp,
+                minTouchTarget = 48.dp,
                 tint = LocalKinetixColors.current.inkPrimary,
             )
         }
@@ -337,7 +337,7 @@ fun ObsidianErrorBanner(
                 icon = StudioIcons.Close,
                 contentDescription = "Dismiss error",
                 onClick = onDismiss,
-                minTouchTarget = 44.dp,
+                minTouchTarget = 48.dp,
                 tint = LocalKinetixColors.current.inkSecondary,
             )
         }

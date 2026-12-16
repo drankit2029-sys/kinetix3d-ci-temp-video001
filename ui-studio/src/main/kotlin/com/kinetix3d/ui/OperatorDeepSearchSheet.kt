@@ -299,7 +299,7 @@ fun OperatorDeepSearchSheet(
             show = visible,
             onDismiss = ::dismiss,
             title = title,
-            maxHeightFraction = 0.55f,
+            maxHeightFraction = if (LocalConfiguration.current.screenHeightDp < 480) 0.75f else 0.55f,
         ) {
             Box(modifier = modifier) { content() }
         }
