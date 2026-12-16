@@ -25,7 +25,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
@@ -33,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -88,7 +91,7 @@ fun PolygonPenOverlay(
     val hitRadiusPx = PEN_VERTEX_HIT_RADIUS.value * density
 
     val vertices = remember(seedKey, enabled) { mutableStateListOf<PenVertex>().apply { addAll(initialVertices) } }
-    var closed by remember(seedKey, enabled) { mutableStateOf(initialClosed) }
+    var closed by remember(seedKey, enabled) { mutableStateOf(if (initialVertices.size < 3) false else initialClosed) }
     var bezierHandles by remember { mutableStateOf(false) }
 
     // drag target: (vertexIndex, kind)
@@ -104,6 +107,7 @@ fun PolygonPenOverlay(
     val curBezierTop by rememberUpdatedState(bezierHandles)
     val curHitTop by rememberUpdatedState(hitRadiusPx)
     val curOnPointerTop by rememberUpdatedState(onPointerPositionChanged)
+    val curRect by rememberUpdatedState(compositionRect)
 
     fun emit() = currentOnContourChanged(vertices.toList(), closed)
 
@@ -117,39 +121,53 @@ fun PolygonPenOverlay(
                         // A new seed (clip switch / resize / undo) starts a clean gesture scope.
                         drag.index = -1
                         drag.kind = DragKind.NONE
+                        var activePointerId: PointerId? = null
                         try {
                             awaitPointerEventScope {
                                 while (true) {
                                     val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull() ?: continue
-                                    val pos = change.position
                                     when (event.type) {
                                         PointerEventType.Press -> {
-                                            change.consume()
-                                            curOnPointerTop(true, pos)
-                                            // hit-test vertices + handles (>= 28.dp)
-                                            val hit = hitTest(vertices, pos, curHitTop, curBezierTop)
-                                            drag.index = hit.first
-                                            drag.kind = hit.second
-                                            if (drag.index < 0) {
-                                                if (curBezierTop && vertices.isNotEmpty()) {
-                                                    // start a new bezier vertex at tap
+                                            if (activePointerId == null) {
+                                                val change = event.changes.firstOrNull { it.pressed } ?: continue
+                                                activePointerId = change.id
+                                                val pos = clampToCompositionRect(change.position, curRect)
+                                                change.consume()
+                                                curOnPointerTop(true, pos)
+                                                // hit-test vertices + handles (>= 28.dp)
+                                                val hit = hitTest(vertices, pos, curHitTop, curBezierTop)
+                                                drag.index = hit.first
+                                                drag.kind = hit.second
+                                                if (drag.index < 0) {
                                                     vertices.add(PenVertex(pos))
                                                     drag.index = vertices.lastIndex
-                                                    drag.kind = DragKind.OUT_HANDLE
-                                                } else {
-                                                    // drop corner
-                                                    vertices.add(PenVertex(pos))
-                                                    drag.index = vertices.lastIndex
-                                                    drag.kind = DragKind.VERTEX
+                                                    drag.kind =
+                                                        if (curBezierTop && vertices.size > 1) {
+                                                            DragKind.OUT_HANDLE
+                                                        } else {
+                                                            DragKind.VERTEX
+                                                        }
+                                                    emit()
                                                 }
-                                                emit()
                                             }
+                                            // Secondary fingers are swallowed so ancestors never see them.
+                                            for (c in event.changes) c.consume()
                                         }
 
                                         PointerEventType.Move -> {
-                                            if (!change.pressed) continue // hover never drives the loupe or edits
-                                            change.consume()
+                                            val activeId = activePointerId ?: continue
+                                            val active = event.changes.firstOrNull { it.id == activeId }
+                                            for (c in event.changes) if (c.id != activeId) c.consume()
+                                            if (active == null || !active.pressed) {
+                                                // gesture stolen/cancelled: drop the drag cleanly
+                                                activePointerId = null
+                                                drag.index = -1
+                                                drag.kind = DragKind.NONE
+                                                curOnPointerTop(false, Offset.Zero)
+                                                continue
+                                            }
+                                            active.consume()
+                                            val pos = clampToCompositionRect(active.position, curRect)
                                             curOnPointerTop(true, pos)
                                             val i = drag.index
                                             if (i in vertices.indices) {
@@ -166,11 +184,19 @@ fun PolygonPenOverlay(
                                             }
                                         }
 
-                                        PointerEventType.Release -> {
-                                            change.consume()
-                                            curOnPointerTop(false, Offset.Zero)
-                                            drag.index = -1
-                                            drag.kind = DragKind.NONE
+                                        PointerEventType.Release, PointerEventType.Exit -> {
+                                            val activeId = activePointerId ?: continue
+                                            for (c in event.changes) if (c.id != activeId) c.consume()
+                                            val active = event.changes.firstOrNull { it.id == activeId }
+                                            if (active == null || !active.pressed) {
+                                                active?.consume()
+                                                // Live preview only; committing stays on the Done pad.
+                                                emit()
+                                                drag.index = -1
+                                                drag.kind = DragKind.NONE
+                                                activePointerId = null
+                                                curOnPointerTop(false, Offset.Zero)
+                                            }
                                         }
 
                                         else -> {}
@@ -178,6 +204,7 @@ fun PolygonPenOverlay(
                                 }
                             }
                         } finally {
+                            activePointerId = null
                             drag.index = -1
                             drag.kind = DragKind.NONE
                             curOnPointerTop(false, Offset.Zero)
@@ -244,21 +271,25 @@ fun PolygonPenOverlay(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp),
             bezierHandles = bezierHandles,
             closed = closed,
+            closeEnabled = vertices.size >= 3,
             onDropCorner = {
-                // drop a corner at center-ish next slot
                 val cx = compositionRect?.center?.x ?: 200f
                 val cy = compositionRect?.center?.y ?: 200f
-                vertices.add(PenVertex(Offset(cx + vertices.size * 12f, cy)))
+                vertices.add(PenVertex(clampToCompositionRect(Offset(cx + vertices.size * 12f, cy), compositionRect)))
                 emit()
             },
             onToggleBezierHandles = { bezierHandles = !bezierHandles },
             onClosePath = {
-                closed = !closed
-                emit()
+                // Matches TimelineEditCoordinator.commitPolygonContour: a closed shape needs >= 3 vertices.
+                if (vertices.size >= 3) {
+                    closed = !closed
+                    emit()
+                }
             },
             onUndoVertex = {
                 if (vertices.isNotEmpty()) {
                     vertices.removeAt(vertices.lastIndex)
+                    if (vertices.size < 3) closed = false
                     emit()
                 }
             },
@@ -267,6 +298,24 @@ fun PolygonPenOverlay(
             },
         )
     }
+}
+
+/**
+ * Clamps [pos] into [rect] when it is finite and non-empty; non-finite input collapses to the
+ * rect center (or [Offset.Zero]), so inverted/zero/NaN rects never emit NaN gesture positions.
+ */
+internal fun clampToCompositionRect(
+    pos: Offset,
+    rect: Rect?,
+): Offset {
+    val bounded =
+        rect?.takeIf {
+            it.width > 0f && it.height > 0f && it.left.isFinite() && it.right.isFinite() &&
+                it.top.isFinite() && it.bottom.isFinite()
+        }
+    if (!pos.x.isFinite() || !pos.y.isFinite()) return bounded?.center ?: Offset.Zero
+    if (bounded == null) return pos
+    return Offset(pos.x.coerceIn(bounded.left, bounded.right), pos.y.coerceIn(bounded.top, bounded.bottom))
 }
 
 private enum class DragKind { NONE, VERTEX, IN_HANDLE, OUT_HANDLE }
@@ -311,6 +360,7 @@ private fun BoxScope.PenActionPads(
     modifier: Modifier = Modifier,
     bezierHandles: Boolean,
     closed: Boolean,
+    closeEnabled: Boolean = true,
     onDropCorner: () -> Unit,
     onToggleBezierHandles: () -> Unit,
     onClosePath: () -> Unit,
@@ -335,7 +385,13 @@ private fun BoxScope.PenActionPads(
             active = bezierHandles,
             onClick = onToggleBezierHandles,
         )
-        PenActionPad(label = "Close", icon = PenIcons.ClosePath, active = closed, onClick = onClosePath)
+        PenActionPad(
+            label = "Close",
+            icon = PenIcons.ClosePath,
+            active = closed,
+            enabled = closeEnabled,
+            onClick = onClosePath,
+        )
         PenActionPad(label = "Undo", icon = StudioIcons.Undo, onClick = onUndoVertex)
         // Done with explicit Pen Done semantics
         Row(
@@ -366,16 +422,18 @@ private fun PenActionPad(
     label: String,
     icon: ImageVector,
     active: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
         modifier =
             Modifier
                 .defaultMinSize(minWidth = PEN_ACTION_PAD_MIN_TOUCH_TARGET, minHeight = PEN_ACTION_PAD_MIN_TOUCH_TARGET)
+                .alpha(if (enabled) 1f else 0.38f)
                 .background(
                     if (active) LocalKinetixColors.current.surfaceElevated else Color.Transparent,
                     RoundedCornerShape(StudioShapeTokens.radiusSm),
-                ).clickable(role = Role.Button, onClick = onClick)
+                ).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),

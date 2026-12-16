@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -103,6 +104,9 @@ internal fun TimelineClipCanvas(
     visibleStartUs: Long = 0L,
     visibleEndUs: Long = Long.MAX_VALUE,
     filmstripTileCountProvider: (String) -> Int = { 0 },
+    filmstripRevisionProvider: () -> Int = { 0 },
+    filmstripBucketCount: Int = 6,
+    filmstripTileProvider: (clipId: String, bucketIndex: Int) -> ImageBitmap? = { _, _ -> null },
     liveZoomFactorProvider: () -> Float = { 1f },
     liveZoomPivotOffsetPxProvider: () -> Float = { 0f },
     trimGripEnabledProvider: (Float) -> Boolean = { it >= 56f },
@@ -180,6 +184,40 @@ internal fun TimelineClipCanvas(
                     }
                 }
         }
+
+    fun DrawScope.drawClipFilmstrip(
+        clipId: String,
+        bounds: Rect,
+        clipAlpha: Float,
+    ) {
+        @Suppress("UNUSED_VARIABLE")
+        val revision = filmstripRevisionProvider()
+        val size = IntSize(bounds.width.roundToInt().coerceAtLeast(1), bounds.height.roundToInt().coerceAtLeast(1))
+        val tiles = filmstripTileCountProvider(clipId)
+        val draws =
+            if (tiles > 0 && filmstripBucketCount > 0 && bounds.width > 0f && bounds.height > 0f) {
+                planFilmstripTiles(size.width, filmstripBucketCount) { filmstripTileProvider(clipId, it) }
+            } else {
+                emptyList()
+            }
+        draws.forEach { (span, tile) ->
+            drawImage(
+                tile,
+                dstOffset = IntOffset(bounds.left.roundToInt() + span.first, bounds.top.roundToInt()),
+                dstSize = IntSize(span.count(), size.height),
+                alpha = clipAlpha,
+            )
+        }
+        val thumbnail = thumbnails[clipId]
+        if (draws.isEmpty() && thumbnail != null) {
+            drawImage(
+                thumbnail,
+                dstOffset = IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()),
+                dstSize = size,
+            )
+        }
+    }
+
     Box(modifier = modifier) {
     Canvas(
         modifier =
@@ -349,14 +387,7 @@ internal fun TimelineClipCanvas(
                     }
                 clipPath(roundedPath) {
                     drawRect(clip.color.copy(alpha = clipAlpha))
-                    val decodedTiles = filmstripTileCountProvider(clip.id)
-                    val thumbnail = thumbnails[clip.id]
-                    if (decodedTiles == 0 && thumbnail != null) {
-                        val w = clipWidth.roundToInt().coerceAtLeast(1)
-                        val h = clipHeight.roundToInt().coerceAtLeast(1)
-                        val dstOffset = IntOffset(left.roundToInt(), clipTop.roundToInt())
-                        drawImage(thumbnail, dstOffset = dstOffset, dstSize = IntSize(w, h))
-                    }
+                    drawClipFilmstrip(clip.id, Rect(left, clipTop, right, clipTop + clipHeight), clipAlpha)
                     if (!clip.isVideo) {
                         waveforms[clip.id]?.let { samples ->
                             drawWaveform(
@@ -512,6 +543,22 @@ private fun EmptyImportCta(onImportMedia: () -> Unit) {
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/** Bucket spans with a surviving tile; ALL buckets are iterated, empty means thumbnail fallback. */
+internal fun planFilmstripTiles(
+    w: Int,
+    n: Int,
+    t: (Int) -> ImageBitmap?,
+): List<Pair<IntRange, ImageBitmap>> {
+    if (w <= 0 || n <= 0) return emptyList()
+    return (0 until n).mapNotNull { b ->
+        val x0 = ((w.toLong() * b) / n).toInt()
+        val x1 = ((w.toLong() * (b + 1)) / n).toInt()
+        val tile = t(b) ?: return@mapNotNull null
+        if (x1 <= x0) return@mapNotNull null
+        (x0 until x1) to tile
     }
 }
 
