@@ -13,6 +13,7 @@ import com.kinetix3d.model.CompSettings
 import com.kinetix3d.model.CompositionGraph
 import com.kinetix3d.model.MediaAssetDescriptor
 import com.kinetix3d.model.NodeGraph
+import com.kinetix3d.model.ProjectEditor
 import com.kinetix3d.model.ProjectState
 import com.kinetix3d.model.TextClipPayload
 import com.kinetix3d.model.TextSource
@@ -20,7 +21,6 @@ import com.kinetix3d.model.TrackNode
 import com.kinetix3d.model.TrackType
 import com.kinetix3d.model.VideoClipPayload
 import com.kinetix3d.render.demoClipGraph
-import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 
@@ -139,15 +139,6 @@ fun ProjectState.trimClip(
     com.kinetix3d.model.ProjectEditor
         .trimClip(this, clipId, newInUs, newOutUs)
 
-/**
- * TASK-022 TRK-01 NLE partition insert, mirrored locally until WS-A's
- * `ProjectEditor.insertTrackOrdered` lands with the WS-A merge: VIDEO tracks
- * stack upward at index 0 (V3, V2, V1), AUDIO tracks append at the tail
- * (A1, A2, A3). TODO(integration): replace with ProjectEditor.insertTrackOrdered.
- */
-private fun PersistentList<TrackNode>.insertTrackNleOrdered(track: TrackNode): PersistentList<TrackNode> =
-    if (track.type == TrackType.AUDIO) add(track) else add(0, track)
-
 private const val MIN_IMAGE_CLIP_US = 3_000_000L
 private const val MIN_BOUND_CLIP_US = 1_000_000L
 
@@ -170,7 +161,7 @@ internal fun rebindV1ClipForAsset(
     val v1TrackId = v1Track?.trackId ?: "V1"
     val tracks =
         if (v1Track == null) {
-            composition.tracks.insertTrackNleOrdered(TrackNode(v1TrackId, TrackType.VIDEO))
+            ProjectEditor.insertTrackOrdered(composition.tracks, TrackNode(v1TrackId, TrackType.VIDEO))
         } else {
             composition.tracks
         }
@@ -261,7 +252,7 @@ internal fun appendV1ClipForAsset(
         if (hasV1) {
             state
         } else {
-            val tracks = composition.tracks.insertTrackNleOrdered(TrackNode("V1", TrackType.VIDEO))
+            val tracks = ProjectEditor.insertTrackOrdered(composition.tracks, TrackNode("V1", TrackType.VIDEO))
             state.copy(
                 compositions = state.compositions.putting(composition.compositionId, composition.copy(tracks = tracks)),
             )
@@ -315,7 +306,7 @@ internal fun appendClipNonOverlappingForAsset(
         if (hasA1) {
             state
         } else {
-            val tracks = composition.tracks.insertTrackNleOrdered(TrackNode("A1", TrackType.AUDIO))
+            val tracks = ProjectEditor.insertTrackOrdered(composition.tracks, TrackNode("A1", TrackType.AUDIO))
             state.copy(
                 compositions =
                     state.compositions.putting(
