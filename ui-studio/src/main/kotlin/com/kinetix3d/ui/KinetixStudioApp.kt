@@ -459,7 +459,9 @@ fun KinetixStudioApp(
         }
     }
     val onExportWithFlush: (ExportRequest) -> Unit = { request ->
-        if (isFlushingExport.compareAndSet(false, true)) {
+        // TASK-026 §3.4: never latch the flush guard while a run is already active (or it would
+        // deadlock at true forever); the finally below always releases it.
+        if (exportStateFlow.value !is ExportState.Running && isFlushingExport.compareAndSet(false, true)) {
             scope.launch {
                 try {
                     onFlushBeforeExport()
@@ -970,7 +972,9 @@ fun KinetixStudioApp(
     }
     LaunchedEffect(deviceProfile) {
         val profile = deviceProfile ?: return@LaunchedEffect
-        if (exportWidth >= 3840 && !profile.supportsEncode(VideoMime.H264, 3840, 2160)) {
+        if (maxOf(exportWidth, export.exportHeightState.intValue) >= 3840 &&
+            !profile.supportsEncode(VideoMime.H264, 3840, 2160)
+        ) {
             export.clampTo1080p()
         }
     }

@@ -214,6 +214,7 @@ internal fun TimelineClipCanvas(
                 thumbnail,
                 dstOffset = IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()),
                 dstSize = size,
+                alpha = clipAlpha,
             )
         }
     }

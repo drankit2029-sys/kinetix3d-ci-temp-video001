@@ -117,6 +117,10 @@ class MediaImportCoordinator(
     private val proxyWorkerSourcePathState = mutableStateOf<String?>(null)
     private var batchProxyJob: Job? = null
     private var singleImportJob: Job? = null
+
+    /** TASK-026 §3.5: test-visible ownership probes (never null after completion). */
+    internal val hasActiveBatchProxyJob: Boolean get() = batchProxyJob != null
+    internal val hasActiveSingleImportJob: Boolean get() = singleImportJob != null
     private val cancelledBrokenPaths = mutableSetOf<String>()
 
     /** TASK-012C: bounded frame-decode concurrency (2) so filmstrip extraction never starves proxies. */
@@ -1104,7 +1108,8 @@ class MediaImportCoordinator(
         cancelActiveProxyAndJobs(clearBrokenHistory = true)
         // LAZY binding: an eager dispatcher's finally block can never clear the field
         // before singleImportJob is assigned.
-        val job =
+        lateinit var job: Job
+        job =
             scope.launch(start = CoroutineStart.LAZY) {
                 // TASK-008E P0-1: end-to-end guard so no import vector can crash the app.
                 try {
@@ -1150,10 +1155,12 @@ class MediaImportCoordinator(
                     Log.w("KinetixImport", "import failed", t)
                     importStatusState.value = "Import failed: ${t.message ?: "unsupported media"}"
                     mediaErrorState.value = t.message ?: "Unsupported media"
+                } finally {
+                    if (singleImportJob === job) singleImportJob = null
                 }
             }
         singleImportJob = job
-        job.start()
+        if (!job.start() && singleImportJob === job) singleImportJob = null
         return job
     }
 
@@ -1185,113 +1192,118 @@ class MediaImportCoordinator(
     ) {
         if (uris.isEmpty()) return
         cancelActiveProxyAndJobs(clearBrokenHistory = true)
-        val job =
+        lateinit var job: Job
+        job =
             scope.launch(start = CoroutineStart.LAZY) {
-                val imported = mutableListOf<MediaAssetDescriptor>()
-                val probes = mutableListOf<ProbedAssetResult>()
-                var failedCount = 0
-                for (uri in uris) {
-                    var destination: File? = null
-                    try {
-                        val asset =
-                            withContext(Dispatchers.IO) {
-                                val mime = context.contentResolver.getType(uri).orEmpty()
-                                val displayName =
-                                    context.contentResolver
-                                        .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                                        ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-                                        ?.takeIf { it.isNotBlank() }
-                                val extension = resolveImportExtension(displayName, mime)
-                                val dir = resolveWritableDir(context)
-                                val requiredBytes = queryOpenableSize(uri)
-                                if (requiredBytes > 0L &&
-                                    requiredBytes + IMPORT_FREE_SPACE_HEADROOM_BYTES > dir.usableSpace
-                                ) {
-                                    throw IOException("Not enough free storage to import video")
+                try {
+                    val imported = mutableListOf<MediaAssetDescriptor>()
+                    val probes = mutableListOf<ProbedAssetResult>()
+                    var failedCount = 0
+                    for (uri in uris) {
+                        var destination: File? = null
+                        try {
+                            val asset =
+                                withContext(Dispatchers.IO) {
+                                    val mime = context.contentResolver.getType(uri).orEmpty()
+                                    val displayName =
+                                        context.contentResolver
+                                            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                                            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                                            ?.takeIf { it.isNotBlank() }
+                                    val extension = resolveImportExtension(displayName, mime)
+                                    val dir = resolveWritableDir(context)
+                                    val requiredBytes = queryOpenableSize(uri)
+                                    if (requiredBytes > 0L &&
+                                        requiredBytes + IMPORT_FREE_SPACE_HEADROOM_BYTES > dir.usableSpace
+                                    ) {
+                                        throw IOException("Not enough free storage to import video")
+                                    }
+                                    val dest =
+                                        File(
+                                            dir,
+                                            "kinetix-import-${System.currentTimeMillis()}-" +
+                                                "${importSeq.incrementAndGet()}.$extension",
+                                        )
+                                    destination = dest
+                                    context.contentResolver.openInputStream(uri)?.use { input ->
+                                        dest.outputStream().use { output -> input.copyTo(output) }
+                                    } ?: error("Unable to open the selected file")
+                                    val probe = describeFile(dest, displayName ?: dest.name, mime)
+                                    probes.add(probe)
+                                    probe.asset
                                 }
-                                val dest =
-                                    File(
-                                        dir,
-                                        "kinetix-import-${System.currentTimeMillis()}-" +
-                                            "${importSeq.incrementAndGet()}.$extension",
-                                    )
-                                destination = dest
-                                context.contentResolver.openInputStream(uri)?.use { input ->
-                                    dest.outputStream().use { output -> input.copyTo(output) }
-                                } ?: error("Unable to open the selected file")
-                                val probe = describeFile(dest, displayName ?: dest.name, mime)
-                                probes.add(probe)
-                                probe.asset
-                            }
-                        imported.add(asset)
-                    } catch (ce: CancellationException) {
-                        destination?.delete()
-                        throw ce
-                    } catch (t: Throwable) {
-                        destination?.delete()
-                        failedCount++
-                        Log.w("KinetixImport", "batch import item failed uri=$uri", t)
+                            imported.add(asset)
+                        } catch (ce: CancellationException) {
+                            destination?.delete()
+                            throw ce
+                        } catch (t: Throwable) {
+                            destination?.delete()
+                            failedCount++
+                            Log.w("KinetixImport", "batch import item failed uri=$uri", t)
+                        }
                     }
-                }
-                if (imported.isEmpty()) {
-                    importStatusState.value = "Import failed"
-                    return@launch
-                }
-                if (!appendToTimeline) {
-                    var pooled = projectStateProvider()
-                    for (asset in imported) {
-                        pooled = pooled.copy(mediaPool = pooled.mediaPool.putting(asset.assetId, asset))
+                    if (imported.isEmpty()) {
+                        importStatusState.value = "Import failed"
+                        return@launch
                     }
-                    applyEdit(pooled)
-                    probes.firstOrNull { it.asset.kind == AssetKind.VIDEO }?.let { applyProbeState(it) }
-                    // Selected last so the mediaPool upserts and the V1 rebind land in ONE persistSnapshot.
-                    selectAssetForPreview(imported.first(), persistToPrefs = true, persistToStore = true)
-                    importStatusState.value = "imported"
-                } else {
-                    probes.lastOrNull()?.let { applyProbeState(it) }
-                    var updated = projectStateProvider()
-                    for (asset in imported) {
-                        updated =
-                            com.kinetix3d.ui
-                                .appendClipNonOverlappingForAsset(updated, asset)
-                                .first
-                    }
-                    applyEdit(updated)
-                    persistSnapshot(updated, "assets appended")
-                    val previewAsset = imported.lastOrNull { it.kind != AssetKind.AUDIO }
-                    if (previewAsset != null) {
-                        activeMediaPathState.value = previewAsset.uri
-                        saveSourcePath(previewAsset.uri)
-                    }
-                    importStatusState.value = "imported"
-                    val lastAsset = imported.last()
-                    Log.d(
-                        "KinetixProxy",
-                        "import kind=${lastAsset.kind} mode=append batchImported=${imported.size} " +
-                            "batchFailed=$failedCount batchSize=${uris.size} " +
-                            "clipCount=${updated.activeComposition().clips.size}",
-                    )
-                }
-                // Sequential proxy generation for every imported video in both import modes.
-                val videoProbes = probes.filter { it.asset.kind == AssetKind.VIDEO }
-                for (videoProbe in videoProbes) {
-                    if (!isActive) break
-                    if (videoProbe.asset.uri in cancelledBrokenPaths) continue
-                    var workerCancelled = false
-                    val worker =
-                        startProxyPipeline(
-                            videoProbe.asset,
-                            persistOnComplete = true,
-                            probe = videoProbe,
-                            onBatchCancel = { workerCancelled = true },
+                    if (!appendToTimeline) {
+                        var pooled = projectStateProvider()
+                        for (asset in imported) {
+                            pooled = pooled.copy(mediaPool = pooled.mediaPool.putting(asset.assetId, asset))
+                        }
+                        applyEdit(pooled)
+                        probes.firstOrNull { it.asset.kind == AssetKind.VIDEO }?.let { applyProbeState(it) }
+                        // Selected last so the mediaPool upserts and the V1 rebind land in ONE persistSnapshot.
+                        selectAssetForPreview(imported.first(), persistToPrefs = true, persistToStore = true)
+                        importStatusState.value = "imported"
+                    } else {
+                        probes.lastOrNull()?.let { applyProbeState(it) }
+                        var updated = projectStateProvider()
+                        for (asset in imported) {
+                            updated =
+                                com.kinetix3d.ui
+                                    .appendClipNonOverlappingForAsset(updated, asset)
+                                    .first
+                        }
+                        applyEdit(updated)
+                        persistSnapshot(updated, "assets appended")
+                        val previewAsset = imported.lastOrNull { it.kind != AssetKind.AUDIO }
+                        if (previewAsset != null) {
+                            activeMediaPathState.value = previewAsset.uri
+                            saveSourcePath(previewAsset.uri)
+                        }
+                        importStatusState.value = "imported"
+                        val lastAsset = imported.last()
+                        Log.d(
+                            "KinetixProxy",
+                            "import kind=${lastAsset.kind} mode=append batchImported=${imported.size} " +
+                                "batchFailed=$failedCount batchSize=${uris.size} " +
+                                "clipCount=${updated.activeComposition().clips.size}",
                         )
-                    worker?.await()
-                    if (!isActive) break
-                    if (workerCancelled && videoProbe.asset.uri !in cancelledBrokenPaths) break
+                    }
+                    // Sequential proxy generation for every imported video in both import modes.
+                    val videoProbes = probes.filter { it.asset.kind == AssetKind.VIDEO }
+                    for (videoProbe in videoProbes) {
+                        if (!isActive) break
+                        if (videoProbe.asset.uri in cancelledBrokenPaths) continue
+                        var workerCancelled = false
+                        val worker =
+                            startProxyPipeline(
+                                videoProbe.asset,
+                                persistOnComplete = true,
+                                probe = videoProbe,
+                                onBatchCancel = { workerCancelled = true },
+                            )
+                        worker?.await()
+                        if (!isActive) break
+                        if (workerCancelled && videoProbe.asset.uri !in cancelledBrokenPaths) break
+                    }
+                } finally {
+                    if (batchProxyJob === job) batchProxyJob = null
                 }
             }
         batchProxyJob = job
-        job.start()
+        if (!job.start() && batchProxyJob === job) batchProxyJob = null
     }
 
     /** Reads the SAF OpenableColumns.SIZE (or -1 when unavailable). */

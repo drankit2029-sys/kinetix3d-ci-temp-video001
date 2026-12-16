@@ -17,10 +17,14 @@ import com.kinetix3d.platform.project.LoadResult
 import com.kinetix3d.platform.project.ProjectStore
 import com.kinetix3d.ui.ExportFormat
 import com.kinetix3d.ui.ExportRequest
+import com.kinetix3d.ui.isAudioOnly
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 @Stable
 class ExportCoordinator {
@@ -42,6 +46,10 @@ class ExportCoordinator {
     var onOpenExport: (String) -> Unit = {}
     var onShareExport: (String) -> Unit = {}
 
+    // TASK-026 §3.2: serializes snapshot writes and makes every run's filename unique.
+    private val snapshotMutex = Mutex()
+    private val snapshotSeq = AtomicLong(0L)
+
     /** Assemble the canonical export request (keeps call sites consistent). */
     fun buildExportRequest(
         sourcePath: String,
@@ -56,21 +64,23 @@ class ExportCoordinator {
         bitRate: Int = exportBitRateState.intValue,
         format: ExportFormat = ExportFormat.MP4_H264,
         projectId: String? = null,
-    ): ExportRequest =
-        ExportRequest(
+    ): ExportRequest {
+        val audioOnly = format.isAudioOnly
+        return ExportRequest(
             sourcePath = sourcePath,
             startUs = startUs,
             durationUs = durationUs.coerceAtLeast(1L),
-            width = width,
-            height = height,
-            fps = fps,
+            width = if (audioOnly) 0 else (width.coerceAtLeast(2) / 2) * 2,
+            height = if (audioOnly) 0 else (height.coerceAtLeast(2) / 2) * 2,
+            fps = if (fps.isFinite() && fps > 0.0) fps.coerceIn(1.0, 240.0) else 30.0,
             effects = effects,
             overlayPath = overlayPath,
             overlayPtsOffsetUs = overlayPtsOffsetUs,
-            bitRate = bitRate,
+            bitRate = bitRate.coerceAtLeast(100_000),
             format = format,
             projectId = projectId,
         )
+    }
 
     /**
      * Flush a binary ProtoBuf project snapshot (ProjectFileCodec.encode) to
@@ -84,22 +94,27 @@ class ExportCoordinator {
         val state = snapshotProjectProvider?.invoke() ?: return request
         val safeProjectId = state.projectId.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "project" }
         return withContext(Dispatchers.IO) {
-            val tmpFile = File(context.cacheDir, "export_snapshot_$safeProjectId.kproj.bin.tmp")
-            val snapshotFile = File(context.cacheDir, "export_snapshot_$safeProjectId.kproj.bin")
-            try {
-                tmpFile.writeBytes(ProjectFileCodec.encode(state))
-                if (snapshotFile.isFile) snapshotFile.delete()
-                if (!tmpFile.renameTo(snapshotFile)) {
-                    tmpFile.copyTo(snapshotFile, overwrite = true)
-                    tmpFile.delete()
+            snapshotMutex.withLock {
+                // TASK-026 §3.2: unique per-run name so overlapping exports never delete or
+                // overwrite the snapshot another run is still decoding.
+                val uniqueName =
+                    "export_snapshot_${safeProjectId}_${System.currentTimeMillis()}_${snapshotSeq.incrementAndGet()}"
+                val tmpFile = File(context.cacheDir, "$uniqueName.kproj.bin.tmp")
+                val snapshotFile = File(context.cacheDir, "$uniqueName.kproj.bin")
+                try {
+                    tmpFile.writeBytes(ProjectFileCodec.encode(state))
+                    if (!tmpFile.renameTo(snapshotFile)) {
+                        tmpFile.copyTo(snapshotFile, overwrite = true)
+                        tmpFile.delete()
+                    }
+                    request.copy(projectSnapshotPath = snapshotFile.absolutePath)
+                } catch (ce: CancellationException) {
+                    if (tmpFile.exists()) tmpFile.delete()
+                    throw ce
+                } catch (t: Throwable) {
+                    if (tmpFile.exists()) tmpFile.delete()
+                    request
                 }
-                request.copy(projectSnapshotPath = snapshotFile.absolutePath)
-            } catch (ce: CancellationException) {
-                if (tmpFile.exists()) tmpFile.delete()
-                throw ce
-            } catch (t: Throwable) {
-                if (tmpFile.exists()) tmpFile.delete()
-                request
             }
         }
     }
@@ -110,10 +125,22 @@ class ExportCoordinator {
         withContext(Dispatchers.Main) { onExport(snappedRequest) }
     }
 
-    /** Safe 4K fallback when the device cannot encode it. */
+    /** Safe 1080p fallback when the device cannot encode 4K, preserving the project aspect ratio. */
     fun clampTo1080p() {
-        exportWidthState.intValue = 1920
-        exportHeightState.intValue = 1080
+        val w = exportWidthState.intValue
+        val h = exportHeightState.intValue
+        if (w <= 0 || h <= 0) {
+            exportWidthState.intValue = 1920
+            exportHeightState.intValue = 1080
+            return
+        }
+        val portrait = h > w
+        val maxW = if (portrait) 1080 else 1920
+        val maxH = if (portrait) 1920 else 1080
+        // Never upscale; fit inside the capped box and round down to even integers.
+        val scale = minOf(1.0, maxW.toDouble() / w, maxH.toDouble() / h)
+        exportWidthState.intValue = ((w * scale).toInt() and 1.inv()).coerceAtLeast(2)
+        exportHeightState.intValue = ((h * scale).toInt() and 1.inv()).coerceAtLeast(2)
     }
 
     /**

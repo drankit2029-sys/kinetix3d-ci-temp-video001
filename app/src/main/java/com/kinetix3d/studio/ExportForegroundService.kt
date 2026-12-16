@@ -238,12 +238,13 @@ class ExportForegroundService : Service() {
         priorJob?.cancel()
         job =
             scope.launch {
-                // Serialize overlap: the prior run fully unwinds (preemption end,
-                // state writes gated by generation) before this one begins.
-                priorJob?.cancelAndJoin()
                 val kinetix = application as? KinetixApplication
                 var outputRef: File? = null
+                var preemptionBegun = false
                 try {
+                    // Serialize overlap inside try/finally: the prior run fully unwinds
+                    // before this one begins, and a mid-join cancel still runs cleanup.
+                    priorJob?.cancelAndJoin()
                     android.util.Log.d(
                         "KinetixExport",
                         "started format=${request.format} durationUs=${request.durationUs}",
@@ -252,6 +253,7 @@ class ExportForegroundService : Service() {
                         HardwareCapabilityProfiler(this@ExportForegroundService).loadCachedProfile()
                             ?: DeviceCapabilityProfile.tier2Default()
                     kinetix?.proxyPreemptionController?.beginExportPreemption()
+                    preemptionBegun = true
                     val snapshotProject = decodeSnapshotProject(request)
                     val project = snapshotProject ?: loadProjectState(request.projectId)
                     val effectiveProjectId = request.projectId ?: project?.projectId
@@ -381,15 +383,20 @@ class ExportForegroundService : Service() {
                         }
                     } else {
                         android.util.Log.e("KinetixExport", "export failed", throwable)
-                        mutableState.value = ExportState.Failure(throwable.message ?: "Export failed")
-                        updateNotification(0f, "Export failed")
+                        // A failing stale run never overwrites a newer active export.
+                        if (exportRunGate.isCurrent(generation)) {
+                            mutableState.value = ExportState.Failure(throwable.message ?: "Export failed")
+                            updateNotification(0f, "Export failed")
+                        }
                     }
                 } finally {
                     // Zero-leak cleanup on success/cancel/timeout/failure (TASK-P0D §3.1).
                     outputRef?.let { runCatching { it.delete() } }
-                    request.projectSnapshotPath?.let { runCatching { File(it).delete() } }
+                    deleteSnapshotSafely(request.projectSnapshotPath, cacheDir)
                     withContext(NonCancellable) {
-                        runCatching { kinetix?.proxyPreemptionController?.endExportPreemption() }
+                        if (preemptionBegun) {
+                            runCatching { kinetix?.proxyPreemptionController?.endExportPreemption() }
+                        }
                         if (exportRunGate.isCurrent(generation)) {
                             stopForeground(STOP_FOREGROUND_REMOVE)
                             stopSelf(exportRunGate.latestStartId)
@@ -1097,6 +1104,23 @@ internal fun computeWavProgress(
     val totalFrames = durationUs / 1_000_000.0 * 48_000.0
     if (totalFrames <= 0.0) return 0f
     return (writtenFrames / totalFrames.toFloat()).coerceIn(0f, 0.99f)
+}
+
+/**
+ * Deletes a per-run project snapshot only when it is an export snapshot file
+ * inside [cacheDir] (blocks `..` traversal). Never throws; true only when deleted.
+ */
+internal fun deleteSnapshotSafely(
+    path: String?,
+    cacheDir: File,
+): Boolean {
+    if (path.isNullOrBlank()) return false
+    return runCatching {
+        val file = File(path)
+        if (!file.isFile || !file.name.startsWith("export_snapshot_")) return@runCatching false
+        if (!file.canonicalFile.toPath().startsWith(cacheDir.canonicalFile.toPath())) return@runCatching false
+        file.delete()
+    }.getOrDefault(false)
 }
 
 /**
