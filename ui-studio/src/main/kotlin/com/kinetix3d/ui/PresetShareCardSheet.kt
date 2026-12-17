@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -280,11 +281,11 @@ fun PresetShareCardSheet(
             ?.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
-    var selectedTab by remember(visible) { mutableIntStateOf(0) }
-    var title by remember(visible) { mutableStateOf("Untitled preset") }
-    var creatorHandle by remember(visible) { mutableStateOf("@kinetix_creator") }
-    var remixedFrom by remember(visible) { mutableStateOf("") }
-    var importInput by remember(visible) { mutableStateOf("") }
+    var selectedTab by rememberSaveable(visible) { mutableIntStateOf(0) }
+    var title by rememberSaveable(visible) { mutableStateOf("Untitled preset") }
+    var creatorHandle by rememberSaveable(visible) { mutableStateOf("@kinetix_creator") }
+    var remixedFrom by rememberSaveable(visible) { mutableStateOf("") }
+    var importInput by rememberSaveable(visible) { mutableStateOf("") }
 
     val encodeState =
         remember(title, creatorHandle, remixedFrom, graph, pluginRegistry, pluginRegistry.revision) {
@@ -303,7 +304,7 @@ fun PresetShareCardSheet(
         }
 
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
-    var pngError by remember(visible) { mutableStateOf<String?>(null) }
+    var pngError by rememberSaveable(visible) { mutableStateOf<String?>(null) }
     var isExportingPng by remember(visible) { mutableStateOf(false) }
     var activeExportJob by remember { mutableStateOf<Job?>(null) }
     DisposableEffect(visible) {

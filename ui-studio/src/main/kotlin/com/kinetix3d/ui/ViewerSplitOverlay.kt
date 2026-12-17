@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,13 +120,17 @@ fun BoxScope.ViewerSplitOverlay(
     bLabel: String = "B",
 ) {
     val density = LocalDensity.current
-    val fractionState = remember { mutableFloatStateOf(clampSplitFraction(initialFraction)) }
+    val fractionState = rememberSaveable { mutableFloatStateOf(clampSplitFraction(initialFraction)) }
+    var lastSyncedInitial by rememberSaveable { mutableFloatStateOf(clampSplitFraction(initialFraction)) }
     val onSplitFractionChangedState = rememberUpdatedState(onSplitFractionChanged)
     val handlePx = with(density) { SPLIT_HANDLE_SIZE.toPx() }
     var isDragging by remember { mutableStateOf(false) }
     LaunchedEffect(initialFraction) {
-        if (!isDragging) {
-            fractionState.floatValue = clampSplitFraction(initialFraction)
+        val clampedInitial = clampSplitFraction(initialFraction)
+        // Never clobber a restored/dragged fraction when initialFraction has not actually changed.
+        if (!isDragging && clampedInitial != lastSyncedInitial) {
+            fractionState.floatValue = clampedInitial
+            lastSyncedInitial = clampedInitial
         }
     }
 
@@ -133,6 +138,7 @@ fun BoxScope.ViewerSplitOverlay(
         modifier = modifier.matchParentSize(),
     ) {
         val widthPx = constraints.maxWidth.toFloat()
+        val currentWidthPx by rememberUpdatedState(widthPx)
 
         // wipe line — reads fraction inside draw only
         val wipeColors = LocalKinetixColors.current
@@ -171,17 +177,25 @@ fun BoxScope.ViewerSplitOverlay(
                         )
                     }.width(SPLIT_HANDLE_SIZE)
                     .fillMaxHeight()
-                    .pointerInput(widthPx) {
-                        detectDragGestures(
-                            onDragStart = { isDragging = true },
-                            onDragEnd = { isDragging = false },
-                            onDragCancel = { isDragging = false },
-                        ) { change, dragAmount ->
-                            change.consume()
-                            val current = fractionState.value
-                            val next = computeSplitFraction(current * widthPx + dragAmount.x, widthPx)
-                            fractionState.value = next
-                            onSplitFractionChangedState.value(next) // imperative; no parent recomposition forced
+                    .pointerInput(Unit) {
+                        // Keyed on Unit so a width resize never restarts (and leaks) the gesture;
+                        // the current width is read through rememberUpdatedState instead.
+                        try {
+                            detectDragGestures(
+                                onDragStart = { isDragging = true },
+                                onDragEnd = { isDragging = false },
+                                onDragCancel = { isDragging = false },
+                            ) { change, dragAmount ->
+                                change.consume()
+                                val w = currentWidthPx
+                                val current = fractionState.value
+                                val next = computeSplitFraction(current * w + dragAmount.x, w)
+                                fractionState.value = next
+                                onSplitFractionChangedState.value(next) // imperative; no parent recomposition forced
+                            }
+                        } finally {
+                            // A cancelled pointerInput coroutine must never leave isDragging stuck true.
+                            isDragging = false
                         }
                     },
             contentAlignment = Alignment.Center,

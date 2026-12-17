@@ -97,7 +97,10 @@ internal fun contrastInkFor(
 internal fun formatInspectorValue(
     value: Float,
     isInt: Boolean,
-): String = if (isInt) "${value.roundToInt()}" else String.format(Locale.US, "%.2f", value)
+): String {
+    val safe = if (value.isFinite()) value else 0f
+    return if (isInt) "${safe.roundToInt()}" else String.format(Locale.US, "%.2f", safe)
+}
 
 /** Clamps and (for integer params) quantizes a raw slider value into `min..max`. */
 internal fun normalizeSliderValue(
@@ -106,9 +109,12 @@ internal fun normalizeSliderValue(
     min: Float,
     max: Float,
 ): Float {
-    val lo = minOf(min, max)
-    val hi = maxOf(min, max)
-    val quantized = if (isInt) raw.roundToInt().toFloat() else raw
+    val safeMin = if (min.isFinite()) min else 0f
+    val safeMax = if (max.isFinite()) max else safeMin
+    val lo = minOf(safeMin, safeMax)
+    val hi = maxOf(safeMin, safeMax)
+    val safeRaw = if (raw.isFinite()) raw else lo
+    val quantized = if (isInt) safeRaw.roundToInt().toFloat() else safeRaw
     return quantized.coerceIn(lo, hi)
 }
 
@@ -158,7 +164,11 @@ internal fun InspectorParamSlider(
     keyframeSlot: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalKinetixColors.current
-    var draft by remember(pointerKey) { mutableFloatStateOf(currentValue) }
+    val safeMin = if (min.isFinite()) min else 0f
+    val safeMax = if (max.isFinite()) max else safeMin
+    val lo = minOf(safeMin, safeMax)
+    val hi = maxOf(safeMin, safeMax)
+    var draft by remember(pointerKey) { mutableFloatStateOf(normalizeSliderValue(currentValue, isInt, min, max)) }
     var dragging by remember(pointerKey) { mutableStateOf(false) }
     LaunchedEffect(currentValue, min, max) {
         if (!dragging) draft = normalizeSliderValue(currentValue, isInt, min, max)
@@ -169,7 +179,9 @@ internal fun InspectorParamSlider(
     val liveCancel by rememberUpdatedState(onCancel)
     val liveActiveChange by rememberUpdatedState(onTextInputOrModalActiveChange)
     val displayText = inspectorSliderReadout(dragging, draft, valueText, formatValue)
-    val displayReset = showReset || (defaultValue != null && abs(currentValue - defaultValue) > 1e-4f)
+    val safeDefault = defaultValue?.takeIf { it.isFinite() }?.coerceIn(lo, hi)
+    val displayReset =
+        showReset || (safeDefault != null && currentValue.isFinite() && abs(currentValue - safeDefault) > 1e-4f)
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -178,10 +190,10 @@ internal fun InspectorParamSlider(
         StudioCapsuleSlider(
             label = label,
             value = draft,
-            valueRange = min..max,
+            valueRange = lo..hi,
             formattedValue = displayText,
             enabled = enabled,
-            defaultValue = defaultValue,
+            defaultValue = safeDefault,
             onValueChange = { raw ->
                 dragging = true
                 val normalized = normalizeSliderValue(raw, isInt, min, max)
