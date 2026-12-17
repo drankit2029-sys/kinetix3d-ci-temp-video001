@@ -68,9 +68,16 @@ import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/** Non-finite values collapse to [fallback]; finite values clamp to [0, 1] (bit-identical). */
+private fun finiteUnit(
+    value: Float,
+    fallback: Float,
+): Float = if (value.isFinite()) value.coerceIn(0f, 1f) else fallback
 
 internal data class HsvColor(
     val h: Float,
@@ -80,9 +87,9 @@ internal data class HsvColor(
 )
 
 internal fun hsvFromColor4f(c: Color4f): HsvColor {
-    val r = c.r.coerceIn(0f, 1f)
-    val g = c.g.coerceIn(0f, 1f)
-    val b = c.b.coerceIn(0f, 1f)
+    val r = finiteUnit(c.r, 0f)
+    val g = finiteUnit(c.g, 0f)
+    val b = finiteUnit(c.b, 0f)
     val mx = max(r, max(g, b))
     val mn = min(r, min(g, b))
     val d = mx - mn
@@ -94,13 +101,13 @@ internal fun hsvFromColor4f(c: Color4f): HsvColor {
         else -> h = 60f * ((r - g) / d) + 240f
     }
     val s = if (mx <= 1e-6f) 0f else d / mx
-    return HsvColor(h, s, mx, c.a.coerceIn(0f, 1f))
+    return HsvColor(h, s, mx, finiteUnit(c.a, 1f))
 }
 
 internal fun color4fFromHsv(hsv: HsvColor): Color4f {
-    val h = ((hsv.h % 360f) + 360f) % 360f
-    val s = hsv.s.coerceIn(0f, 1f)
-    val v = hsv.v.coerceIn(0f, 1f)
+    val h = if (hsv.h.isFinite()) ((hsv.h % 360f) + 360f) % 360f else 0f
+    val s = finiteUnit(hsv.s, 0f)
+    val v = finiteUnit(hsv.v, 0f)
     val c = v * s
     val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
     val m = v - c
@@ -113,11 +120,11 @@ internal fun color4fFromHsv(hsv: HsvColor): Color4f {
             h < 300f -> Triple(x, 0f, c)
             else -> Triple(c, 0f, x)
         }
-    return Color4f(r + m, g + m, b + m, hsv.a.coerceIn(0f, 1f))
+    return Color4f(r + m, g + m, b + m, finiteUnit(hsv.a, 1f))
 }
 
 internal fun composeColorToCompose(c: Color4f): Color =
-    Color(c.r.coerceIn(0f, 1f), c.g.coerceIn(0f, 1f), c.b.coerceIn(0f, 1f), c.a.coerceIn(0f, 1f))
+    Color(finiteUnit(c.r, 0f), finiteUnit(c.g, 0f), finiteUnit(c.b, 0f), finiteUnit(c.a, 1f))
 
 internal fun hexToColor4f(hex: String): Color4f? {
     val clean = hex.trim().removePrefix("#")
@@ -141,8 +148,8 @@ internal fun hexToColor4f(hex: String): Color4f? {
 }
 
 internal fun color4fToHex(c: Color4f): String {
-    fun b(v: Float) = (v.coerceIn(0f, 1f) * 255f).roundToInt()
-    return "#%02X%02X%02X%02X".format(b(c.r), b(c.g), b(c.b), b(c.a))
+    fun b(v: Float) = (finiteUnit(v, 0f) * 255f).roundToInt()
+    return String.format(Locale.US, "#%02X%02X%02X%02X", b(c.r), b(c.g), b(c.b), b(c.a))
 }
 
 private val PRESET_SWATCHES: List<Pair<String, Color4f>> =
@@ -177,15 +184,23 @@ fun ObsidianColorPickerSheet(
     }
     if (!visible) return
 
-    var mode by remember(initialColor) { mutableIntStateOf(0) } // 0 HSV, 1 Oklab
-    var hue by remember(initialColor) { mutableFloatStateOf(hsvFromColor4f(initialColor).h) }
-    var sat by remember(initialColor) { mutableFloatStateOf(hsvFromColor4f(initialColor).s) }
-    var value by remember(initialColor) { mutableFloatStateOf(hsvFromColor4f(initialColor).v) }
-    var alpha by remember(initialColor) { mutableFloatStateOf(initialColor.a.coerceIn(0f, 1f)) }
-    var oklL by remember(initialColor) { mutableFloatStateOf(oklchOf(initialColor).l) }
-    var oklC by remember(initialColor) { mutableFloatStateOf(oklchOf(initialColor).c) }
-    var oklH by remember(initialColor) { mutableFloatStateOf(oklchOf(initialColor).h) }
-    var hexText by remember(initialColor) { mutableStateOf(color4fToHex(initialColor)) }
+    val safeInitial =
+        Color4f(
+            finiteUnit(initialColor.r, 0f),
+            finiteUnit(initialColor.g, 0f),
+            finiteUnit(initialColor.b, 0f),
+            finiteUnit(initialColor.a, 1f),
+        )
+
+    var mode by remember(safeInitial) { mutableIntStateOf(0) } // 0 HSV, 1 Oklab
+    var hue by remember(safeInitial) { mutableFloatStateOf(hsvFromColor4f(safeInitial).h) }
+    var sat by remember(safeInitial) { mutableFloatStateOf(hsvFromColor4f(safeInitial).s) }
+    var value by remember(safeInitial) { mutableFloatStateOf(hsvFromColor4f(safeInitial).v) }
+    var alpha by remember(safeInitial) { mutableFloatStateOf(finiteUnit(safeInitial.a, 1f)) }
+    var oklL by remember(safeInitial) { mutableFloatStateOf(oklchOf(safeInitial).l) }
+    var oklC by remember(safeInitial) { mutableFloatStateOf(oklchOf(safeInitial).c) }
+    var oklH by remember(safeInitial) { mutableFloatStateOf(oklchOf(safeInitial).h) }
+    var hexText by remember(safeInitial) { mutableStateOf(color4fToHex(safeInitial)) }
 
     fun currentColor(): Color4f =
         if (mode == 0) {
@@ -324,7 +339,8 @@ fun ObsidianColorPickerSheet(
                                 .testTag("color_picker_hue_bar")
                                 .semantics {
                                     contentDescription = "Hue slider"
-                                    progressBarRangeInfo = ProgressBarRangeInfo(hue / 360f, 0f..1f)
+                                    progressBarRangeInfo =
+                                        ProgressBarRangeInfo(if (hue.isFinite()) hue / 360f else 0f, 0f..1f)
                                     setProgress { p ->
                                         hue = p.coerceIn(0f, 1f) * 360f
                                         true
@@ -389,10 +405,10 @@ fun ObsidianColorPickerSheet(
                 }
                 StudioCapsuleSlider(
                     label = "Alpha",
-                    value = alpha,
+                    value = finiteUnit(alpha, 1f),
                     valueRange = 0f..1f,
-                    formattedValue = "${(alpha * 100).roundToInt()}%",
-                    onValueChange = { alpha = it },
+                    formattedValue = "${(finiteUnit(alpha, 1f) * 100).roundToInt()}%",
+                    onValueChange = { alpha = finiteUnit(it, 1f) },
                     onValueChangeFinished = {},
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -462,8 +478,8 @@ fun ObsidianColorPickerSheet(
                     accent = false,
                     modifier = Modifier.weight(1f),
                     onClick = {
-                        syncFromColor(initialColor)
-                        previewState.value(initialColor)
+                        syncFromColor(safeInitial)
+                        previewState.value(safeInitial)
                     },
                 )
                 PickerFooterButton(
@@ -481,7 +497,14 @@ fun ObsidianColorPickerSheet(
 }
 
 private fun oklchOf(c: Color4f): com.kinetix3d.model.Oklch {
-    val linear = OklabColor.srgbToLinearColor(c)
+    val safe =
+        Color4f(
+            finiteUnit(c.r, 0f),
+            finiteUnit(c.g, 0f),
+            finiteUnit(c.b, 0f),
+            finiteUnit(c.a, 1f),
+        )
+    val linear = OklabColor.srgbToLinearColor(safe)
     return OklabColor.oklabToOklch(OklabColor.linearSrgbToOklab(linear))
 }
 
@@ -492,11 +515,12 @@ private fun PickerSlider(
     valueRange: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit,
 ) {
+    val safeValue = if (value.isFinite()) value.coerceIn(valueRange) else valueRange.start
     StudioCapsuleSlider(
         label = label,
-        value = value.coerceIn(valueRange),
+        value = safeValue,
         valueRange = valueRange,
-        formattedValue = "%.2f".format(value.coerceIn(valueRange)),
+        formattedValue = String.format(Locale.US, "%.2f", safeValue),
         onValueChange = onChange,
         onValueChangeFinished = {},
         modifier = Modifier.fillMaxWidth(),

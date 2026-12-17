@@ -332,7 +332,8 @@ private fun OperatorResultRow(
             Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 48.dp)
-                .clickable(role = Role.Button, onClick = onInsert),
+                .semantics(mergeDescendants = true) {}
+                .clickable(role = Role.Button, onClickLabel = "Insert ${hit.schema.displayName}", onClick = onInsert),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

@@ -58,6 +58,28 @@ object ExportSnapshotPublishPolicy {
     }
 }
 
+/**
+ * Restore-policy shared by [ExportCoordinator.restoreProject]: cancellation and
+ * [Error]s always propagate; only recoverable [Exception]s map to [onException].
+ */
+object ExportRestorePolicy {
+    inline fun <T> recover(
+        load: () -> T,
+        onException: (Exception) -> T,
+    ): T =
+        try {
+            load()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Error) {
+            throw e
+        } catch (e: Exception) {
+            onException(e)
+        }
+
+    fun failureMessage(e: Exception): String = "restore failed: ${e.message ?: e::class.simpleName}"
+}
+
 @Stable
 class ExportCoordinator {
     val exportBitRateState = mutableIntStateOf(12_000_000)
@@ -172,15 +194,21 @@ class ExportCoordinator {
     /**
      * Load (or initialize) the project from [store], hydrating proxy paths and the
      * corrupt-project recovery banner. Returns the persistence status message.
+     * Cancellation and [Error]s propagate; only recoverable [Exception]s fall back.
      */
     suspend fun restoreProject(
         store: ProjectStore,
         timeline: TimelineEditCoordinator,
         media: MediaImportCoordinator,
-    ): String =
-        when (val result = kotlin.runCatching { store.loadResult() }.getOrNull()) {
-            null, LoadResult.NotFound -> {
-                kotlin.runCatching { store.save(timeline.demoState) }
+    ): String {
+        val result =
+            ExportRestorePolicy.recover({ store.loadResult() }) { e ->
+                return ExportRestorePolicy.failureMessage(e)
+            }
+        return when (result) {
+            LoadResult.NotFound -> {
+                ExportRestorePolicy.recover<Unit>({ store.save(timeline.demoState) }) { }
+                // Best-effort initial save: a recoverable IO failure keeps the demo state.
                 "new project saved"
             }
 
@@ -192,7 +220,7 @@ class ExportCoordinator {
             }
 
             is LoadResult.Loaded -> {
-                val recovered = kotlin.runCatching { store.recover(result.state) }.getOrDefault(result.state)
+                val recovered = ExportRestorePolicy.recover({ store.recover(result.state) }) { result.state }
                 // Device-proven race: this load suspends on IO while the debug
                 // automation / first user edits apply to demoState; assigning
                 // the recovered state unconditionally afterwards silently
@@ -221,4 +249,5 @@ class ExportCoordinator {
                 }
             }
         }
+    }
 }

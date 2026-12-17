@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -183,7 +184,8 @@ fun StudioShellRouter(
                     .zIndex(if (nodeStudioActive) 0f else 1f)
                     .graphicsLayer { alpha = if (nodeStudioActive) 0f else 1f }
                     .background(LocalKinetixColors.current.canvas)
-                    .warmPaneTouchBlock(!nodeStudioActive),
+                    .warmPaneTouchBlock(!nodeStudioActive)
+                    .then(if (nodeStudioActive) Modifier.clearAndSetSemantics {} else Modifier),
             ) {
                 timelineSlot(Modifier.matchParentSize())
             }
@@ -193,7 +195,8 @@ fun StudioShellRouter(
                     .zIndex(if (nodeStudioActive) 1f else 0f)
                     .graphicsLayer { alpha = if (nodeStudioActive) 1f else 0f }
                     .background(LocalKinetixColors.current.canvas)
-                    .warmPaneTouchBlock(nodeStudioActive),
+                    .warmPaneTouchBlock(nodeStudioActive)
+                    .then(if (!nodeStudioActive) Modifier.clearAndSetSemantics {} else Modifier),
             ) {
                 nodeStudioSlot(Modifier.matchParentSize())
             }

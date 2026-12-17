@@ -119,7 +119,7 @@ fun PrecisionValuePill(
         modifier
             .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
             .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(StudioShapeTokens.radiusMd))
-            .clickable(enabled = enabled, role = Role.Button) {
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Edit $label") {
                 draft = sanitizeNumeric(valueText)
                 open = true
                 emitActive(true)
@@ -322,6 +322,7 @@ private fun NumericKeypad(
                     KeypadButton(
                         label = key,
                         modifier = Modifier.weight(1f),
+                        onClickLabel = if (key == "-") "Toggle sign" else "Enter $key",
                         onClick = {
                             when (key) {
                                 "." -> onDot()
@@ -334,7 +335,12 @@ private fun NumericKeypad(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            KeypadButton(label = "CLR", modifier = Modifier.weight(1f), onClick = onClear)
+            KeypadButton(
+                label = "CLR",
+                modifier = Modifier.weight(1f),
+                onClickLabel = "Clear value",
+                onClick = onClear,
+            )
             // backspace
             ObsidianIconButton(
                 icon = StudioIcons.Delete,
@@ -351,6 +357,7 @@ private fun NumericKeypad(
 private fun KeypadButton(
     label: String,
     modifier: Modifier = Modifier,
+    onClickLabel: String = "Enter $label",
     onClick: () -> Unit,
 ) {
     Box(
@@ -358,7 +365,8 @@ private fun KeypadButton(
             modifier
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(StudioShapeTokens.radiusMd))
-                .clickable(role = Role.Button, onClick = onClick)
+                .semantics(mergeDescendants = true) {}
+                .clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
                 .padding(8.dp),
         contentAlignment = Alignment.Center,
     ) {
