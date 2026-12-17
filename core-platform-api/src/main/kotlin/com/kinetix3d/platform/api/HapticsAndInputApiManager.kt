@@ -24,6 +24,13 @@ interface HapticsAndInputApiManager {
     fun clickKeyframeSnap()
 }
 
+/**
+ * Normalizes a vernier detent intensity into a valid VibrationEffect scale:
+ * NaN and non-positive (incl. -Infinity) collapse to silence, +Infinity clamps to 1f.
+ */
+fun normalizeVernierDetentIntensity(intensity: Float): Float =
+    if (intensity.isNaN() || intensity <= 0f) 0f else intensity.coerceIn(0f, 1f)
+
 class AndroidHapticsAndInputApiManager(
     context: Context,
 ) : HapticsAndInputApiManager {
@@ -31,7 +38,7 @@ class AndroidHapticsAndInputApiManager(
     private val vibrator: Vibrator? by lazy { resolveVibrator() }
 
     override fun tickVernierDetent(intensity: Float) {
-        val scale = intensity.coerceIn(0f, 1f)
+        val scale = normalizeVernierDetentIntensity(intensity)
         if (scale <= 0f) return
         val effect =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

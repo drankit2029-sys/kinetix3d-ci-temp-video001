@@ -783,7 +783,8 @@ class ExportForegroundService : Service() {
                                 },
                                 frameProvider = { index ->
                                     val ptsUs = request.startUs + (index * 1_000_000L / safeFps).toLong()
-                                    val bitmap =
+                                    val fromRetriever = reader == null
+                                    val rawBitmap =
                                         if (reader != null) {
                                             reader.readFrame(ptsUs, recycle).also { recycle = it }
                                         } else {
@@ -792,14 +793,59 @@ class ExportForegroundService : Service() {
                                                 MediaMetadataRetriever.OPTION_CLOSEST,
                                             )
                                         } ?: return@encodeStreaming null
-                                    // Single reused pixel buffer (bounded-RAM streaming):
-                                    // encoder consumes synchronously; pass-1 samples are copied there.
-                                    val needed = bitmap.width * bitmap.height
-                                    val pixels =
-                                        pixelBuffer?.takeIf { it.size >= needed }
-                                            ?: IntArray(needed).also { pixelBuffer = it }
-                                    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-                                    pixels
+                                    var softwareCopy: Bitmap? = null
+                                    var scaled: Bitmap? = null
+                                    var sourceBitmap: Bitmap = rawBitmap
+                                    try {
+                                        val rawWidth = rawBitmap.width
+                                        val rawHeight = rawBitmap.height
+                                        if (!GifFallbackFramePolicy.isValidFrameSize(rawWidth, rawHeight)) {
+                                            return@encodeStreaming null
+                                        }
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                            rawBitmap.config == Bitmap.Config.HARDWARE
+                                        ) {
+                                            val copy =
+                                                rawBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                                    ?: return@encodeStreaming null
+                                            softwareCopy = copy
+                                            sourceBitmap = copy
+                                        }
+                                        if (fromRetriever &&
+                                            GifFallbackFramePolicy.needsScaling(
+                                                sourceBitmap.width,
+                                                sourceBitmap.height,
+                                                width,
+                                                height,
+                                            )
+                                        ) {
+                                            scaled = Bitmap.createScaledBitmap(sourceBitmap, width, height, true)
+                                        }
+                                        val targetBitmap = scaled ?: sourceBitmap
+                                        if (targetBitmap.width < width || targetBitmap.height < height) {
+                                            return@encodeStreaming null
+                                        }
+                                        // Single reused pixel buffer (bounded-RAM streaming):
+                                        // encoder consumes synchronously; pass-1 samples are copied there.
+                                        val needed = GifFallbackFramePolicy.expectedPixelCount(width, height)
+                                        val pixels =
+                                            pixelBuffer?.takeIf { it.size >= needed }
+                                                ?: IntArray(needed).also { pixelBuffer = it }
+                                        targetBitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+                                        pixels
+                                    } finally {
+                                        scaled?.let {
+                                            if (it !== sourceBitmap && !it.isRecycled) it.recycle()
+                                        }
+                                        softwareCopy?.let {
+                                            if (it !== rawBitmap && !it.isRecycled) it.recycle()
+                                        }
+                                        if (GifFallbackFramePolicy.shouldRecycleBitmap(fromRetriever) &&
+                                            !rawBitmap.isRecycled
+                                        ) {
+                                            rawBitmap.recycle()
+                                        }
+                                    }
                                 },
                             )
                         }
@@ -1214,4 +1260,37 @@ internal class ExportRunGate {
     fun begin(): Long = generation.incrementAndGet()
 
     fun isCurrent(runGeneration: Long): Boolean = generation.get() == runGeneration
+}
+
+/**
+ * Pure-JVM frame policy for the GIF retriever fallback: validates decoded
+ * frame sizes, decides when scaling is required, computes the exact pixel
+ * count (overflow-checked) and keeps retriever-owned bitmaps recyclable while
+ * the reader's shared recycle buffer stays untouched.
+ */
+internal object GifFallbackFramePolicy {
+    fun isValidFrameSize(
+        srcWidth: Int,
+        srcHeight: Int,
+    ): Boolean = srcWidth > 0 && srcHeight > 0
+
+    fun needsScaling(
+        srcWidth: Int,
+        srcHeight: Int,
+        targetWidth: Int,
+        targetHeight: Int,
+    ): Boolean = srcWidth != targetWidth || srcHeight != targetHeight
+
+    fun expectedPixelCount(
+        targetWidth: Int,
+        targetHeight: Int,
+    ): Int {
+        require(targetWidth > 0 && targetHeight > 0) {
+            "GIF frame dimensions must be positive: ${targetWidth}x$targetHeight"
+        }
+        return Math.multiplyExact(targetWidth, targetHeight)
+    }
+
+    /** Retriever bitmaps are owned by the fallback path; reader bitmaps are the shared recycle buffer. */
+    fun shouldRecycleBitmap(fromRetriever: Boolean): Boolean = fromRetriever
 }
