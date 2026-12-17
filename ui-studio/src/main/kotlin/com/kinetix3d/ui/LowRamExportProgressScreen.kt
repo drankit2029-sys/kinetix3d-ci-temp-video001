@@ -30,10 +30,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +57,8 @@ import com.kinetix3d.ui.theme.studioSurfaceClickable
 import com.kinetix3d.ui.theme.studioTimecodeStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlin.math.roundToInt
 
 /** Minimum Cancel touch target on the Low-RAM progress screen. */
@@ -87,7 +91,18 @@ fun LowRamExportProgressScreen(
     val colors = LocalKinetixColors.current
     val heightDp = LocalConfiguration.current.screenHeightDp
     val outerPadding = if (heightDp < 480) 12.dp else 24.dp
-    var showCancelConfirm by remember { mutableStateOf(false) }
+    var showCancelConfirm by rememberSaveable { mutableStateOf(false) }
+    // The screen root observes only a distinct boolean, so it never recomposes on progress ticks;
+    // the leaf composables below keep collecting the full exportStateFlow.
+    // The initial value is read inside remember (outside composition scope) so lint's
+    // StateFlowValueCalledInComposition check stays clean; the mapped StateFlow emits immediately.
+    val initialRunning = remember(exportStateFlow) { exportStateFlow.value is ExportState.Running }
+    val isRunning by remember(exportStateFlow) {
+        exportStateFlow.map { it is ExportState.Running }.distinctUntilChanged()
+    }.collectAsState(initial = initialRunning)
+    LaunchedEffect(isRunning) {
+        if (!isRunning) showCancelConfirm = false
+    }
     LowRamExportBackGuard(
         exportStateFlow = exportStateFlow,
         onRequestCancelConfirm = { showCancelConfirm = true },
@@ -129,7 +144,7 @@ fun LowRamExportProgressScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (showCancelConfirm) {
+            if (showCancelConfirm && isRunning) {
                 LowRamCancelConfirmBanner(
                     onKeepExporting = { showCancelConfirm = false },
                     onConfirmCancel = {
@@ -308,7 +323,7 @@ private fun LowRamProgressReadout(
     val running = state as? ExportState.Running
     val progress =
         when {
-            running != null -> running.progress.coerceIn(0f, 1f)
+            running != null -> if (running.progress.isFinite()) running.progress.coerceIn(0f, 1f) else 0f
             state is ExportState.Success -> 1f
             else -> 0f
         }

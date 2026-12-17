@@ -16,6 +16,28 @@ import com.kinetix3d.model.TimeRemapSpec
 import com.kinetix3d.model.TrackType
 import com.kinetix3d.render.ClipTimeRemapEvaluator
 
+/** Sign-aware saturating add: never wraps past Long.MAX_VALUE / Long.MIN_VALUE. */
+private fun saturatingAdd(
+    a: Long,
+    b: Long,
+): Long =
+    try {
+        Math.addExact(a, b)
+    } catch (_: ArithmeticException) {
+        if (b >= 0L) Long.MAX_VALUE else Long.MIN_VALUE
+    }
+
+/** Sign-aware saturating subtract: never wraps past Long.MAX_VALUE / Long.MIN_VALUE. */
+private fun saturatingSub(
+    a: Long,
+    b: Long,
+): Long =
+    try {
+        Math.subtractExact(a, b)
+    } catch (_: ArithmeticException) {
+        if (b < 0L) Long.MAX_VALUE else Long.MIN_VALUE
+    }
+
 /**
  * One original-source video clip placed on the export timeline.
  *
@@ -53,10 +75,11 @@ data class ExportClipSource(
     }
 
     /** Timeline length in microseconds. */
-    val lengthUs: Long get() = timelineOutUs - timelineInUs
+    val lengthUs: Long get() = saturatingSub(timelineOutUs, timelineInUs).coerceAtLeast(0L)
 
     /** Source length in microseconds (timeline length when sourceOut unspecified). */
-    val sourceLengthUs: Long get() = if (sourceOutUs > sourceInUs) sourceOutUs - sourceInUs else lengthUs
+    val sourceLengthUs: Long
+        get() = if (sourceOutUs > sourceInUs) saturatingSub(sourceOutUs, sourceInUs).coerceAtLeast(0L) else lengthUs
 
     /** Original-source effective source end (exclusive-ish), never proxy. */
     val effectiveSourceOutUs: Long
@@ -64,7 +87,7 @@ data class ExportClipSource(
             when {
                 isFreezeFrame -> sourceInUs
                 sourceOutUs > sourceInUs -> sourceOutUs
-                else -> sourceInUs + sourceLengthUs
+                else -> saturatingAdd(sourceInUs, sourceLengthUs)
             }
 }
 
@@ -153,7 +176,7 @@ object MultiClipExportTimeline {
     ): MultiClipExportPlan {
         val windowStart = startUs.coerceAtLeast(0L)
         val safeRange = rangeUs.coerceAtLeast(0L)
-        val windowEnd = windowStart + safeRange
+        val windowEnd = saturatingAdd(windowStart, safeRange)
 
         // Original-source resolution; never export a proxy.
         clips.forEach { clip ->
@@ -171,8 +194,8 @@ object MultiClipExportTimeline {
             val overlapEnd = minOf(clip.timelineOutUs, windowEnd)
             if (overlapStart >= overlapEnd) continue
 
-            val offsetIn = overlapStart - clip.timelineInUs
-            val offsetOut = overlapEnd - clip.timelineInUs
+            val offsetIn = saturatingSub(overlapStart, clip.timelineInUs)
+            val offsetOut = saturatingSub(overlapEnd, clip.timelineInUs)
             val sourceLen = clip.sourceLengthUs
             val effectiveOut = clip.effectiveSourceOutUs
 
@@ -185,11 +208,11 @@ object MultiClipExportTimeline {
                 sourceEnd = clip.sourceInUs
             } else if (clip.reversed) {
                 // Reversed: timeline start reads the END of the source range.
-                sourceStart = (effectiveOut - offsetIn).coerceAtMost(effectiveOut)
-                sourceEnd = (effectiveOut - offsetOut).coerceAtLeast(clip.sourceInUs)
+                sourceStart = saturatingSub(effectiveOut, offsetIn).coerceAtMost(effectiveOut)
+                sourceEnd = saturatingSub(effectiveOut, offsetOut).coerceAtLeast(clip.sourceInUs)
             } else {
-                sourceStart = (clip.sourceInUs + offsetIn).coerceAtMost(effectiveOut)
-                sourceEnd = (clip.sourceInUs + offsetOut).coerceAtMost(effectiveOut)
+                sourceStart = saturatingAdd(clip.sourceInUs, offsetIn).coerceAtMost(effectiveOut)
+                sourceEnd = saturatingAdd(clip.sourceInUs, offsetOut).coerceAtMost(effectiveOut)
             }
 
             // Guard against a degenerate source range (freeze frames are intentional).
@@ -236,11 +259,17 @@ object MultiClipExportTimeline {
             val incoming = byId[t.incomingClipId] ?: continue
             // Natural cut point: end of outgoing clip (== incoming start in a ripple cut).
             val cut = outgoing.timelineOutUs
-            val align = t.alignment.coerceIn(0f, 1f)
-            val before = (t.durationUs.toDouble() * align).toLong()
-            val after = t.durationUs - before
-            val overlapStart = cut - before
-            val overlapEnd = cut + after
+            val align =
+                if (t.alignment.isFinite()) {
+                    t.alignment.coerceIn(0f, 1f).let { if (it == 0f) 0f else it }
+                } else {
+                    0.5f
+                }
+            val safeDuration = t.durationUs.coerceAtLeast(0L)
+            val before = (safeDuration.toDouble() * align).toLong().coerceIn(0L, safeDuration)
+            val after = safeDuration - before
+            val overlapStart = saturatingSub(cut, before)
+            val overlapEnd = saturatingAdd(cut, after)
 
             // Intersect with the export window.
             val clipStart = maxOf(overlapStart, windowStart)
@@ -259,7 +288,7 @@ object MultiClipExportTimeline {
                     timelineEndUs = clipEnd,
                     handlePolicy = t.handlePolicy,
                     alignment = align,
-                    durationUs = t.durationUs,
+                    durationUs = safeDuration,
                     nodeGraph = t.nodeGraph,
                     progressCurve = t.progressCurve,
                 ),
