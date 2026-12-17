@@ -711,13 +711,24 @@ class MediaCodecSource(
         val inputIndex = decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
         if (inputIndex < 0) return false
         val buffer = decoder.getInputBuffer(inputIndex)
-        val sampleSize = if (buffer != null) extractor.readSampleData(buffer, 0) else -1
-        if (sampleSize < 0) {
-            decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-            state.inputDone = true
-        } else {
-            decoder.queueInputBuffer(inputIndex, 0, sampleSize, extractor.sampleTime, 0)
-            extractor.advance()
+        val sampleSize = if (buffer != null) extractor.readSampleData(buffer, 0) else 0
+        val action = MediaCodecInputSlotPolicy.decideSlotAction(hasBuffer = buffer != null, sampleSize = sampleSize)
+        when (action) {
+            MediaCodecInputSlotPolicy.InputSlotAction.RECLAIM_EMPTY -> {
+                // The slot was dequeued but has no buffer: hand it back empty instead
+                // of faking EOS, which would strand the remaining samples.
+                decoder.queueInputBuffer(inputIndex, 0, 0, 0L, 0)
+            }
+
+            MediaCodecInputSlotPolicy.InputSlotAction.QUEUE_EOS -> {
+                decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                state.inputDone = true
+            }
+
+            MediaCodecInputSlotPolicy.InputSlotAction.QUEUE_SAMPLE -> {
+                decoder.queueInputBuffer(inputIndex, 0, sampleSize, extractor.sampleTime, 0)
+                extractor.advance()
+            }
         }
         return true
     }
@@ -907,4 +918,23 @@ internal object DecoderFallbackPolicy {
             isSoftwareCodecName(codecName)
 
     fun errorMessage(mime: String): String = "Unable to decode $mime video on this device"
+}
+
+/**
+ * Pure-Kotlin policy for a dequeued codec input buffer slot (TASK-034 §2.1).
+ * Kept free of android.* static initializers so it is testable on a plain JVM;
+ * a null buffer is a reclaim, never a premature end-of-stream.
+ */
+object MediaCodecInputSlotPolicy {
+    enum class InputSlotAction { QUEUE_SAMPLE, QUEUE_EOS, RECLAIM_EMPTY }
+
+    fun decideSlotAction(
+        hasBuffer: Boolean,
+        sampleSize: Int,
+    ): InputSlotAction =
+        when {
+            !hasBuffer -> InputSlotAction.RECLAIM_EMPTY
+            sampleSize < 0 -> InputSlotAction.QUEUE_EOS
+            else -> InputSlotAction.QUEUE_SAMPLE
+        }
 }

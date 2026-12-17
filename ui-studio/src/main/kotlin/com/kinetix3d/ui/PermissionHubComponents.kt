@@ -146,7 +146,7 @@ internal fun PermissionHubStatusCard(
         if (applicable && !granted) {
             TextButton(
                 onClick = onGrant,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
             ) {
                 Text("Grant", color = MaterialTheme.colorScheme.primary)
             }
@@ -189,7 +189,7 @@ internal fun PermissionHubInfoCard(
         if (actionLabel != null && onAction != null) {
             TextButton(
                 onClick = onAction,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
             ) {
                 Text(actionLabel, color = MaterialTheme.colorScheme.primary)
             }
@@ -305,7 +305,10 @@ internal fun PermissionsHubDialog(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { holder.showPermissionsHubState.value = false }) { Text("Done") }
+                TextButton(
+                    onClick = { holder.showPermissionsHubState.value = false },
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                ) { Text("Done") }
             },
         )
     }

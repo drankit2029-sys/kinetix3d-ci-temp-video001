@@ -445,13 +445,20 @@ fun LiveGlslEditorSheet(
             onDismiss = ::dismiss,
             title = title,
             sheetGesturesEnabled = gesturesEnabled,
-            maxHeightFraction = 0.55f,
+            maxHeightFraction = if (screenHeightDp < 480) 0.75f else 0.55f,
         ) {
             // Measure inside the sheet's own Dialog window, never outside StudioBottomSheet.
             BoxWithConstraints(modifier = modifier) {
                 val boundedHeight = maxHeight != Dp.Infinity
                 val compactOuterScroll = boundedHeight && maxHeight < 220.dp
-                content(compactOuterScroll, boundedHeight)
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .then(if (compactOuterScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                ) {
+                    content(compactOuterScroll, boundedHeight)
+                }
             }
         }
     } else {
