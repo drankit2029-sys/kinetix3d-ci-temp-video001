@@ -1121,7 +1121,7 @@ internal fun StudioTopBar(
             if (!showThermalBadge) {
                 0.dp
             } else if (compactThermalBadge) {
-                if (ultraCompact) 36.dp else 48.dp
+                48.dp
             } else {
                 108.dp
             }
@@ -1131,7 +1131,7 @@ internal fun StudioTopBar(
         // Always present: workspace presets / reset / split mode stay reachable on every form factor.
         val showOverflow = true
         // Never below the 36.dp compact floor; 320.dp rows stay tappable.
-        val iconTouchTarget = if (ultraCompact) 36.dp else minTouchTarget.coerceAtLeast(36.dp)
+        val iconTouchTarget = if (ultraCompact) 48.dp else minTouchTarget.coerceAtLeast(36.dp)
         val rowSpacing =
             when {
                 ultraCompact -> 2.dp
@@ -1159,7 +1159,12 @@ internal fun StudioTopBar(
         val iconActualWidth = maxOf(iconTouchTarget, 36.dp)
         // Reserve room for every always-visible action so the pill cap never pushes
         // a sibling off the right edge; Export reserve scales with font scale.
-        val exportReserve = (76f * fontScale.coerceAtLeast(1f)).dp
+        val exportReserve =
+            if (ultraCompact) {
+                (76f * fontScale.coerceAtLeast(1f)).coerceAtMost(96f).dp
+            } else {
+                (76f * fontScale.coerceAtLeast(1f)).dp
+            }
         val reservedWidth =
             horizontalPadding * 2 +
                 rowSpacing * (childCount - 1) +
@@ -1223,8 +1228,8 @@ internal fun StudioTopBar(
                                 containerColor = colors.semanticWarn.copy(alpha = 0.20f),
                                 borderWidth = 1.dp,
                                 borderColor = colors.semanticWarn,
-                                minTouchW = if (ultraCompact) 36.dp else 48.dp,
-                                minTouchH = minTouchTarget.coerceAtMost(topBarMaxHeight),
+                                minTouchW = 48.dp,
+                                minTouchH = iconTouchTarget.coerceAtMost(topBarMaxHeight),
                                 role = Role.Button,
                                 innerH = 8.dp,
                                 innerV = 6.dp,
@@ -1340,7 +1345,7 @@ internal fun StudioTopBar(
                                         icon = StudioIcons.Delete,
                                         contentDescription = "Delete workspace preset ${preset.name}",
                                         onClick = { holder.bspController.deleteCustomPreset(preset.id) },
-                                        minTouchTarget = 36.dp,
+                                        minTouchTarget = 48.dp,
                                         tint = colors.inkSecondary,
                                     )
                                 }
