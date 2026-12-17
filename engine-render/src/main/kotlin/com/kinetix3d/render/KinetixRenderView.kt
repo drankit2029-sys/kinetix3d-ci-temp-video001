@@ -193,7 +193,7 @@ class KinetixRenderView
             splitFraction: Float,
         ) {
             viewerCompareNodeId = compareNodeId
-            viewerSplitFraction = splitFraction.coerceIn(0f, 1f)
+            viewerSplitFraction = RenderViewInputSanitizer.sanitizeViewerSplitFraction(splitFraction)
             if (ticketPosted) postDemoTicket()
         }
 
@@ -251,7 +251,7 @@ class KinetixRenderView
         }
 
         fun setPreviewScale(scale: Float) {
-            val clamped = scale.coerceIn(0.1f, 1f)
+            val clamped = RenderViewInputSanitizer.sanitizePreviewScale(scale)
             if (previewScale == clamped) return
             previewScale = clamped
             if (ticketPosted) postDemoTicket()
@@ -430,6 +430,15 @@ class KinetixRenderView
             }
         }
     }
+
+object RenderViewInputSanitizer {
+    fun sanitizePreviewScale(scale: Float): Float =
+        if (scale.isFinite()) scale.coerceIn(0.1f, 1f) else 0.25f
+
+    fun sanitizeViewerSplitFraction(splitFraction: Float): Float =
+        (if (splitFraction.isFinite()) splitFraction.coerceIn(0f, 1f) else 1f)
+            .let { if (it == 0f) 0f else it }
+}
 
 /**
  * Pure-JVM policy for the autoload direct-source playback state machine: a ticket is posted

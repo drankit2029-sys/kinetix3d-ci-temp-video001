@@ -5,9 +5,6 @@
 
 package com.kinetix3d.media
 
-import kotlin.math.abs
-import kotlin.math.roundToInt
-
 class CfrResampler {
     sealed interface Decision {
         data object Drop : Decision
@@ -18,7 +15,15 @@ class CfrResampler {
     }
 
     private var firstSourcePtsUs: Long = Long.MIN_VALUE
-    private var cfrIndex: Int = 0
+    private var cfrIndex: Long = 0L
+
+    private fun cfrTimestampUs(
+        frameIndex: Long,
+        rate: Int,
+    ): Long {
+        val us = frameIndex.toDouble() * 1_000_000.0 / rate
+        return if (us >= Long.MAX_VALUE.toDouble()) Long.MAX_VALUE else Math.round(us)
+    }
 
     fun evaluate(
         sourcePtsUs: Long,
@@ -27,27 +32,35 @@ class CfrResampler {
         if (firstSourcePtsUs == Long.MIN_VALUE) {
             firstSourcePtsUs = sourcePtsUs
         }
-        val relPtsUs = (sourcePtsUs - firstSourcePtsUs).coerceAtLeast(0L)
+        val relPtsUs =
+            if (sourcePtsUs <= firstSourcePtsUs) {
+                0L
+            } else {
+                val delta = sourcePtsUs - firstSourcePtsUs
+                if (delta < 0L) Long.MAX_VALUE else delta
+            }
         val rate = cfrFps.coerceAtLeast(1)
         val frameStepUs = 1_000_000.0 / rate
         val halfStepUs = Math.round(frameStepUs / 2.0)
-        var nextCfrPtsUs = ProxyDecisionPolicy.cfrTimestamp(cfrIndex, rate)
+        val deadlineUs =
+            if (relPtsUs > Long.MAX_VALUE - halfStepUs) Long.MAX_VALUE else relPtsUs + halfStepUs
+        var nextCfrPtsUs = cfrTimestampUs(cfrIndex, rate)
         if (relPtsUs < nextCfrPtsUs - halfStepUs) {
             return Decision.Drop
         }
         val slots = ArrayList<Long>(2)
-        while (nextCfrPtsUs <= relPtsUs + halfStepUs && slots.size < MAX_DUPLICATE_FRAMES_PER_GAP) {
+        while (nextCfrPtsUs <= deadlineUs && slots.size < MAX_DUPLICATE_FRAMES_PER_GAP) {
             slots.add(nextCfrPtsUs)
-            cfrIndex++
-            nextCfrPtsUs = ProxyDecisionPolicy.cfrTimestamp(cfrIndex, rate)
+            if (cfrIndex < Long.MAX_VALUE) cfrIndex++
+            nextCfrPtsUs = cfrTimestampUs(cfrIndex, rate)
         }
         if (slots.isEmpty()) {
             // Should not happen given the guard above, but be safe: emit next slot.
             slots.add(nextCfrPtsUs)
-            cfrIndex++
+            if (cfrIndex < Long.MAX_VALUE) cfrIndex++
         }
-        if (slots.size == MAX_DUPLICATE_FRAMES_PER_GAP && nextCfrPtsUs <= relPtsUs + halfStepUs) {
-            val fastForward = (relPtsUs / frameStepUs).roundToInt().coerceAtLeast(cfrIndex)
+        if (slots.size == MAX_DUPLICATE_FRAMES_PER_GAP && nextCfrPtsUs <= deadlineUs) {
+            val fastForward = Math.round(relPtsUs / frameStepUs).coerceAtLeast(cfrIndex)
             cfrIndex = fastForward
         }
         return Decision.Emit(slots)
