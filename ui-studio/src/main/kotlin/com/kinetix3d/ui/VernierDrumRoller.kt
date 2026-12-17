@@ -25,6 +25,11 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -32,6 +37,7 @@ import com.kinetix3d.platform.api.HapticsAndInputApiManager
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioTimecodeStyle
+import java.util.Locale
 
 /** Drum scroll axis. */
 enum class VernierDrumOrientation { VERTICAL, HORIZONTAL }
@@ -41,6 +47,19 @@ val VERNIER_DRUM_MIN_TOUCH_TARGET: Dp = 48.dp
 
 /** Cumulative-travel detent spacing in dp. */
 const val VERNIER_DETENT_DP = 4f
+
+/** Returns [candidate] when finite, otherwise [fallback] (0f when that is non-finite too). */
+internal fun sanitizeVernierFloat(
+    candidate: Float,
+    fallback: Float = 0f,
+): Float =
+    if (candidate.isFinite()) {
+        candidate
+    } else if (fallback.isFinite()) {
+        fallback
+    } else {
+        0f
+    }
 
 /**
  * Gesture-local drum drag state. [scrollDp] is backed by Compose state so the
@@ -108,10 +127,10 @@ fun VernierDrumRoller(
     val haptics = hapticsAndInput ?: rememberHapticsAndInputApiManager()
     val density = LocalDensity.current.density
 
-    var current by remember { mutableFloatStateOf(value) }
+    var current by remember { mutableFloatStateOf(sanitizeVernierFloat(value)) }
 
     // keep in sync when parent-controlled value changes externally
-    LaunchedEffect(value) { current = value }
+    LaunchedEffect(value) { current = sanitizeVernierFloat(value) }
 
     // live callbacks/values inside pointerInput without restarting the gesture handler
     val currentOnValueChange by rememberUpdatedState(onValueChange)
@@ -130,7 +149,43 @@ fun VernierDrumRoller(
                 .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
                 .background(LocalKinetixColors.current.surfaceChrome, RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .testTag("vernier_drum")
-                .pointerInput(Unit) {
+                .semantics(mergeDescendants = true) {
+                    contentDescription = if (label.isNotBlank()) "$label vernier drum" else "Vernier drum"
+                    stateDescription = formatReadout("", current)
+                    customActions =
+                        listOf(
+                            CustomAccessibilityAction("Increment") {
+                                val base =
+                                    sanitizeVernierFloat(currentValueProvider?.invoke() ?: current, current)
+                                val safeStep =
+                                    if (currentStep.isFinite() && currentStep != 0f) {
+                                        kotlin.math.abs(currentStep)
+                                    } else {
+                                        1f
+                                    }
+                                val next = sanitizeVernierFloat(base + safeStep, base)
+                                current = next
+                                currentOnValueChange(next)
+                                currentOnCommit(next)
+                                true
+                            },
+                            CustomAccessibilityAction("Decrement") {
+                                val base =
+                                    sanitizeVernierFloat(currentValueProvider?.invoke() ?: current, current)
+                                val safeStep =
+                                    if (currentStep.isFinite() && currentStep != 0f) {
+                                        kotlin.math.abs(currentStep)
+                                    } else {
+                                        1f
+                                    }
+                                val next = sanitizeVernierFloat(base - safeStep, base)
+                                current = next
+                                currentOnValueChange(next)
+                                currentOnCommit(next)
+                                true
+                            },
+                        )
+                }.pointerInput(Unit) {
                     try {
                         awaitPointerEventScope {
                             while (true) {
@@ -157,7 +212,7 @@ fun VernierDrumRoller(
                                 when (event.type) {
                                     PointerEventType.Press -> {
                                         event.changes.forEach { it.consume() }
-                                        currentValueProvider?.invoke()?.let { current = it }
+                                        currentValueProvider?.invoke()?.let { current = sanitizeVernierFloat(it) }
                                         if (drag.count == 0) drag.moved = false
                                         drag.lastPosPx = posPx
                                         drag.lastUptimeMs = change.uptimeMillis
@@ -202,11 +257,12 @@ fun VernierDrumRoller(
                                                 repeat(detents) { currentHaptics.tickVernierDetent(intensity) }
                                             }
 
-                                            if (appliedDp != 0f) {
+                                            if (appliedDp != 0f && currentStep.isFinite() && currentStep != 0f) {
                                                 drag.moved = true
-                                                val newValue = current + appliedDp * currentStep * 0.25f
-                                                current = newValue
-                                                currentOnValueChange(newValue)
+                                                val delta = appliedDp * currentStep * 0.25f
+                                                val next = sanitizeVernierFloat(current + delta, current)
+                                                current = next
+                                                currentOnValueChange(next)
                                             }
                                         }
                                     }
@@ -329,10 +385,13 @@ fun VernierDrumRoller(
     }
 }
 
-private fun formatReadout(
+internal fun formatReadout(
     label: String,
     value: Float,
 ): String {
-    val num = "%.2f".format(value)
+    val safe = sanitizeVernierFloat(value, 0f)
+    // collapse -0.00 (and near-zero rounding noise) to a plain 0.00
+    val clean = if (kotlin.math.abs(safe) < 0.005f) 0f else safe
+    val num = String.format(Locale.US, "%.2f", clean)
     return if (label.isEmpty()) num else "$label $num"
 }
