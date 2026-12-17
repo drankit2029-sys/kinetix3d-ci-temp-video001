@@ -8,6 +8,7 @@
 package com.kinetix3d.ui.state
 
 import android.content.Context
+import android.util.Log
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -24,7 +25,38 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicLong
+
+/** Atomic .kproj.bin publication: unique temp file, fsync, then ATOMIC_MOVE onto the destination. */
+object ExportSnapshotPublishPolicy {
+    fun writeSnapshotAtomically(
+        snapshotFile: File,
+        bytes: ByteArray,
+    ) {
+        val parentDir = (snapshotFile.absoluteFile.parentFile ?: File(".")).also { it.mkdirs() }
+        val tmpFile = Files.createTempFile(parentDir.toPath(), "kinetix-${snapshotFile.name}.", ".tmp").toFile()
+        try {
+            FileOutputStream(tmpFile).use { out ->
+                out.write(bytes)
+                out.flush()
+                out.fd.sync()
+            }
+            val source = tmpFile.toPath()
+            val destination = snapshotFile.toPath()
+            try {
+                Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(source, destination, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            runCatching { if (tmpFile.exists()) tmpFile.delete() }
+        }
+    }
+}
 
 @Stable
 class ExportCoordinator {
@@ -99,20 +131,14 @@ class ExportCoordinator {
                 // overwrite the snapshot another run is still decoding.
                 val uniqueName =
                     "export_snapshot_${safeProjectId}_${System.currentTimeMillis()}_${snapshotSeq.incrementAndGet()}"
-                val tmpFile = File(context.cacheDir, "$uniqueName.kproj.bin.tmp")
                 val snapshotFile = File(context.cacheDir, "$uniqueName.kproj.bin")
                 try {
-                    tmpFile.writeBytes(ProjectFileCodec.encode(state))
-                    if (!tmpFile.renameTo(snapshotFile)) {
-                        tmpFile.copyTo(snapshotFile, overwrite = true)
-                        tmpFile.delete()
-                    }
+                    ExportSnapshotPublishPolicy.writeSnapshotAtomically(snapshotFile, ProjectFileCodec.encode(state))
                     request.copy(projectSnapshotPath = snapshotFile.absolutePath)
                 } catch (ce: CancellationException) {
-                    if (tmpFile.exists()) tmpFile.delete()
                     throw ce
                 } catch (t: Throwable) {
-                    if (tmpFile.exists()) tmpFile.delete()
+                    runCatching { Log.w("ExportCoordinator", "Snapshot publish failed: ${t.message}") }
                     request
                 }
             }
