@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -41,6 +42,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -99,7 +101,7 @@ fun Stage3DInspectorPanel(
     hasCameraKeyframes: Boolean = false,
 ) {
     val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
-    val touchTarget = Stage3DViewportMath.touchTarget(layoutMode, screenHeightDp)
+    val touchTarget = Stage3DViewportMath.touchTarget(layoutMode, screenHeightDp).coerceAtLeast(48.dp)
     // FIX-005: do not key state on `initial` — upserting a missing node on the
     // first drag changes `initial` mid-gesture and would reset the slider.
     // External sync (undo/redo) applies only while no slider is dragging.
@@ -195,8 +197,10 @@ fun Stage3DInspectorPanel(
                             color = colors.inkPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
+                            maxLines = 2,
+                            softWrap = true,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
                         )
                     }
                     if (loadedModelName != null && onRemoveGlb != null) {
@@ -221,8 +225,10 @@ fun Stage3DInspectorPanel(
                                 color = colors.inkPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false,
+                                maxLines = 2,
+                                softWrap = true,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
@@ -300,8 +306,10 @@ fun Stage3DInspectorPanel(
                             color = colors.inkPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
+                            maxLines = 2,
+                            softWrap = true,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
@@ -347,6 +355,7 @@ fun Stage3DInspectorPanel(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -365,7 +374,7 @@ fun Stage3DInspectorPanel(
                             shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                             role = Role.Button,
                             onClick = guardedKeyCamera,
-                        ).semantics {
+                        ).semantics(mergeDescendants = true) {
                             contentDescription = "Insert 3D camera keyframe"
                             stateDescription = if (hasCameraKeyframes) "Keyframed" else "Not keyframed"
                         }.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -388,8 +397,10 @@ fun Stage3DInspectorPanel(
                         color = if (hasCameraKeyframes) colors.onAccent else colors.inkPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
+                        maxLines = 2,
+                        softWrap = true,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -476,9 +487,13 @@ fun Stage3DInspectorPanel(
                 label = "Auto-IBL probe",
                 checked = state.autoIbl,
                 onCheckedChange = {
-                    val next = state.copy(autoIbl = it)
-                    update(next)
-                    currentOnStateCommit(next)
+                    if (isLocked) {
+                        currentOnLockedAttempt?.invoke()
+                    } else {
+                        val next = state.copy(autoIbl = it)
+                        update(next)
+                        currentOnStateCommit(next)
+                    }
                 },
                 minTouchTarget = touchTarget,
             )
@@ -493,9 +508,13 @@ fun Stage3DInspectorPanel(
                 label = "WBOIT (weighted blended OIT)",
                 checked = effectiveWboit,
                 onCheckedChange = {
-                    val next = state.copy(wboitEnabled = it)
-                    update(next)
-                    currentOnStateCommit(next)
+                    if (isLocked) {
+                        currentOnLockedAttempt?.invoke()
+                    } else {
+                        val next = state.copy(wboitEnabled = it)
+                        update(next)
+                        currentOnStateCommit(next)
+                    }
                 },
                 enabled = !isTier3,
                 supporting =
@@ -526,14 +545,12 @@ private fun InspectorToggleRow(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = minTouchTarget)
                 .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
-                .studioSurfaceClickable(
-                    shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
-                    minTouchH = minTouchTarget,
+                .toggleable(
+                    value = checked,
                     enabled = enabled,
                     role = Role.Switch,
-                ) {
-                    onCheckedChange(!checked)
-                }.padding(horizontal = 4.dp, vertical = 6.dp),
+                    onValueChange = onCheckedChange,
+                ).padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -545,7 +562,13 @@ private fun InspectorToggleRow(
                 fontWeight = FontWeight.Medium,
             )
             if (supporting != null) {
-                Text(text = supporting, color = colors.inkSecondary, fontSize = 10.sp, maxLines = 2)
+                Text(
+                    text = supporting,
+                    color = colors.inkSecondary,
+                    fontSize = 10.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         ObsidianPillBadge(

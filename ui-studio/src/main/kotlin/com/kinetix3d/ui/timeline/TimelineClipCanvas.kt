@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -461,20 +460,34 @@ internal fun TimelineClipCanvas(
             }
         }
     }
-    DropdownMenu(
+    TimelineClipContextMenu(
         expanded = longPressClipId != null,
         onDismissRequest = { longPressClipId = null },
+        onOpenNodeStudio = {
+            longPressClipId = null
+            onOpenNodeStudio()
+        },
+    )
+    }
+}
+
+/** Long-press clip context menu, extracted so its 48.dp row is testable in isolation. */
+@Composable
+internal fun TimelineClipContextMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    onOpenNodeStudio: () -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
         modifier = Modifier.semantics { testTagsAsResourceId = true },
     ) {
         DropdownMenuItem(
-            text = { Text("Open in Node Comp", maxLines = 1) },
-            onClick = {
-                longPressClipId = null
-                onOpenNodeStudio()
-            },
-            modifier = Modifier.heightIn(min = 44.dp).testTag("clip_long_press_open_node_comp"),
+            text = { Text("Open in Node Comp", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            onClick = onOpenNodeStudio,
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("clip_long_press_open_node_comp"),
         )
-    }
     }
 }
 
