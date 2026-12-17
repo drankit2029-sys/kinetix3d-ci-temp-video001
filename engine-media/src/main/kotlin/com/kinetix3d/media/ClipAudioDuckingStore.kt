@@ -145,8 +145,9 @@ object ClipAudioDuckingStore {
 
     /**
      * Atomically publishes [map] to `<projectId>.audioduck.json`: writes a
-     * `.tmp` file, fsyncs it, then moves it into place (ATOMIC_MOVE with a
-     * renameTo fallback). Mirrors ProjectStore's tmp-then-publish pattern.
+     * unique `.tmp` file, fsyncs it, then moves it into place (ATOMIC_MOVE with
+     * a non-atomic REPLACE_EXISTING fallback). Mirrors ProjectStore's
+     * tmp-then-publish pattern.
      */
     fun save(
         projectsDir: File,
@@ -155,23 +156,25 @@ object ClipAudioDuckingStore {
     ) {
         projectsDir.mkdirs()
         val target = fileFor(projectsDir, projectId)
-        val tmp = File(projectsDir, "$projectId$SUFFIX.tmp")
-        FileOutputStream(tmp).use { out ->
-            out.write(encode(map).toByteArray(Charsets.UTF_8))
-            out.flush()
-            out.fd.sync()
-        }
+        val tmp = Files.createTempFile(projectsDir.toPath(), "$projectId$SUFFIX.", ".tmp").toFile()
         try {
-            Files.move(
-                tmp.toPath(),
-                target.toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-                StandardCopyOption.ATOMIC_MOVE,
-            )
-        } catch (e: java.nio.file.AtomicMoveNotSupportedException) {
-            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: Exception) {
-            if (!tmp.renameTo(target)) throw e
+            FileOutputStream(tmp).use { out ->
+                out.write(encode(map).toByteArray(Charsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            runCatching { if (tmp.exists()) tmp.delete() }
         }
     }
 
