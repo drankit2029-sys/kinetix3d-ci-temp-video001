@@ -15,6 +15,12 @@ import com.kinetix3d.model.Vec2
 import com.kinetix3d.model.Vec3
 import java.math.BigInteger
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+private fun finiteFloatOr(
+    value: Float,
+    fallback: Float,
+): Float = if (value.isFinite()) value else fallback.takeIf { it.isFinite() } ?: 0f
 
 /**
  * Type-specific interpolation used by [KeyframeEvaluator].
@@ -43,7 +49,13 @@ object FloatKeyframeLerp : KeyframeValueLerp<Float> {
         from: Float,
         to: Float,
         t: Float,
-    ): Float = from + (to - from) * t
+    ): Float {
+        if (!from.isFinite() || !to.isFinite() || !t.isFinite()) return finiteFloatOr(from, to)
+        if (t == 0f) return from
+        if (t == 1f) return to
+        val out = from.toDouble() + (to.toDouble() - from.toDouble()) * t.toDouble()
+        return out.coerceIn(-Float.MAX_VALUE.toDouble(), Float.MAX_VALUE.toDouble()).toFloat()
+    }
 
     override fun spring(
         from: Float,
@@ -86,7 +98,7 @@ object Vec2KeyframeLerp : KeyframeValueLerp<Vec2> {
         from: Vec2,
         to: Vec2,
         t: Float,
-    ): Vec2 = from.lerp(to, t)
+    ): Vec2 = Vec2(FloatKeyframeLerp.lerp(from.x, to.x, t), FloatKeyframeLerp.lerp(from.y, to.y, t))
 }
 
 object Vec3KeyframeLerp : KeyframeValueLerp<Vec3> {
@@ -94,15 +106,47 @@ object Vec3KeyframeLerp : KeyframeValueLerp<Vec3> {
         from: Vec3,
         to: Vec3,
         t: Float,
-    ): Vec3 = from.lerp(to, t)
+    ): Vec3 =
+        Vec3(
+            FloatKeyframeLerp.lerp(from.x, to.x, t),
+            FloatKeyframeLerp.lerp(from.y, to.y, t),
+            FloatKeyframeLerp.lerp(from.z, to.z, t),
+        )
 }
 
 object QuaternionKeyframeLerp : KeyframeValueLerp<Quaternion> {
+    private fun finite(q: Quaternion): Boolean = q.x.isFinite() && q.y.isFinite() && q.z.isFinite() && q.w.isFinite()
+
     override fun lerp(
         from: Quaternion,
         to: Quaternion,
         t: Float,
-    ): Quaternion = Quaternion.slerp(from, to, t)
+    ): Quaternion {
+        if (!t.isFinite() || !finite(from) || !finite(to)) {
+            return when {
+                finite(from) -> from
+                finite(to) -> to
+                else -> Quaternion.IDENTITY
+            }
+        }
+        val q = Quaternion.slerp(from, to, t)
+        if (finite(q)) return q
+        // Double-precision normalized lerp: Float.MAX_VALUE components must never yield (0,0,0,0).
+        val nx = FloatKeyframeLerp.lerp(from.x, to.x, t)
+        val ny = FloatKeyframeLerp.lerp(from.y, to.y, t)
+        val nz = FloatKeyframeLerp.lerp(from.z, to.z, t)
+        val nw = FloatKeyframeLerp.lerp(from.w, to.w, t)
+        val dx = nx.toDouble()
+        val dy = ny.toDouble()
+        val dz = nz.toDouble()
+        val dw = nw.toDouble()
+        val len = sqrt(dx * dx + dy * dy + dz * dz + dw * dw)
+        return if (!len.isFinite() || len <= 1e-6) {
+            Quaternion.IDENTITY
+        } else {
+            Quaternion((dx / len).toFloat(), (dy / len).toFloat(), (dz / len).toFloat(), (dw / len).toFloat())
+        }
+    }
 }
 
 object Color4fKeyframeLerp : KeyframeValueLerp<Color4f> {
@@ -110,7 +154,13 @@ object Color4fKeyframeLerp : KeyframeValueLerp<Color4f> {
         from: Color4f,
         to: Color4f,
         t: Float,
-    ): Color4f = from.lerp(to, t)
+    ): Color4f =
+        Color4f(
+            FloatKeyframeLerp.lerp(from.r, to.r, t),
+            FloatKeyframeLerp.lerp(from.g, to.g, t),
+            FloatKeyframeLerp.lerp(from.b, to.b, t),
+            FloatKeyframeLerp.lerp(from.a, to.a, t),
+        )
 }
 
 /** Perceptual Oklab interpolation; see [OklabColor.lerpOklab]. Linear alpha, NaN-safe, gamut-clamped. */
@@ -133,20 +183,38 @@ enum class ColorInterpolationSpace {
 
 /** Best-effort spline morph: vertex counts must match, otherwise a step is used. */
 object SplineVerticesKeyframeLerp : KeyframeValueLerp<List<BezierVertex>> {
+    private fun sanitizeVec3(v: Vec3): Vec3 =
+        Vec3(
+            if (v.x.isFinite()) v.x else 0f,
+            if (v.y.isFinite()) v.y else 0f,
+            if (v.z.isFinite()) v.z else 0f,
+        )
+
+    private fun sanitizeVertices(verts: List<BezierVertex>): List<BezierVertex> =
+        verts.map { v ->
+            BezierVertex(
+                position = sanitizeVec3(v.position),
+                inTangent = sanitizeVec3(v.inTangent),
+                outTangent = sanitizeVec3(v.outTangent),
+                featherRadius = if (v.featherRadius.isFinite()) v.featherRadius else 0f,
+            )
+        }
+
     override fun lerp(
         from: List<BezierVertex>,
         to: List<BezierVertex>,
         t: Float,
     ): List<BezierVertex> {
-        if (from.size != to.size) return if (t < 0.5f) from else to
+        if (!t.isFinite()) return sanitizeVertices(from)
+        if (from.size != to.size) return sanitizeVertices(if (t < 0.5f) from else to)
         return List(from.size) { index ->
             val a = from[index]
             val b = to[index]
             BezierVertex(
-                position = a.position.lerp(b.position, t),
-                inTangent = a.inTangent.lerp(b.inTangent, t),
-                outTangent = a.outTangent.lerp(b.outTangent, t),
-                featherRadius = a.featherRadius + (b.featherRadius - a.featherRadius) * t,
+                position = Vec3KeyframeLerp.lerp(a.position, b.position, t),
+                inTangent = Vec3KeyframeLerp.lerp(a.inTangent, b.inTangent, t),
+                outTangent = Vec3KeyframeLerp.lerp(a.outTangent, b.outTangent, t),
+                featherRadius = FloatKeyframeLerp.lerp(a.featherRadius, b.featherRadius, t),
             )
         }
     }
@@ -344,7 +412,7 @@ object KeyframeEvaluator {
         val keys = curve.keyframes
         val previous = keys[index - 1]
         val current = keys[index]
-        val seconds = (current.timeUs - previous.timeUs) / 1_000_000f
+        val seconds = ((current.timeUs.toDouble() - previous.timeUs.toDouble()) / 1_000_000.0).toFloat()
         if (seconds <= 0f) return 0f
 
         val slope =

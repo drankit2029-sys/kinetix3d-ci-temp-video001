@@ -261,6 +261,26 @@ object ProjectEditor {
         rate: Double,
     ): Long = floor(sourceBudgetUs.coerceAtLeast(0L).toDouble() / rate).toLong()
 
+    private fun saturatingAdd(
+        a: Long,
+        b: Long,
+    ): Long =
+        try {
+            Math.addExact(a, b)
+        } catch (_: ArithmeticException) {
+            if (b >= 0L) Long.MAX_VALUE else Long.MIN_VALUE
+        }
+
+    private fun saturatingSub(
+        a: Long,
+        b: Long,
+    ): Long =
+        try {
+            Math.subtractExact(a, b)
+        } catch (_: ArithmeticException) {
+            if (a >= 0L && b < 0L) Long.MAX_VALUE else Long.MIN_VALUE
+        }
+
     fun trimClip(
         state: ProjectState,
         clipId: String,
@@ -592,12 +612,13 @@ object ProjectEditor {
         val composition = state.activeComposition()
         val track = composition.tracks.firstOrNull { it.trackId == trackId } ?: return state
         if (track.type != TrackType.VIDEO) return state
+        if (isTrackLocked(composition, trackId)) return state
         val sourceIn = sourceInUs.coerceAtLeast(0L)
         val duration =
             run {
                 val mediaMax = finiteMediaDurationForAsset(state, assetId, isAudio = false)
                 if (mediaMax != null) {
-                    if (sourceIn + MIN_CLIP_DURATION_US > mediaMax) return state
+                    if (mediaMax - sourceIn < MIN_CLIP_DURATION_US) return state
                     durationUs.coerceIn(MIN_CLIP_DURATION_US, mediaMax - sourceIn)
                 } else {
                     durationUs.coerceAtLeast(MIN_CLIP_DURATION_US)
@@ -610,21 +631,23 @@ object ProjectEditor {
                 .sortedBy { it.timelineInUs }
         for (other in existing) {
             if (other.timelineOutUs <= candidateStart) continue
-            if (other.timelineInUs < candidateStart + duration) {
+            if (other.timelineInUs < saturatingAdd(candidateStart, duration)) {
                 candidateStart = other.timelineOutUs
             } else {
                 break
             }
         }
         val start = candidateStart
+        if (start > Long.MAX_VALUE - MIN_CLIP_DURATION_US) return state
+        val clampedDur = minOf(duration, Long.MAX_VALUE - start)
         val clip =
             ClipNode(
                 clipId = uniqueClipId(composition, "clip-${composition.clips.size + 1}"),
                 trackId = trackId,
                 timelineInUs = start,
-                timelineOutUs = start + duration,
+                timelineOutUs = start + clampedDur,
                 sourceInUs = sourceIn,
-                sourceOutUs = sourceIn + duration,
+                sourceOutUs = saturatingAdd(sourceIn, clampedDur),
                 assetId = assetId,
                 payload = VideoClipPayload,
             )
@@ -776,13 +799,15 @@ object ProjectEditor {
             run {
                 val mediaMax = finiteMediaDurationForAsset(state, assetId, isAudio = isAudio)
                 if (mediaMax != null) {
-                    if (safeSourceIn + MIN_CLIP_DURATION_US > mediaMax) return state
+                    if (mediaMax - safeSourceIn < MIN_CLIP_DURATION_US) return state
                     durationUs.coerceIn(MIN_CLIP_DURATION_US, mediaMax - safeSourceIn)
                 } else {
                     durationUs.coerceAtLeast(MIN_CLIP_DURATION_US)
                 }
             }
-        val safeEnd = safeStart + safeDur
+        if (safeStart > Long.MAX_VALUE - MIN_CLIP_DURATION_US) return state
+        val clampedSafeDur = minOf(safeDur, Long.MAX_VALUE - safeStart)
+        val safeEnd = saturatingAdd(safeStart, clampedSafeDur)
 
         fun hasOverlap(trackId: String): Boolean =
             composition.clips.values.any { clip ->
@@ -792,7 +817,7 @@ object ProjectEditor {
             }
 
         val preferred =
-            composition.tracks.firstOrNull { it.trackId == preferredTrackId && it.type == targetType }
+            composition.tracks.firstOrNull { it.trackId == preferredTrackId && it.type == targetType && !it.isLocked }
         val targetTrackId =
             when {
                 preferred != null && !hasOverlap(preferred.trackId) -> {
@@ -801,7 +826,7 @@ object ProjectEditor {
 
                 else -> {
                     val matchingFree =
-                        composition.tracks.filter { it.type == targetType && !hasOverlap(it.trackId) }
+                        composition.tracks.filter { it.type == targetType && !it.isLocked && !hasOverlap(it.trackId) }
                     val spillTrack =
                         if (targetType != TrackType.AUDIO) {
                             matchingFree.lastOrNull()
@@ -818,9 +843,9 @@ object ProjectEditor {
                 clipId = clipId,
                 trackId = targetTrackId,
                 timelineInUs = safeStart,
-                timelineOutUs = safeEnd,
+                timelineOutUs = safeStart + clampedSafeDur,
                 sourceInUs = safeSourceIn,
-                sourceOutUs = safeSourceIn + safeDur,
+                sourceOutUs = saturatingAdd(safeSourceIn, clampedSafeDur),
                 assetId = assetId,
                 payload = payload,
             )
@@ -931,6 +956,7 @@ object ProjectEditor {
     ): ProjectState {
         val composition = state.activeComposition()
         val clip = composition.clips[clipId] ?: return state
+        if (isTrackLocked(composition, clip.trackId)) return state
         if (deltaUs == 0L) return state
         val trackClips =
             composition.clips.values
@@ -940,19 +966,40 @@ object ProjectEditor {
         if (index < 0) return state
         val previous = trackClips.getOrNull(index - 1)
         val next = trackClips.getOrNull(index + 1)
+        val prevRate = previous?.let { effectiveSourceRate(it) } ?: 1.0
+        val prevMediaDur = previous?.let { finiteMediaDurationUs(state, it) }
+        val nextRate = next?.let { effectiveSourceRate(it) } ?: 1.0
+        val nextMediaDur = next?.let { finiteMediaDurationUs(state, it) }
+        val prevHeadroom =
+            previous?.let { p ->
+                if (!p.reversed) {
+                    prevMediaDur?.let { maxTimelineSpanForSource(it - p.sourceOutUs, prevRate) } ?: Long.MAX_VALUE
+                } else {
+                    maxTimelineSpanForSource(p.sourceInUs, prevRate)
+                }
+            } ?: Long.MAX_VALUE
+        val nextHeadroom =
+            next?.let { n ->
+                nextMediaDur?.let { d ->
+                    maxTimelineSpanForSource(if (n.reversed) d - n.sourceOutUs else n.sourceInUs, nextRate)
+                } ?: Long.MAX_VALUE
+            } ?: Long.MAX_VALUE
         val minDelta =
             maxOf(
                 -clip.timelineInUs,
-                previous?.let { (it.timelineInUs + MIN_CLIP_DURATION_US) - it.timelineOutUs } ?: Long.MIN_VALUE,
-                previous?.let { -((it.sourceOutUs - it.sourceInUs) - 1L) } ?: Long.MIN_VALUE,
-                next?.let { n -> if (finiteMediaDurationUs(state, n) != null) -n.sourceInUs else Long.MIN_VALUE }
+                previous?.let { MIN_CLIP_DURATION_US - it.durationUs } ?: Long.MIN_VALUE,
+                previous?.let { -maxTimelineSpanForSource((it.sourceOutUs - it.sourceInUs) - 1L, prevRate) }
                     ?: Long.MIN_VALUE,
+                -nextHeadroom,
             )
         val maxDelta =
             minOf(
                 next?.let { (it.timelineOutUs - MIN_CLIP_DURATION_US) - it.timelineInUs } ?: Long.MAX_VALUE,
-                next?.let { (it.sourceOutUs - it.sourceInUs) - 1L } ?: Long.MAX_VALUE,
-                previous?.let { p -> finiteMediaDurationUs(state, p)?.let { it - p.sourceOutUs } } ?: Long.MAX_VALUE,
+                next?.let { maxTimelineSpanForSource((it.sourceOutUs - it.sourceInUs) - 1L, nextRate) }
+                    ?: Long.MAX_VALUE,
+                prevHeadroom,
+                Long.MAX_VALUE - clip.timelineOutUs,
+                previous?.let { Long.MAX_VALUE - it.timelineOutUs } ?: Long.MAX_VALUE,
             )
         if (minDelta > maxDelta) return state
         val actualDelta = deltaUs.coerceIn(minDelta, maxDelta)
@@ -968,35 +1015,50 @@ object ProjectEditor {
                 ),
             )
         if (previous != null) {
+            val prevSrcDelta = scaleTimelineToSourceUs(actualDelta, prevRate)
             updated =
                 updated.putting(
                     previous.clipId,
-                    previous.copy(
-                        timelineOutUs = previous.timelineOutUs + actualDelta,
-                        sourceOutUs = (previous.sourceOutUs + actualDelta).coerceAtLeast(previous.sourceInUs + 1L),
-                    ),
+                    if (!previous.reversed) {
+                        previous.copy(
+                            timelineOutUs = saturatingAdd(previous.timelineOutUs, actualDelta),
+                            sourceOutUs =
+                                saturatingAdd(previous.sourceOutUs, prevSrcDelta)
+                                    .coerceAtLeast(saturatingAdd(previous.sourceInUs, 1L))
+                                    .let { v -> prevMediaDur?.let { v.coerceAtMost(it) } ?: v },
+                        )
+                    } else {
+                        val safeOut = previous.sourceOutUs.coerceAtLeast(1L)
+                        previous.copy(
+                            timelineOutUs = saturatingAdd(previous.timelineOutUs, actualDelta),
+                            sourceInUs = saturatingSub(previous.sourceInUs, prevSrcDelta).coerceIn(0L, safeOut - 1L),
+                            sourceOutUs = safeOut,
+                        )
+                    },
                 )
         }
         if (next != null) {
-            val nextCopy =
-                if (finiteMediaDurationUs(state, next) != null) {
-                    next.copy(
-                        timelineInUs = next.timelineInUs + actualDelta,
-                        sourceInUs = next.sourceInUs + actualDelta,
-                    )
-                } else {
-                    val nextSourceIn = (next.sourceInUs + actualDelta).coerceAtLeast(0L)
-                    val nextSourceOut = maxOf(next.sourceOutUs, nextSourceIn + 1L)
-                    next.copy(
-                        timelineInUs = next.timelineInUs + actualDelta,
-                        sourceInUs = nextSourceIn,
-                        sourceOutUs = nextSourceOut,
-                    )
-                }
-            // Preserve sourceOut delta for finite case via copy above (timelineIn shifted);
-            // for unbounded case sourceOut stays as computed.
-            updated = updated.putting(next.clipId, nextCopy)
-            // NOTE: finite-case sourceOut shift is applied in copy; unbounded preserves max.
+            val nextSrcDelta = scaleTimelineToSourceUs(actualDelta, nextRate)
+            updated =
+                updated.putting(
+                    next.clipId,
+                    if (!next.reversed) {
+                        val safeOut = next.sourceOutUs.coerceAtLeast(1L)
+                        next.copy(
+                            timelineInUs = saturatingAdd(next.timelineInUs, actualDelta),
+                            sourceInUs = saturatingAdd(next.sourceInUs, nextSrcDelta).coerceIn(0L, safeOut - 1L),
+                            sourceOutUs = safeOut,
+                        )
+                    } else {
+                        next.copy(
+                            timelineInUs = saturatingAdd(next.timelineInUs, actualDelta),
+                            sourceOutUs =
+                                saturatingSub(next.sourceOutUs, nextSrcDelta)
+                                    .coerceAtLeast(saturatingAdd(next.sourceInUs, 1L))
+                                    .let { v -> nextMediaDur?.let { v.coerceAtMost(it) } ?: v },
+                        )
+                    },
+                )
         }
         val updatedComposition = composition.copy(clips = updated)
         return state.copy(

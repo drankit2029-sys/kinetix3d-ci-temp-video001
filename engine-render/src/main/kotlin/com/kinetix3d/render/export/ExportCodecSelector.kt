@@ -243,6 +243,12 @@ object ExportCodecSelector {
         return order
     }
 
+    /** Sanitizes a requested source FPS into `[1.0, maxFps]`, defaulting non-positive/non-finite to 30. */
+    private fun sanitizeSourceFps(
+        rawFps: Double,
+        maxFps: Double,
+    ): Double = (if (rawFps.isFinite() && rawFps > 0.0) rawFps else 30.0).coerceIn(1.0, maxFps.coerceAtLeast(1.0))
+
     /**
      * Pure selection. Returns the first device-supported (codec, profile,
      * rate-control, bitrate) tuple given [probe], clamped to [resolutionCeiling].
@@ -254,7 +260,7 @@ object ExportCodecSelector {
     ): ExportCodecChoice {
         val ceiling = resolutionCeiling(request.profile)
         val (width, height) = clampResolution(request.sourceWidth, request.sourceHeight, ceiling)
-        val fps = request.sourceFps.coerceIn(1.0, ceiling.maxFps)
+        val fps = sanitizeSourceFps(request.sourceFps, ceiling.maxFps)
         val originalRes =
             width == request.sourceWidth.coerceAtLeast(1) && height == request.sourceHeight.coerceAtLeast(1)
 
