@@ -432,8 +432,7 @@ class KinetixRenderView
     }
 
 object RenderViewInputSanitizer {
-    fun sanitizePreviewScale(scale: Float): Float =
-        if (scale.isFinite()) scale.coerceIn(0.1f, 1f) else 0.25f
+    fun sanitizePreviewScale(scale: Float): Float = if (scale.isFinite()) scale.coerceIn(0.1f, 1f) else 0.25f
 
     fun sanitizeViewerSplitFraction(splitFraction: Float): Float =
         (if (splitFraction.isFinite()) splitFraction.coerceIn(0f, 1f) else 1f)

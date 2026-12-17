@@ -11,7 +11,11 @@ class Task044AudioDecodeSliceBoundsTest {
     fun `decode respects prior buffer limit and offset inside capacity`() {
         val backing = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder())
         val shorts = backing.asShortBuffer()
-        shorts.put(100).put(-200).put(300).put(-400)
+        shorts
+            .put(100)
+            .put(-200)
+            .put(300)
+            .put(-400)
         backing.limit(8)
         val out = AudioFormatDecodeHelper.decodePcmBytesToFloats(backing, offset = 2, size = 4, pcmEncoding = 2)
         assertEquals(2, out.size)
@@ -22,7 +26,12 @@ class Task044AudioDecodeSliceBoundsTest {
     @Test
     fun `offset plus size overflow clamps to remaining capacity`() {
         val buf = ByteBuffer.allocateDirect(8).order(ByteOrder.nativeOrder())
-        buf.asShortBuffer().put(1000).put(-1000).put(500).put(-500)
+        buf
+            .asShortBuffer()
+            .put(1000)
+            .put(-1000)
+            .put(500)
+            .put(-500)
         val out = AudioFormatDecodeHelper.decodePcmBytesToFloats(buf, offset = 4, size = Int.MAX_VALUE, pcmEncoding = 2)
         assertEquals(2, out.size)
         assertEquals(500 / 32768f, out[0], 0.0001f)
@@ -32,7 +41,12 @@ class Task044AudioDecodeSliceBoundsTest {
     @Test
     fun `negative offset or non-positive size returns empty array`() {
         val buf = ByteBuffer.allocateDirect(8).order(ByteOrder.nativeOrder())
-        buf.asShortBuffer().put(1).put(2).put(3).put(4)
+        buf
+            .asShortBuffer()
+            .put(1)
+            .put(2)
+            .put(3)
+            .put(4)
         assertEquals(0, AudioFormatDecodeHelper.decodePcmBytesToFloats(buf, -1, 4, 2).size)
         assertEquals(0, AudioFormatDecodeHelper.decodePcmBytesToFloats(buf, 0, 0, 2).size)
         assertEquals(0, AudioFormatDecodeHelper.decodePcmBytesToFloats(buf, 0, -4, 2).size)

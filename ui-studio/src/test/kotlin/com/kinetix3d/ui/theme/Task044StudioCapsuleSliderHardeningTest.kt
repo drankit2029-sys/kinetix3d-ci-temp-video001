@@ -86,7 +86,10 @@ class Task044StudioCapsuleSliderHardeningTest {
         }
         composeRule.onNodeWithText("Gain").performTouchInput {
             down(center)
-            moveBy(androidx.compose.ui.geometry.Offset(viewConfiguration.touchSlop + 40f, 0f))
+            moveBy(
+                androidx.compose.ui.geometry
+                    .Offset(viewConfiguration.touchSlop + 40f, 0f),
+            )
             cancel()
         }
         composeRule.waitForIdle()

@@ -29,7 +29,15 @@ class Task044LiveGlslEditorStateTest {
             error = null,
             params =
                 if (hasGain) {
-                    listOf(GlslParamUi(name = "gain", type = "float", min = 1f, max = 0f, defaultValue = listOf(Float.NaN)))
+                    listOf(
+                        GlslParamUi(
+                            name = "gain",
+                            type = "float",
+                            min = 1f,
+                            max = 0f,
+                            defaultValue = listOf(Float.NaN),
+                        ),
+                    )
                 } else {
                     emptyList()
                 },

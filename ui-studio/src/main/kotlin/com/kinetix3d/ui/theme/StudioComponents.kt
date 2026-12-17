@@ -240,9 +240,7 @@ fun StudioSliderTouchBox(
  * TASK-012D §1.2.2: pure-Kotlin fill-span math for [StudioCapsuleSlider]. Unsigned sliders fill
  * from the track start; bipolar sliders fill from the zero origin outward to the value.
  */
-internal fun sanitizeSliderRange(
-    valueRange: ClosedFloatingPointRange<Float>,
-): ClosedFloatingPointRange<Float> {
+internal fun sanitizeSliderRange(valueRange: ClosedFloatingPointRange<Float>): ClosedFloatingPointRange<Float> {
     val rawStart = if (valueRange.start.isFinite()) valueRange.start else 0f
     val rawEnd = if (valueRange.endInclusive.isFinite()) valueRange.endInclusive else rawStart + 1f
     val lo = minOf(rawStart, rawEnd)

@@ -68,8 +68,7 @@ internal class BiquadFilter(
             return finite.coerceIn(20f, sr * 0.45f)
         }
 
-        private fun safeQ(q: Float): Float =
-            if (q.isFinite() && q > 0f) q.coerceIn(0.1f, 20f) else DEFAULT_Q
+        private fun safeQ(q: Float): Float = if (q.isFinite() && q > 0f) q.coerceIn(0.1f, 20f) else DEFAULT_Q
 
         fun lowPass(
             sampleRate: Int,

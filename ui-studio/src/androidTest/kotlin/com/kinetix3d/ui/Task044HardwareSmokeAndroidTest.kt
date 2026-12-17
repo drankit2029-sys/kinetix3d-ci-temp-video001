@@ -92,7 +92,12 @@ class Task044HardwareSmokeAndroidTest {
     @Test
     fun audioFormatDecodeHelperBoundsSafe() {
         val buf = ByteBuffer.allocateDirect(8).order(ByteOrder.nativeOrder())
-        buf.asShortBuffer().put(1000).put(-1000).put(500).put(-500)
+        buf
+            .asShortBuffer()
+            .put(1000)
+            .put(-1000)
+            .put(500)
+            .put(-500)
         val out = AudioFormatDecodeHelper.decodePcmBytesToFloats(buf, offset = 4, size = Int.MAX_VALUE, pcmEncoding = 2)
         assertEquals(2, out.size)
         assertEquals(0, AudioFormatDecodeHelper.decodePcmBytesToFloats(buf, -1, 4, 2).size)

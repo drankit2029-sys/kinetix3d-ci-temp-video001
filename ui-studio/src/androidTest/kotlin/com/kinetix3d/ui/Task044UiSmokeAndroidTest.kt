@@ -152,7 +152,10 @@ class Task044UiSmokeAndroidTest {
             }
         }
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching { composeRule.onNode(hasSetTextAction()).assertExists(); true }.getOrDefault(false)
+            runCatching {
+                composeRule.onNode(hasSetTextAction()).assertExists()
+                true
+            }.getOrDefault(false)
         }
         composeRule.mainClock.advanceTimeBy(250)
         composeRule.waitForIdle()
