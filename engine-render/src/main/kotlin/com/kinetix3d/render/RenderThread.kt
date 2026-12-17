@@ -378,6 +378,7 @@ class RenderThread(
         val pattern = TestPatternRenderer()
         if (!pattern.initialize()) {
             Log.e(TAG, "test pattern shader failed")
+            runCatching { pattern.release() }
             core.destroy()
             return
         }
