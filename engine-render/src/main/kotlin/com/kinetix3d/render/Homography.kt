@@ -14,6 +14,7 @@ object Homography {
      */
     fun inverseFromUnitSquare(corners: FloatArray): FloatArray? {
         if (corners.size != 8) return null
+        if (corners.any { !it.isFinite() }) return null
         val x0 = corners[0]
         val y0 = corners[1]
         val x1 = corners[2]
@@ -47,7 +48,7 @@ object Homography {
             h = 0f
         } else {
             val den = dx1 * dy2 - dx2 * dy1
-            if (abs(den) < EPSILON) return null
+            if (!den.isFinite() || abs(den) < EPSILON) return null
             g = (dx3 * dy2 - dx2 * dy3) / den
             h = (dx1 * dy3 - dx3 * dy1) / den
             a = x1 - x0 + g * x1
@@ -58,7 +59,7 @@ object Homography {
             f = y0
         }
         val det = a * (e - f * h) - b * (d - f * g) + c * (d * h - e * g)
-        if (abs(det) < EPSILON) return null
+        if (!det.isFinite() || abs(det) < EPSILON) return null
         val m00 = (e - f * h) / det
         val m01 = (c * h - b) / det
         val m02 = (b * f - c * e) / det
@@ -68,17 +69,23 @@ object Homography {
         val m20 = (d * h - e * g) / det
         val m21 = (b * g - a * h) / det
         val m22 = (a * e - b * d) / det
-        return floatArrayOf(
-            m00,
-            m10,
-            m20,
-            m01,
-            m11,
-            m21,
-            m02,
-            m12,
-            m22,
-        )
+        val result =
+            floatArrayOf(
+                m00,
+                m10,
+                m20,
+                m01,
+                m11,
+                m21,
+                m02,
+                m12,
+                m22,
+            )
+        if (!result.all { it.isFinite() }) return null
+        for (i in result.indices) {
+            if (result[i] == 0f) result[i] = 0f
+        }
+        return result
     }
 
     private const val EPSILON = 1e-6f

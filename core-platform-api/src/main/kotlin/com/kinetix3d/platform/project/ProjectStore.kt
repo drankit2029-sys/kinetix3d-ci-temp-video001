@@ -15,6 +15,7 @@ import com.kinetix3d.model.ProjectReducer
 import com.kinetix3d.model.ProjectState
 import com.kinetix3d.model.WalJournal
 import com.kinetix3d.platform.wal.AndroidWalJournal
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -88,14 +89,14 @@ class ProjectStore(
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 if (!projectFile.isFile) return@withLock LoadResult.NotFound
-                try {
-                    val state = ProjectFileCodec.decode(projectFile.readBytes())
-                    LoadResult.Loaded(state)
-                } catch (t: Throwable) {
-                    val backupFile = File(directory, projectFile.name + ".corrupt")
-                    renameCorruptAside(projectFile, backupFile)
-                    LoadResult.Corrupt(backupFile, t)
-                }
+                ProjectStoreLoadPolicy.executeLoad(
+                    load = { LoadResult.Loaded(ProjectFileCodec.decode(projectFile.readBytes())) },
+                    onCorrupt = { t ->
+                        val backupFile = File(directory, projectFile.name + ".corrupt")
+                        renameCorruptAside(projectFile, backupFile)
+                        LoadResult.Corrupt(backupFile, t)
+                    },
+                )
             }
         }
 
@@ -263,6 +264,27 @@ internal fun replaceWithBackup(
 ) = ProjectStoreAtomicPolicy.replaceWithBackup(source, target)
 
 /**
+ * Load wrapper shared by [ProjectStore.loadResult]: only ordinary exceptions
+ * are corruption. Cancellation and JVM errors must propagate untouched so a
+ * cancelled load never renames a healthy `.kproj` aside as `.corrupt`.
+ */
+object ProjectStoreLoadPolicy {
+    inline fun <T> executeLoad(
+        load: () -> T,
+        onCorrupt: (Exception) -> T,
+    ): T =
+        try {
+            load()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Error) {
+            throw e
+        } catch (e: Exception) {
+            onCorrupt(e)
+        }
+}
+
+/**
  * Atomic publication helpers shared by [ProjectStore]: the destination is
  * never deleted before a successful move, and a failed publish restores the
  * previous snapshot instead of losing it. Pure JVM (no Android).
@@ -286,6 +308,7 @@ object ProjectStoreAtomicPolicy {
             if (movedToBackup && backup.exists()) {
                 runCatching { Files.move(backup.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING) }
             }
+            if (t is Error) throw t
             throw IllegalStateException("Failed to publish ${target.name}", t)
         }
         runCatching { backup.delete() }

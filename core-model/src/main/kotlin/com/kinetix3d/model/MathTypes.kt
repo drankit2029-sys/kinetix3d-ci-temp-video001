@@ -30,7 +30,8 @@ data class Vec2(
 
     fun normalized(): Vec2 {
         val len = length()
-        return if (len > 1e-6f) Vec2(x / len, y / len) else ZERO
+        if (!x.isFinite() || !y.isFinite() || !len.isFinite() || len <= 1e-6f) return ZERO
+        return Vec2(x / len, y / len)
     }
 
     fun lerp(
@@ -76,7 +77,8 @@ data class Vec3(
 
     fun normalized(): Vec3 {
         val len = length()
-        return if (len > 1e-6f) Vec3(x / len, y / len, z / len) else ZERO
+        if (!x.isFinite() || !y.isFinite() || !z.isFinite() || !len.isFinite() || len <= 1e-6f) return ZERO
+        return Vec3(x / len, y / len, z / len)
     }
 
     fun lerp(
@@ -115,7 +117,10 @@ data class Quaternion(
 
     fun normalized(): Quaternion {
         val len = length()
-        return if (len > 1e-6f) Quaternion(x / len, y / len, z / len, w / len) else IDENTITY
+        if (!x.isFinite() || !y.isFinite() || !z.isFinite() || !w.isFinite() || !len.isFinite() || len <= 1e-6f) {
+            return IDENTITY
+        }
+        return Quaternion(x / len, y / len, z / len, w / len)
     }
 
     fun conjugate(): Quaternion = Quaternion(-x, -y, -z, w)
@@ -143,7 +148,9 @@ data class Quaternion(
             axis: Vec3,
             angleRadians: Float,
         ): Quaternion {
+            if (!angleRadians.isFinite()) return IDENTITY
             val n = axis.normalized()
+            if (n == Vec3.ZERO) return IDENTITY
             val half = angleRadians * 0.5f
             val s = sin(half)
             return Quaternion(n.x * s, n.y * s, n.z * s, cos(half))
@@ -159,6 +166,7 @@ data class Quaternion(
             // which would otherwise skew the dot product and the sin-weighted sum.
             val start = from.normalized()
             var target = to.normalized()
+            if (!t.isFinite()) return start
             var dot = start.x * target.x + start.y * target.y + start.z * target.z + start.w * target.w
             if (dot < 0f) {
                 target = Quaternion(-target.x, -target.y, -target.z, -target.w)
@@ -174,6 +182,15 @@ data class Quaternion(
             }
             val theta = acos(dot.coerceIn(-1f, 1f))
             val sinTheta = sin(theta)
+            if (!sinTheta.isFinite() || abs(sinTheta) < 1e-6f) {
+                // Nearly antipodal or a degenerate sine: normalized linear interpolation.
+                return Quaternion(
+                    start.x + (target.x - start.x) * t,
+                    start.y + (target.y - start.y) * t,
+                    start.z + (target.z - start.z) * t,
+                    start.w + (target.w - start.w) * t,
+                ).normalized()
+            }
             val a = sin((1f - t) * theta) / sinTheta
             val b = sin(t * theta) / sinTheta
             return Quaternion(

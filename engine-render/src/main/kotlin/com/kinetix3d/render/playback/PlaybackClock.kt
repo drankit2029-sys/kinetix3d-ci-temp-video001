@@ -17,14 +17,14 @@ class PlaybackClock(
             anchorPtsUs = anchorPtsUs.coerceIn(0L, field)
         }
 
-    var frameRate: Double = frameRate.coerceAtLeast(1.0)
+    var frameRate: Double = sanitizeFrameRate(frameRate)
         set(value) {
-            field = value.coerceAtLeast(1.0)
+            field = sanitizeFrameRate(value)
         }
 
-    var speed: Float = 1f
+    var speed: Float = DEFAULT_SPEED
         set(value) {
-            field = value.coerceIn(MIN_SPEED, MAX_SPEED)
+            field = sanitizeSpeed(value)
         }
 
     var loop: Boolean = false
@@ -97,7 +97,15 @@ class PlaybackClock(
     }
 
     private companion object {
+        private const val DEFAULT_FRAME_RATE = 60.0
+        private const val DEFAULT_SPEED = 1f
         private const val MIN_SPEED = 0.1f
         private const val MAX_SPEED = 8f
+
+        private fun sanitizeFrameRate(v: Double): Double =
+            if (v.isFinite()) v.coerceAtLeast(1.0) else DEFAULT_FRAME_RATE
+
+        private fun sanitizeSpeed(v: Float): Float =
+            if (v.isFinite()) v.coerceIn(MIN_SPEED, MAX_SPEED) else DEFAULT_SPEED
     }
 }

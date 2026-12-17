@@ -2,6 +2,12 @@ package com.kinetix3d.media
 
 import kotlin.math.sqrt
 
+/** Clamps [value] to the normalized 0..1 range, substituting [fallback] when it is not finite. */
+private fun sanitizeUnit(
+    value: Float,
+    fallback: Float = 0f,
+): Float = if (value.isFinite()) value.coerceIn(0f, 1f) else fallback
+
 /**
  * Normalized RMS energy envelope sampled on a fixed hop grid. Values are in
  * `0f..1f`; [sampleAt] linearly interpolates between adjacent hops.
@@ -13,15 +19,15 @@ data class AudioEnvelope(
     /** Linearly interpolated normalized RMS envelope in 0f..1f at [ptsUs]. */
     fun sampleAt(ptsUs: Long): Float {
         if (values.isEmpty() || hopUs <= 0L) return 0f
-        if (values.size == 1 || ptsUs <= 0L) return values[0].coerceIn(0f, 1f)
+        if (values.size == 1 || ptsUs <= 0L) return sanitizeUnit(values[0])
         val lastIndex = values.size - 1
         val lastPtsUs = lastIndex.toLong() * hopUs
-        if (ptsUs >= lastPtsUs) return values.last().coerceIn(0f, 1f)
+        if (ptsUs >= lastPtsUs) return sanitizeUnit(values.last())
         val baseIndex = (ptsUs / hopUs).toInt()
         val fraction = (ptsUs % hopUs).toFloat() / hopUs.toFloat()
-        val a = values[baseIndex].coerceIn(0f, 1f)
-        val b = values[baseIndex + 1].coerceIn(0f, 1f)
-        return (a + (b - a) * fraction).coerceIn(0f, 1f)
+        val a = sanitizeUnit(values[baseIndex])
+        val b = sanitizeUnit(values[baseIndex + 1])
+        return sanitizeUnit(a + (b - a) * fraction)
     }
 
     override fun equals(other: Any?): Boolean {
@@ -113,7 +119,7 @@ object BeatDetector {
             }
         val envelope = AudioEnvelope(hopUs = hopUs, values = normalizedRms)
 
-        val sensitivityClamped = sensitivity.coerceIn(0f, 1f)
+        val sensitivityClamped = sanitizeUnit(sensitivity, fallback = 0.5f)
         val multiplier = 2.4f - sensitivityClamped * 1.4f
         val minSpacingUs = minSpacingMs.coerceAtLeast(50).toLong() * 1_000L
 
