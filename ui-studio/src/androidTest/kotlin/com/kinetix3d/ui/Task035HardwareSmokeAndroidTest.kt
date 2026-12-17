@@ -66,7 +66,7 @@ class Task035HardwareSmokeAndroidTest {
                 acquire = { "resource" },
                 release = { releases++ },
             ) { it.length }
-        assertEquals(3, length)
+        assertEquals("resource".length, length)
         assertEquals(1, releases)
         var releasedOnFailure = false
         val failure =
