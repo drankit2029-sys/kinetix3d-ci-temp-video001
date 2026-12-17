@@ -129,9 +129,15 @@ class UriArchiveStreamSource(
     override val extension: String by lazy { deriveExtension() }
 
     override val declaredSizeBytes: Long? by lazy {
-        runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }
-            .getOrNull()
-            ?.takeIf { it >= 0L }
+        val afdLength =
+            runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull()
+        val columnSize =
+            runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+                }
+            }.getOrNull()
+        ArchiveUriReadabilityPolicy.resolveDeclaredSizeBytes(afdLength, columnSize)
     }
 
     override fun openInputStream(): InputStream =
@@ -158,6 +164,24 @@ private fun String.sanitizeExtension(): String =
         .trimStart('.')
         .lowercase()
         .filter { it.isLetterOrDigit() }
+
+/**
+ * Pure-Kotlin SAF policy for archive URIs (TASK-034 §2.5). Stream-only SAF
+ * providers expose no AssetFileDescriptor, so readability and declared size
+ * must fall back to the open stream / OpenableColumns instead of reporting
+ * the archive as unreadable or sizeless.
+ */
+object ArchiveUriReadabilityPolicy {
+    fun resolveDeclaredSizeBytes(
+        afdLength: Long?,
+        openableColumnSize: Long?,
+    ): Long? = afdLength?.takeIf { it >= 0L } ?: openableColumnSize?.takeIf { it >= 0L }
+
+    fun isSafUriReadable(
+        afdAvailable: Boolean,
+        streamAvailable: Boolean,
+    ): Boolean = afdAvailable || streamAvailable
+}
 
 object PortableProjectArchive {
     const val SCHEMA_VERSION: Int = 1
@@ -870,13 +894,21 @@ object PortableProjectArchive {
             else -> File(uri).isFile
         }
 
-    /** SAF-aware readability probe: AFD probe for `content://`/`file://`, `File.isFile` otherwise. */
+    /** SAF-aware readability probe: AFD or stream for `content://`/`file://`, `File.isFile` otherwise. */
     private fun safUriReadable(resolver: ContentResolver): (String) -> Boolean =
         { uri ->
             if (uri.startsWith("content://") || uri.startsWith("file://")) {
-                runCatching {
-                    resolver.openAssetFileDescriptor(Uri.parse(uri), "r")?.use { true } ?: false
-                }.getOrDefault(false)
+                val parsed = Uri.parse(uri)
+                val afdAvailable =
+                    runCatching { resolver.openAssetFileDescriptor(parsed, "r")?.use { true } ?: false }
+                        .getOrDefault(false)
+                val streamAvailable =
+                    if (afdAvailable) {
+                        false
+                    } else {
+                        runCatching { resolver.openInputStream(parsed)?.use { true } ?: false }.getOrDefault(false)
+                    }
+                ArchiveUriReadabilityPolicy.isSafUriReadable(afdAvailable, streamAvailable)
             } else {
                 File(uri).isFile
             }

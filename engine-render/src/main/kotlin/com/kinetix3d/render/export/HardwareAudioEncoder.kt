@@ -14,6 +14,7 @@ import android.util.Log
 import com.kinetix3d.media.AudioClipSource
 import com.kinetix3d.media.OfflineAudioMixer
 import com.kinetix3d.media.TimelineAudioMixPlan
+import com.kinetix3d.render.MediaCodecInputSlotPolicy
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CancellationException
@@ -226,12 +227,27 @@ internal class HardwareAudioEncoder(
     ): Long {
         val bytesPerFrame = channels * 2
         var queued = 0
+        var consecutiveEmptyReclaims = 0
         while (queued < pcm.limit()) {
             if (task.isCancelled()) throw CancellationException("Export cancelled")
             val index = encoder.dequeueInputBuffer(INPUT_TIMEOUT_US)
             if (index >= 0) {
-                val input = encoder.getInputBuffer(index) ?: continue
-                input.clear()
+                val input = encoder.getInputBuffer(index)
+                val action = MediaCodecInputSlotPolicy.decideSlotAction(hasBuffer = input != null, sampleSize = 0)
+                if (action == MediaCodecInputSlotPolicy.InputSlotAction.RECLAIM_EMPTY) {
+                    // Hand the slot back empty; a leaked slot starves the encoder.
+                    encoder.queueInputBuffer(index, 0, 0, 0L, 0)
+                    consecutiveEmptyReclaims++
+                    if (consecutiveEmptyReclaims > EMPTY_RECLAIM_SPIN_CAP) {
+                        throw IllegalStateException(
+                            "Audio encoder input slot reclaim spin exceeded $EMPTY_RECLAIM_SPIN_CAP",
+                        )
+                    }
+                    Thread.sleep(1L)
+                    continue
+                }
+                consecutiveEmptyReclaims = 0
+                input!!.clear()
                 val chunkFramesOffset = (queued / bytesPerFrame).toLong()
                 val chunkPtsUs = AacPriming.inputPtsUs(fedFrames + chunkFramesOffset, audioSampleRate)
                 val chunk = (minOf(input.remaining(), pcm.limit() - queued) / bytesPerFrame) * bytesPerFrame
@@ -332,5 +348,6 @@ internal class HardwareAudioEncoder(
         const val AUDIO_ENCODE_JOIN_TIMEOUT_MS = 60_000L
         const val AUDIO_CANCEL_JOIN_TIMEOUT_MS = 2_500L
         const val AUDIO_MAX_INPUT_SIZE = 16_384
+        const val EMPTY_RECLAIM_SPIN_CAP = 64
     }
 }
