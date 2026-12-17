@@ -15,6 +15,7 @@ import android.media.MediaFormat
 import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicLong
 
 object AudioPrerollTrimmer {
     fun samplesToSkip(
@@ -550,6 +551,48 @@ internal class TimelinePlaybackLifecycle {
 }
 
 /**
+ * Generation-guarded seek protocol for [TimelineAudioPlayback], pure JVM so the
+ * barrier is unit-testable without an AudioTrack. [requestSeek] stores the
+ * target before bumping the generation, and [consumePendingSeek] reads the
+ * generation before the target: a consumer can never pair a fresh generation
+ * with a stale target, and a seek requested mid-flight stays pending until its
+ * own generation is committed.
+ */
+internal class TimelineSeekBarrier {
+    private val seekGeneration = AtomicLong(0L)
+    private val appliedSeekGeneration = AtomicLong(0L)
+    private val pendingSeekUs = AtomicLong(0L)
+
+    fun requestSeek(positionUs: Long) {
+        // Target first, generation second: observing the new generation
+        // guarantees observing the matching target.
+        pendingSeekUs.set(positionUs.coerceAtLeast(0L))
+        seekGeneration.incrementAndGet()
+    }
+
+    fun currentGeneration(): Long = seekGeneration.get()
+
+    fun isSeekPending(): Boolean = seekGeneration.get() != appliedSeekGeneration.get()
+
+    fun markInitialized(startUs: Long) {
+        pendingSeekUs.set(startUs.coerceAtLeast(0L))
+        appliedSeekGeneration.set(seekGeneration.get())
+    }
+
+    fun consumePendingSeek(): Pair<Long, Long>? {
+        // Generation before target: if a newer request lands in between, the
+        // old generation is committed and the newer one stays pending.
+        val gen = seekGeneration.get()
+        val target = pendingSeekUs.get()
+        return if (gen != appliedSeekGeneration.get()) gen to target else null
+    }
+
+    fun commitAppliedSeek(gen: Long) {
+        appliedSeekGeneration.set(gen)
+    }
+}
+
+/**
  * Real-time multi-track preview playback (TASK-P0D §1.3): drives
  * [StreamingMultiTrackMixer] into an AudioTrack (USAGE_MEDIA, PCM16 stereo
  * 48 kHz, MODE_STREAM) on a THREAD_PRIORITY_AUDIO thread. Seek-safe via a
@@ -562,12 +605,7 @@ class TimelineAudioPlayback(
 ) : AutoCloseable {
     private val mixer =
         StreamingMultiTrackMixer(initialPlan, readerFactory = { MediaClipBlockReader(it, context = context) })
-    private val seekGeneration =
-        java.util.concurrent.atomic
-            .AtomicLong(0L)
-    private val pendingSeekUs =
-        java.util.concurrent.atomic
-            .AtomicLong(0L)
+    private val seekBarrier = TimelineSeekBarrier()
     private val clockGuard = AudioClockGuard()
     private val frameClock = ExactAudioFrameClock()
     private val lifecycle = TimelinePlaybackLifecycle()
@@ -605,14 +643,18 @@ class TimelineAudioPlayback(
     fun updateMasterDsp(config: MasterDspConfig) = mixer.updateMasterDsp(config)
 
     fun start(startUs: Long) {
+        val clamped = startUs.coerceAtLeast(0L)
         synchronized(lifecycleLock) {
             if (!lifecycle.beginStart()) {
                 // Already running: resume (pause may have parked the loop) and seek.
-                seekToUs(startUs)
+                seekToUs(clamped)
                 return
             }
-            frameClock.reset(startUs)
+            frameClock.reset(clamped)
             currentPosUs = frameClock.positionUs()
+            // Under lifecycleLock: an off-main-thread seekToUs() can neither
+            // race the reset nor be swallowed by it.
+            seekBarrier.markInitialized(clamped)
             workerExited = false
             releaseRequested = false
             val t = Thread({ renderLoop() }, "KinetixTimelineAudio")
@@ -622,8 +664,7 @@ class TimelineAudioPlayback(
     }
 
     fun seekToUs(positionUs: Long) {
-        seekGeneration.incrementAndGet()
-        pendingSeekUs.set(positionUs.coerceAtLeast(0L))
+        synchronized(lifecycleLock) { seekBarrier.requestSeek(positionUs) }
     }
 
     fun pause() {
@@ -660,8 +701,12 @@ class TimelineAudioPlayback(
 
     fun isActive(): Boolean = lifecycle.running && audioTrack?.playState == android.media.AudioTrack.PLAYSTATE_PLAYING
 
-    /** Current mixed timeline position for the transport clock (null when stopped). */
-    fun positionUsOrNull(): Long? = if (lifecycle.running) currentPosUs else null
+    /**
+     * Current mixed timeline position for the transport clock, or null when
+     * inactive or mid-seek: never hands out a stale position (e.g. the EOF
+     * 1_000_000L) while the audio thread is paused/waking up.
+     */
+    fun positionUsOrNull(): Long? = if (isActive() && !seekBarrier.isSeekPending()) currentPosUs else null
 
     /** Live-preview volume (mute); idempotent and safe before the AudioTrack exists. */
     fun setVolume(volume: Float) {
@@ -713,13 +758,26 @@ class TimelineAudioPlayback(
             // Apply pre-start mute/volume state before play() so it is never raced.
             track.setVolume(if (globalMuted) 0f else userVolume)
             track.play()
-            var generationAtSeek = seekGeneration.get()
             var wasPlaying = true
             while (lifecycle.running) {
                 if (!lifecycle.playing) {
                     wasPlaying = false
                     Thread.sleep(5L)
                     continue
+                }
+                // Seek barrier first: a paused -> resumed AudioTrack must be
+                // flushed and re-anchored to the target before track.play().
+                val seek = seekBarrier.consumePendingSeek()
+                if (seek != null) {
+                    val (gen, target) = seek
+                    runCatching { track.pause() }
+                    runCatching { track.flush() }
+                    clockGuard.reset()
+                    frameClock.reset(target)
+                    currentPosUs = frameClock.positionUs()
+                    mixer.seekToUs(target)
+                    seekBarrier.commitAppliedSeek(gen)
+                    runCatching { track.play() }
                 }
                 if (!wasPlaying) {
                     // pause() parked the AudioTrack; resume it before rendering so
@@ -729,26 +787,13 @@ class TimelineAudioPlayback(
                         runCatching { track.play() }
                     }
                 }
-                val gen = seekGeneration.get()
-                if (gen != generationAtSeek) {
-                    // Seek barrier on the audio thread (no teardown).
-                    generationAtSeek = gen
-                    val target = pendingSeekUs.get()
-                    runCatching { track.pause() }
-                    runCatching { track.flush() }
-                    clockGuard.reset()
-                    frameClock.reset(target)
-                    currentPosUs = frameClock.positionUs()
-                    mixer.seekToUs(target)
-                    runCatching { track.play() }
-                }
-                val blockGeneration = seekGeneration.get()
+                val blockGeneration = seekBarrier.currentGeneration()
                 val frames = mixer.renderBlock(currentPosUs, out)
                 if (frames <= 0) {
                     Thread.sleep(5L)
                     continue
                 }
-                if (seekGeneration.get() != blockGeneration) continue // discard stale block
+                if (seekBarrier.currentGeneration() != blockGeneration) continue // discard stale block
                 for (i in 0 until frames * 2) {
                     val v = out[i].let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
                     val sShort = (v * 32767f).toInt().toShort()
@@ -756,7 +801,11 @@ class TimelineAudioPlayback(
                     pcmBytes[i * 2 + 1] = ((sShort.toInt() ushr 8) and 0xFF).toByte()
                 }
                 track.write(pcmBytes, 0, frames * 4, android.media.AudioTrack.WRITE_BLOCKING)
-                currentPosUs = frameClock.advance(frames)
+                // Never overwrite a concurrent seek's position: only advance
+                // when the block's generation is still current and applied.
+                if (!seekBarrier.isSeekPending() && seekBarrier.currentGeneration() == blockGeneration) {
+                    currentPosUs = frameClock.advance(frames)
+                }
                 _vuSnapshot.value = mixer.vuSnapshot()
             }
         } catch (throwable: Throwable) {
