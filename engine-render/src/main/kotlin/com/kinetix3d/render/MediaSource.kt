@@ -15,6 +15,31 @@ import android.opengl.GLUtils
 import android.util.Log
 import java.io.File
 
+/**
+ * TASK-035 §2.1: pure-Kotlin guard policy for short-lived native resources.
+ *
+ * [MediaMetadataRetriever] only implements [AutoCloseable] from API 29, while
+ * minSdk is 26, so callers use [withGuardedResource] instead of `use {}`.
+ */
+object MediaSourceGuardPolicy {
+    fun computeFrameTimestampUs(durationMs: Long?): Long =
+        if (durationMs != null && durationMs > 0L) (durationMs / 2L) * 1000L else 0L
+
+    inline fun <R, T> withGuardedResource(
+        acquire: () -> R,
+        crossinline release: (R) -> Unit,
+        block: (R) -> T,
+    ): T {
+        val resource = acquire()
+        return try {
+            block(resource)
+        } finally {
+            // Never mask the block result or exception with a release failure.
+            runCatching { release(resource) }
+        }
+    }
+}
+
 class MediaSource(
     private val path: String,
 ) : SourceTexture {
@@ -89,16 +114,21 @@ class MediaSource(
 
     private fun decodeVideoFrame(file: File): Bitmap? =
         try {
-            val retriever = MediaMetadataRetriever()
-            retriever.setDataSource(file.absolutePath)
-            val durationMs =
-                retriever
-                    .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                    ?.toLongOrNull()
-                    ?: 0L
-            val timeUs = if (durationMs > 0L) (durationMs / 2L) * 1000L else 0L
-            val frame = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            retriever.release()
+            val frame =
+                MediaSourceGuardPolicy.withGuardedResource(
+                    acquire = { MediaMetadataRetriever() },
+                    release = { it.release() },
+                ) { retriever ->
+                    retriever.setDataSource(file.absolutePath)
+                    val durationMs =
+                        retriever
+                            .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            ?.toLongOrNull()
+                            ?: 0L
+                    val timeUs = MediaSourceGuardPolicy.computeFrameTimestampUs(durationMs)
+                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }
+            // The retriever is released before scaling (API 26 safe; never close()).
             scaleDown(frame)
         } catch (throwable: Throwable) {
             Log.w(TAG, "video frame decode failed for ${file.name}", throwable)
