@@ -9,9 +9,6 @@ import com.kinetix3d.render.KinetixRenderView
 import com.kinetix3d.render.SynchronousVideoFramePolicy
 import com.kinetix3d.render.export.GifExporter
 import com.kinetix3d.render.text.Text2DKernel
-import java.io.ByteArrayOutputStream
-import java.io.File
-import kotlin.math.round
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -22,6 +19,9 @@ import org.junit.Test
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.math.round
 
 /**
  * TASK-032 hardware smoke: no Compose test rule and no UI-test framework (AVD API <= 36,
@@ -98,7 +98,13 @@ class Task032HardwareSmokeAndroidTest {
         val previous = StrictMode.getThreadPolicy()
         try {
             KinetixRenderView.allowTestFixtureAutoload = true
-            StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().penaltyDeath().build())
+            StrictMode.setThreadPolicy(
+                StrictMode.ThreadPolicy
+                    .Builder()
+                    .detectDiskReads()
+                    .penaltyDeath()
+                    .build(),
+            )
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 KinetixRenderView(context).release()
             }

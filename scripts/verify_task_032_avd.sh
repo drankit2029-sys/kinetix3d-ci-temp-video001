@@ -87,7 +87,7 @@ run_gradle() { flock -w 900 /tmp/kinetix3d_gradle.lock ./gradlew --no-daemon --m
 # ---------------------------------------------------------------------------
 # Gate 0: Protected-6 SHA-256 pins, coreV100==14, ABI==4, TASK-031 §5 wc -l caps.
 # ---------------------------------------------------------------------------
-log "GATE 0: Verifying Protected-6 pins, coreV100, ABI and the TASK-031 caps..."
+
 python3 - "$ROOT_DIR" "$OUT_DIR/gate0_static.json" "$GIT_BASE" <<'PY'
 import hashlib
 import json
@@ -361,7 +361,8 @@ else
     AVD_LEASE_ID="$("$HOME/bin/resmgr" request --resource emulator --profile phone --task "TASK-032 AVD smoke matrix" 2>/dev/null || true)"
   fi
 
-  AVD_SERIAL="$(adb devices | awk '/^emulator-[0-9]+\tdevice$/ && !seen {print $1; seen=1}' | tr -d '\r')"
+  if [[ "${ADB_SERIAL:-}" == emulator-* ]]; then AVD_SERIAL="$ADB_SERIAL"
+  else AVD_SERIAL="$(adb devices | awk '/^emulator-[0-9]+\tdevice$/ && !seen {print $1; seen=1}' | tr -d '\r')"; fi
   [ -n "$AVD_SERIAL" ] || { log "FAIL: No running AVD emulator found (set SKIP_AVD=1 on headless VM)"; exit 1; }
   AVD_SDK="$(adb -s "$AVD_SERIAL" shell getprop ro.build.version.sdk | tr -d '\r')"
   [ "${AVD_SDK:-99}" -le 36 ] || { log "FAIL: AVD API level $AVD_SDK > 36"; exit 1; }
