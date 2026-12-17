@@ -157,7 +157,14 @@ class Task042HardwareSmokeAndroidTest {
             )
         assertSame("addClip must refuse a locked track", locked, ProjectEditor.addClip(locked, "V1", 0L, 1_000_000L))
         val inserted = ProjectEditor.addClip(locked, "V2", 0L, 1_000_000L)
-        assertEquals("V2", inserted.activeComposition().clips.values.single().trackId)
+        assertEquals(
+            "V2",
+            inserted
+                .activeComposition()
+                .clips.values
+                .single()
+                .trackId,
+        )
         verifiedChecks += "project_editor_add_clip_locked_track"
     }
 
