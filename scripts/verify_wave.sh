@@ -55,20 +55,28 @@ fi
 WAVE_UPPER="$(printf '%s' "$WAVE" | tr 'a-z' 'A-Z')"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/build/verify_wave_${WAVE}}"
 mkdir -p "$OUT_DIR"
+WAVE_ENV="$ROOT_DIR/scripts/waves/${WAVE}.env"
+if [ -f "$WAVE_ENV" ]; then
+  # shellcheck disable=SC1090
+  source "$WAVE_ENV"
+elif [ "$WAVE" != "041_045" ]; then
+  echo "FAIL: missing wave config $WAVE_ENV" >&2
+  exit 1
+fi
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 
 # AVD compact-api36 instrumentation package/class constants.
 UI_TEST_PKG="com.kinetix3d.ui.test"
-UI_TEST_CLASS="com.kinetix3d.ui.MegaWave041045UiSmokeAndroidTest"
-HW_TEST_CLASS="com.kinetix3d.ui.MegaWave041045HardwareSmokeAndroidTest"
-UI_TEST_KT="ui-studio/src/androidTest/kotlin/com/kinetix3d/ui/MegaWave041045UiSmokeAndroidTest.kt"
-HW_TEST_KT="ui-studio/src/androidTest/kotlin/com/kinetix3d/ui/MegaWave041045HardwareSmokeAndroidTest.kt"
+UI_TEST_CLASS="${UI_TEST_CLASS:-com.kinetix3d.ui.MegaWave041045UiSmokeAndroidTest}"
+HW_TEST_CLASS="${HW_TEST_CLASS:-com.kinetix3d.ui.MegaWave041045HardwareSmokeAndroidTest}"
+UI_TEST_KT="${UI_TEST_KT:-ui-studio/src/androidTest/kotlin/com/kinetix3d/ui/MegaWave041045UiSmokeAndroidTest.kt}"
+HW_TEST_KT="${HW_TEST_KT:-ui-studio/src/androidTest/kotlin/com/kinetix3d/ui/MegaWave041045HardwareSmokeAndroidTest.kt}"
 UI_TEST_APK="$ROOT_DIR/ui-studio/build/outputs/apk/androidTest/debug/ui-studio-debug-androidTest.apk"
 DEVICE_OUT_DIR="files/wave_${WAVE}_out"
 PSS_LIMIT_KB=389120 # 380 MB
 
 # §1 owned-file manifest: 27 production files + 17 lane tests + 4 integration QA files.
-WAVE_MANIFEST="
+WAVE_MANIFEST="${WAVE_MANIFEST:-
 core-model/src/main/kotlin/com/kinetix3d/model/MathTypes.kt
 core-model/src/main/kotlin/com/kinetix3d/model/PolygonShape.kt
 core-model/src/test/kotlin/com/kinetix3d/model/Task042MathTypesFiniteGuardTest.kt
@@ -117,9 +125,9 @@ ui-studio/src/test/kotlin/com/kinetix3d/ui/Task044PillSearchAndStage3dA11yTest.k
 ui-studio/src/test/kotlin/com/kinetix3d/ui/Task045ExportRestoreColorAndMixerA11yTest.kt
 scripts/burst_sm_m366b.sh
 scripts/verify_wave.sh
-"
+}"
 # §1 line caps for the 27 owned production files (path cap pairs).
-WAVE_CAPS="
+WAVE_CAPS="${WAVE_CAPS:-
 engine-render/src/main/kotlin/com/kinetix3d/render/CurveDeformKernel.kt 500
 engine-render/src/main/kotlin/com/kinetix3d/render/playback/PlaybackClock.kt 140
 engine-media/src/main/kotlin/com/kinetix3d/media/BeatDetector.kt 220
@@ -147,7 +155,18 @@ ui-studio/src/main/kotlin/com/kinetix3d/ui/inspector/Stage3dParticlesGlslSection
 ui-studio/src/main/kotlin/com/kinetix3d/ui/state/ExportCoordinator.kt 255
 ui-studio/src/main/kotlin/com/kinetix3d/ui/ObsidianColorPickerSheet.kt 565
 ui-studio/src/main/kotlin/com/kinetix3d/ui/AudioMixerSheet.kt 910
-"
+}"
+
+# Gate 1 & Gate 3 floors/expected checks: 041_045 defaults, overridden by scripts/waves/<wave>.env.
+FLOOR_NON_ROBORAZZI="${FLOOR_NON_ROBORAZZI:-2557}"
+FLOOR_UI_STUDIO="${FLOOR_UI_STUDIO:-927}"
+FLOOR_ROBORAZZI="${FLOOR_ROBORAZZI:-106}"
+ROBORAZZI_GOLDENS="${ROBORAZZI_GOLDENS:-93}"
+FLOOR_TOTAL="${FLOOR_TOTAL:-2663}"
+FLOOR_NEW_WAVE="${FLOOR_NEW_WAVE:-72}"
+NEW_WAVE_TEST_REGEX="${NEW_WAVE_TEST_REGEX:-Task04[1-5]}"
+EXPECTED_UI_CHECKS="${EXPECTED_UI_CHECKS:-18}"
+EXPECTED_HW_CHECKS="${EXPECTED_HW_CHECKS:-15}"
 
 # Single cross-process Gradle serializer: every ./gradlew call goes through here.
 run_gradle() { flock -w 900 /tmp/kinetix3d_gradle.lock ./gradlew --no-daemon --max-workers=2 "$@"; }
@@ -313,7 +332,7 @@ while IFS= read -r f; do
   printf '%s\n' "$WAVE_MANIFEST" | grep -Fxq "$f" || OUT_OF_SCOPE+="$f"$'\n'
 done <<< "$CHANGED_FILES"
 if [ -n "$OUT_OF_SCOPE" ]; then
-  log "FAIL: files outside the §1 manifest (not owned by MEGA-WAVE-041-045):"
+  log "FAIL: files outside the §1 manifest (not owned by WAVE_${WAVE_UPPER}):"
   printf '%s' "$OUT_OF_SCOPE"
   exit 1
 fi
@@ -395,8 +414,9 @@ PY
 
 # ---------------------------------------------------------------------------
 # Gate 1: 8-module JVM tests + :ui-studio Roborazzi verify + lintDebug floors.
-# non_roborazzi >= 2,557, :ui-studio >= 927, roborazzi = 106 (93/93 PNGs
-# 0-diff), total >= 2,663, new_wave >= 72 (Task04[1-5]*), 0 failures.
+# Floors/regex come from scripts/waves/<wave>.env (041_045 defaults: non_roborazzi
+# >= 2,557, :ui-studio >= 927, roborazzi = 106 (93/93 PNGs 0-diff), total >= 2,663,
+# new_wave >= 72 (Task04[1-5]*)), 0 failures.
 # ---------------------------------------------------------------------------
 log "GATE 1: Running 8-module JVM unit tests, Roborazzi verify and :ui-studio lintDebug..."
 run_gradle \
@@ -412,13 +432,21 @@ run_gradle \
   :ui-studio:lintDebug \
   2>&1 | tee "$OUT_DIR/gradle_unit_tests.log"
 
-python3 - "$ROOT_DIR" <<'PY'
+python3 - "$ROOT_DIR" "$FLOOR_NON_ROBORAZZI" "$FLOOR_UI_STUDIO" "$FLOOR_ROBORAZZI" "$ROBORAZZI_GOLDENS" "$FLOOR_TOTAL" "$FLOOR_NEW_WAVE" "$NEW_WAVE_TEST_REGEX" "$WAVE" <<'PY'
 import pathlib
 import re
 import sys
 import xml.etree.ElementTree as ET
 
 root = pathlib.Path(sys.argv[1])
+floor_non_robo = int(sys.argv[2])
+floor_ui = int(sys.argv[3])
+floor_robo = int(sys.argv[4])
+goldens_expected = int(sys.argv[5])
+floor_total = int(sys.argv[6])
+floor_new_wave = int(sys.argv[7])
+new_wave_regex = sys.argv[8]
+wave = sys.argv[9]
 mods = [
     "core-model/build/test-results/test",
     "core-evaluator/build/test-results/test",
@@ -443,18 +471,19 @@ counts = [(x, suite(x)) for x in xmls]
 total = sum(c for _, c in counts)
 robo = sum(c for x, c in counts if "Roborazzi" in x.name)
 non_robo = total - robo
-new_wave = sum(c for x, c in counts if "Roborazzi" not in x.name and re.search(r"Task04[1-5]", x.name))
+new_wave = sum(c for x, c in counts if "Roborazzi" not in x.name and re.search(new_wave_regex, x.name))
 ui_studio = sum(c for x, c in counts if "ui-studio/build/test-results" in str(x))
 goldens = len(sorted((root / "ui-studio/src/test/snapshots/images").glob("*.png")))
-assert goldens == 93, f"Roborazzi golden PNG count {goldens} != 93"
-assert non_robo >= 2557, f"non-Roborazzi {non_robo} < 2557"
-assert ui_studio >= 927, f":ui-studio {ui_studio} < 927"
-assert robo == 106, f"roborazzi {robo} != 106 (93/93 PNGs 0-diff)"
-assert total >= 2663, f"total {total} < 2663"
-assert new_wave >= 72, f"new MEGA-WAVE-041-045 tests {new_wave} < 72"
+assert goldens == goldens_expected, f"Roborazzi golden PNG count {goldens} != {goldens_expected}"
+assert non_robo >= floor_non_robo, f"non-Roborazzi {non_robo} < {floor_non_robo}"
+assert ui_studio >= floor_ui, f":ui-studio {ui_studio} < {floor_ui}"
+assert robo == floor_robo, f"roborazzi {robo} != {floor_robo} ({goldens_expected}/{goldens_expected} PNGs 0-diff)"
+assert total >= floor_total, f"total {total} < {floor_total}"
+assert new_wave >= floor_new_wave, f"new wave {wave} tests {new_wave} < {floor_new_wave}"
 print(
-    f"JUNIT_XML_OK ui_studio={ui_studio} (>=927) non_roborazzi={non_robo} (>=2557) "
-    f"roborazzi={robo} (==106, 93/93 PNGs 0-diff) total={total} (>=2663) new_wave={new_wave} (>=72)"
+    f"JUNIT_XML_OK ui_studio={ui_studio} (>={floor_ui}) non_roborazzi={non_robo} (>={floor_non_robo}) "
+    f"roborazzi={robo} (=={floor_robo}, {goldens_expected}/{goldens_expected} PNGs 0-diff) "
+    f"total={total} (>={floor_total}) new_wave={new_wave} (>={floor_new_wave})"
 )
 PY
 
@@ -558,14 +587,14 @@ else
     > "$OUT_DIR/wave_ui_metrics.json"
   adb -s "$AVD_SERIAL" exec-out run-as "$UI_TEST_PKG" cat "$DEVICE_OUT_DIR/wave_metrics.json" \
     > "$OUT_DIR/wave_metrics.json"
-  python3 - "$OUT_DIR/wave_ui_metrics.json" "$OUT_DIR/wave_metrics.json" <<'PY'
+  python3 - "$OUT_DIR/wave_ui_metrics.json" "$OUT_DIR/wave_metrics.json" "$EXPECTED_UI_CHECKS" "$EXPECTED_HW_CHECKS" <<'PY'
 import json
 import pathlib
 import sys
 
-LIMITS = {"wave_ui_metrics.json": 18, "wave_metrics.json": 15}
+LIMITS = {"wave_ui_metrics.json": int(sys.argv[3]), "wave_metrics.json": int(sys.argv[4])}
 PSS_LIMIT_KB = 389120  # 380 MB
-for name in sys.argv[1:]:
+for name in sys.argv[1:3]:
     raw = pathlib.Path(name).read_text(encoding="utf-8").strip()
     assert raw, f"{name} is empty (run-as cat failed?)"
     m = json.loads(raw)

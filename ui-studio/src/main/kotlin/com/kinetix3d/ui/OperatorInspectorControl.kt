@@ -71,6 +71,18 @@ import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** S001-18: non-finite params fall back to the spec default (never NaN/Inf into Compose math). */
+private fun finiteOr(
+    v: Float,
+    fallback: Float,
+): Float {
+    if (v.isFinite()) return v
+    return if (fallback.isFinite()) fallback else 0f
+}
+
+/** S001-18: clamps 0..1 color components, replacing non-finite values with 0. */
+private fun safeUnit(v: Float): Float = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
+
 @Composable
 internal fun InspectorControl(
     node: GraphNode,
@@ -89,14 +101,17 @@ internal fun InspectorControl(
     when (control) {
         is InspectorControlSpec.SliderControl -> {
             val spec = specByKey(schema, control.key)
-            val current = node.params[control.key]?.value ?: control.default
+            val raw = node.params[control.key]?.value ?: control.default
+            val safeMin = minOf(control.min, control.max)
+            val safeMax = maxOf(control.min, control.max)
+            val current = finiteOr(raw, control.default).coerceIn(safeMin, safeMax)
             InspectorParamSlider(
                 pointerKey = node.nodeId to control.key,
                 tagKey = control.key,
                 label = control.label,
                 valueText = OperatorInspectorModel.formatParamValue(current, control.unit),
-                min = control.min,
-                max = control.max,
+                min = safeMin,
+                max = safeMax,
                 currentValue = current,
                 isInt = false,
                 showKeyframe = false,
@@ -135,15 +150,18 @@ internal fun InspectorControl(
         }
 
         is InspectorControlSpec.IntSliderControl -> {
-            val current = node.params[control.key]?.value ?: control.default.toFloat()
+            val raw = node.params[control.key]?.value ?: control.default.toFloat()
+            val safeCurrent = finiteOr(raw, control.default.toFloat())
+            val safeMin = minOf(control.min, control.max)
+            val safeMax = maxOf(control.min, control.max)
             InspectorParamSlider(
                 pointerKey = node.nodeId to control.key,
                 tagKey = control.key,
                 label = control.label,
-                valueText = OperatorInspectorModel.formatParamValue(current, null, isInt = true),
-                min = control.min.toFloat(),
-                max = control.max.toFloat(),
-                currentValue = current,
+                valueText = OperatorInspectorModel.formatParamValue(safeCurrent, null, isInt = true),
+                min = safeMin.toFloat(),
+                max = safeMax.toFloat(),
+                currentValue = safeCurrent.coerceIn(safeMin.toFloat(), safeMax.toFloat()),
                 isInt = true,
                 showKeyframe = false,
                 keyframeSlot = {
@@ -152,19 +170,29 @@ internal fun InspectorControl(
                         paramKey = control.key,
                         label = control.label,
                         playheadUsProvider = playheadUsProvider,
-                        onToggleKeyframe = { onToggleKeyframe(node.nodeId, control.key, current) },
+                        onToggleKeyframe = { onToggleKeyframe(node.nodeId, control.key, safeCurrent) },
                     )
                 },
                 defaultValue = control.default.toFloat(),
                 formatValue = { OperatorInspectorModel.formatParamValue(it, null, isInt = true) },
                 onCancel = onCancelPreviewOverrides,
                 onPreview = { v ->
-                    onPreviewOverrides(mapOf(OverrideKey(node.nodeId, control.key) to v.roundToInt().toFloat()))
+                    onPreviewOverrides(
+                        mapOf(
+                            OverrideKey(node.nodeId, control.key) to
+                                (if (v.isFinite()) v.roundToInt() else control.default).toFloat(),
+                        ),
+                    )
                 },
                 onCommit = { v ->
                     onCommitChannels(
                         node.nodeId,
-                        mapOf(control.key to ParamChannel.constant(v.roundToInt().toFloat())),
+                        mapOf(
+                            control.key to
+                                ParamChannel.constant(
+                                    (if (v.isFinite()) v.roundToInt() else control.default).toFloat(),
+                                ),
+                        ),
                     )
                 },
                 onReset = {
@@ -173,16 +201,18 @@ internal fun InspectorControl(
                         mapOf(control.key to ParamChannel.constant(control.default.toFloat())),
                     )
                 },
-                onToggleKeyframe = { onToggleKeyframe(node.nodeId, control.key, current) },
+                onToggleKeyframe = { onToggleKeyframe(node.nodeId, control.key, safeCurrent) },
                 onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
             )
         }
 
         is InspectorControlSpec.DiscreteChoiceControl -> {
-            val current =
-                (node.params[control.key]?.value ?: control.default.toFloat())
-                    .roundToInt()
-                    .coerceIn(control.min, control.max)
+            val rawValue = node.params[control.key]?.value ?: control.default.toFloat()
+            val safeRaw = finiteOr(rawValue, control.default.toFloat())
+            val safeMin = minOf(control.min, control.max)
+            val safeMax = maxOf(control.min, control.max)
+            val current = (if (safeRaw.isFinite()) safeRaw.roundToInt() else safeMin).coerceIn(safeMin, safeMax)
+            val offsetIndex = (current.toLong() - safeMin.toLong()).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -198,7 +228,7 @@ internal fun InspectorControl(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = control.labels.getOrElse(current - control.min) { "$current" },
+                        text = control.labels.getOrElse(offsetIndex) { "$current" },
                         color = LocalKinetixColors.current.accentPrimary,
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -207,14 +237,17 @@ internal fun InspectorControl(
                         modifier = Modifier.widthIn(max = 120.dp),
                     )
                 }
-                if (control.labels.size <= 3) {
+                if (control.labels.isEmpty()) {
+                    // S001-18: no segments to render; the value badge above is the fallback.
+                } else if (control.labels.size <= 3) {
                     ObsidianSegmentedBar(
                         items = control.labels,
-                        selectedIndex = (current - control.min).coerceIn(0, control.labels.lastIndex),
+                        selectedIndex = offsetIndex.coerceIn(0, control.labels.lastIndex),
                         onSelect = { idx ->
+                            val value = (safeMin.toLong() + idx.toLong()).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                             onCommitChannels(
                                 node.nodeId,
-                                mapOf(control.key to ParamChannel.constant((control.min + idx).toFloat())),
+                                mapOf(control.key to ParamChannel.constant(value.toFloat())),
                             )
                         },
                         minTouchTarget = 48.dp,
@@ -226,7 +259,7 @@ internal fun InspectorControl(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         control.labels.forEachIndexed { idx, label ->
-                            val value = control.min + idx
+                            val value = (safeMin.toLong() + idx.toLong()).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                             val selected = value == current
                             Box(
                                 modifier =
@@ -318,6 +351,10 @@ internal fun InspectorControl(
 
         is InspectorControlSpec.ColorSwatchControl -> {
             val color = readColor(node, control)
+            val safeR = safeUnit(color.r)
+            val safeG = safeUnit(color.g)
+            val safeB = safeUnit(color.b)
+            val safeA = safeUnit(color.a)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -337,12 +374,7 @@ internal fun InspectorControl(
                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                             .background(
-                                Color(
-                                    color.r.coerceIn(0f, 1f),
-                                    color.g.coerceIn(0f, 1f),
-                                    color.b.coerceIn(0f, 1f),
-                                    color.a.coerceIn(0f, 1f),
-                                ),
+                                Color(safeR, safeG, safeB, safeA),
                                 RoundedCornerShape(StudioShapeTokens.radiusSm),
                             ).clickable(role = Role.Button) {
                                 onColorPickRequest(
@@ -377,11 +409,11 @@ internal fun InspectorControl(
                     Text(
                         text =
                             "#%02X%02X%02X".format(
-                                (color.r.coerceIn(0f, 1f) * 255).roundToInt(),
-                                (color.g.coerceIn(0f, 1f) * 255).roundToInt(),
-                                (color.b.coerceIn(0f, 1f) * 255).roundToInt(),
+                                (safeR * 255).roundToInt(),
+                                (safeG * 255).roundToInt(),
+                                (safeB * 255).roundToInt(),
                             ),
-                        color = contrastInkFor(color.r, color.g, color.b),
+                        color = contrastInkFor(safeR, safeG, safeB),
                         fontSize = 10.sp,
                         maxLines = 1,
                         softWrap = false,
@@ -394,8 +426,8 @@ internal fun InspectorControl(
         is InspectorControlSpec.Vec2Control -> {
             val channel = node.params[control.key]
             val splitY = node.params["${control.key}.y"]
-            val x = channel?.value ?: control.defaultX
-            val y = splitY?.value ?: channel?.valueY ?: control.defaultY
+            val x = finiteOr(channel?.value ?: control.defaultX, control.defaultX)
+            val y = finiteOr(splitY?.value ?: channel?.valueY ?: control.defaultY, control.defaultY)
             Column(verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap)) {
                 Text(
                     text = control.label,
@@ -486,9 +518,9 @@ internal fun InspectorControl(
         is InspectorControlSpec.Vec3Control -> {
             val channel = node.params[control.key]
             val splitY = node.params["${control.key}.y"]
-            val x = channel?.value ?: control.defaultX
-            val y = splitY?.value ?: channel?.valueY ?: control.defaultY
-            val z = node.params["${control.key}.z"]?.value ?: control.defaultZ
+            val x = finiteOr(channel?.value ?: control.defaultX, control.defaultX)
+            val y = finiteOr(splitY?.value ?: channel?.valueY ?: control.defaultY, control.defaultY)
+            val z = finiteOr(node.params["${control.key}.z"]?.value ?: control.defaultZ, control.defaultZ)
             Column(verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap)) {
                 Text(
                     text = control.label,
@@ -569,7 +601,7 @@ internal fun InspectorControl(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     for (axis in listOf("x", "y", "z")) {
-                        val v = node.params["${control.key}.$axis"]?.value ?: 0f
+                        val v = finiteOr(node.params["${control.key}.$axis"]?.value ?: 0f, 0f)
                         VecComponentSlider(
                             nodeId = node.nodeId,
                             tagKey = "${control.key}.$axis",
