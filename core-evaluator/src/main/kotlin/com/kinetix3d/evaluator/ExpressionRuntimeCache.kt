@@ -81,6 +81,10 @@ class DagExpressionContext : ExpressionContext {
 class ExpressionRuntimeCache(
     val maxEntries: Int = MAX_ENTRIES,
 ) {
+    init {
+        require(maxEntries >= 0) { "maxEntries must be >= 0, got $maxEntries" }
+    }
+
     private sealed interface CacheEntry {
         data class Valid(
             val compiled: CompiledExpression,
@@ -91,7 +95,7 @@ class ExpressionRuntimeCache(
 
     private val lock = Any()
     private val lru =
-        object : LinkedHashMap<String, CacheEntry>(maxEntries + 1, 0.75f, true) {
+        object : LinkedHashMap<String, CacheEntry>(minOf(maxEntries, 64) + 1, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?): Boolean =
                 size > maxEntries
         }
