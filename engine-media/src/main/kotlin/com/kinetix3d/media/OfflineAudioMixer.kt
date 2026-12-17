@@ -36,6 +36,27 @@ const val OFFLINE_BLOCK_FRAMES: Int = 2_048
 
 private const val AUDIO_DIAG_TAG = "KinetixAudioDiag"
 
+/** TASK-036 §2.1: input-buffer decision for the offline MediaCodec decode loop. */
+enum class OfflineMixerInputAction { RETRY_EMPTY_BUFFER, END_OF_STREAM, QUEUE_SAMPLE, QUEUE_EOS_ABORT }
+
+/** Bounded null-input-buffer guard: a transient null buffer must never be treated as EOF. */
+object OfflineMixerInputPolicy {
+    /** Consecutive null input-buffer rounds before EOS is queued anyway (64 × 10 ms). */
+    const val MAX_NULL_INPUT_BUFFERS: Int = 64
+
+    fun decideInputBufferAction(
+        hasBuffer: Boolean,
+        sampleSize: Int,
+        consecutiveNullBuffers: Int = 0,
+    ): OfflineMixerInputAction =
+        when {
+            !hasBuffer && consecutiveNullBuffers < MAX_NULL_INPUT_BUFFERS -> OfflineMixerInputAction.RETRY_EMPTY_BUFFER
+            !hasBuffer -> OfflineMixerInputAction.QUEUE_EOS_ABORT
+            sampleSize < 0 -> OfflineMixerInputAction.END_OF_STREAM
+            else -> OfflineMixerInputAction.QUEUE_SAMPLE
+        }
+}
+
 /**
  * Linear PCM resampler from an arbitrary source sample rate and channel count
  * to 48_000 Hz stereo. Mono is upmixed to stereo; >2-channel sources are
@@ -744,6 +765,7 @@ class OfflineAudioMixer(
             var inputDone = false
             var outputDone = false
             var consecutiveTryAgainAfterEos = 0
+            var consecutiveNullInputBuffers = 0
             val timeoutUs = 10_000L
 
             while (!outputDone && emittedFrames < maxOutputFrames) {
@@ -751,24 +773,42 @@ class OfflineAudioMixer(
                     val inIndex = codec.dequeueInputBuffer(timeoutUs)
                     if (inIndex >= 0) {
                         val buf = codec.getInputBuffer(inIndex)
-                        val size = if (buf != null) extractor.readSampleData(buf, 0) else -1
-                        if (size < 0) {
-                            codec.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            val pts = extractor.sampleTime
-                            if (durationUs > 0 && pts >= endUs) {
-                                codec.queueInputBuffer(
-                                    inIndex,
-                                    0,
-                                    0,
-                                    0L,
-                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                        if (buf == null) {
+                            consecutiveNullInputBuffers++
+                            val action =
+                                OfflineMixerInputPolicy.decideInputBufferAction(
+                                    hasBuffer = false,
+                                    sampleSize = -1,
+                                    consecutiveNullBuffers = consecutiveNullInputBuffers,
                                 )
+                            if (action == OfflineMixerInputAction.QUEUE_EOS_ABORT) {
+                                runCatching { Log.w(AUDIO_DIAG_TAG, "renderStereo48k null input buffer cap") }
+                                codec.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 inputDone = true
                             } else {
-                                codec.queueInputBuffer(inIndex, 0, size, pts, 0)
-                                extractor.advance()
+                                // Transient null buffer: recycle the slot without EOS or advance().
+                                codec.queueInputBuffer(inIndex, 0, 0, 0L, 0)
+                            }
+                        } else {
+                            consecutiveNullInputBuffers = 0
+                            val size = extractor.readSampleData(buf, 0)
+                            val action =
+                                OfflineMixerInputPolicy.decideInputBufferAction(
+                                    hasBuffer = true,
+                                    sampleSize = size,
+                                )
+                            if (action == OfflineMixerInputAction.END_OF_STREAM) {
+                                codec.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                val pts = extractor.sampleTime
+                                if (durationUs > 0 && pts >= endUs) {
+                                    codec.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                    inputDone = true
+                                } else {
+                                    codec.queueInputBuffer(inIndex, 0, size, pts, 0)
+                                    extractor.advance()
+                                }
                             }
                         }
                     }

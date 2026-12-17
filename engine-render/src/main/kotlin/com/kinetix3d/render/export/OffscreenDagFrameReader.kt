@@ -26,6 +26,32 @@ import com.kinetix3d.render.stage3d.Stage3DEngine
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/**
+ * TASK-036 §2.4: fail-fast allocation bounds so invalid or overflowing
+ * dimensions are rejected before any EGL/GL resources exist. Pure JVM.
+ */
+object OffscreenFrameAllocationPolicy {
+    /** RGBA8888 byte count for [width] × [height], rejecting non-positive or overflowing sizes. */
+    fun validateByteCount(
+        width: Int,
+        height: Int,
+    ): Int {
+        require(width > 0 && height > 0) { "Invalid frame dimensions: ${width}x$height" }
+        val bytes = width.toLong() * height.toLong() * 4L
+        require(bytes <= Int.MAX_VALUE) { "Frame buffer exceeds Int.MAX_VALUE bytes: $bytes" }
+        return bytes.toInt()
+    }
+
+    /** Pixel count for [width] × [height] after the same bounds validation. */
+    fun validatePixelCount(
+        width: Int,
+        height: Int,
+    ): Int {
+        validateByteCount(width, height)
+        return width * height
+    }
+}
+
 class OffscreenDagFrameReader(
     private val state: ProjectState,
     private val profile: DeviceCapabilityProfile,
@@ -70,6 +96,8 @@ class OffscreenDagFrameReader(
     }
 
     private fun initializeOnce(): Boolean {
+        val byteCount = OffscreenFrameAllocationPolicy.validateByteCount(width, height)
+        val pixelCount = OffscreenFrameAllocationPolicy.validatePixelCount(width, height)
         val core = EglCore()
         if (!core.initialize()) return false
         egl = core
@@ -120,9 +148,8 @@ class OffscreenDagFrameReader(
         val compositor = TransitionCompositor(kernel)
         transitionCompositor = compositor
         if (!compositor.initialize()) return false
-        readbackBytes =
-            ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
-        pixelScratch = IntArray(width * height)
+        readbackBytes = ByteBuffer.allocateDirect(byteCount).order(ByteOrder.nativeOrder())
+        pixelScratch = IntArray(pixelCount)
         initialized = true
         return true
     }

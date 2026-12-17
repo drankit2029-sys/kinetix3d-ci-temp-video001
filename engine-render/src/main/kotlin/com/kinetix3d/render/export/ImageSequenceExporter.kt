@@ -19,6 +19,9 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** Image sequence container. */
 enum class ImageSequenceFormat {
@@ -47,6 +50,39 @@ data class ImageSequenceResult(
     /** True when a frame write/rename failed (distinct from cancellation). */
     val failed: Boolean = false,
 )
+
+/**
+ * TASK-036 §2.3: atomic frame publish that never deletes the final file
+ * before the replacement is in place. Pure Kotlin/JVM (no android.*).
+ */
+object ImageSequencePublishPolicy {
+    /** Replaces [finalFile] with [tmpFile]; returns false on any move/I/O failure. */
+    fun atomicReplace(
+        tmpFile: File,
+        finalFile: File,
+    ): Boolean {
+        try {
+            return runCatching {
+                try {
+                    Files.move(
+                        tmpFile.toPath(),
+                        finalFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(
+                        tmpFile.toPath(),
+                        finalFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                }
+            }.isSuccess
+        } finally {
+            runCatching { if (tmpFile.exists()) tmpFile.delete() }
+        }
+    }
+}
 
 object ImageSequenceExporter {
     /**
@@ -101,13 +137,9 @@ object ImageSequenceExporter {
                     failed = true
                     break
                 }
-                if (!tmpFile.renameTo(finalFile)) {
-                    // Some filesystems reject rename over an existing target.
-                    finalFile.delete()
-                    if (!tmpFile.renameTo(finalFile)) {
-                        failed = true
-                        break
-                    }
+                if (!ImageSequencePublishPolicy.atomicReplace(tmpFile, finalFile)) {
+                    failed = true
+                    break
                 }
                 pendingTmp.remove(tmpFile)
                 written.add(finalFile)
@@ -136,7 +168,12 @@ object ImageSequenceExporter {
         runCatching {
             val compressed =
                 FileOutputStream(file).use { out ->
-                    compress(bitmap, format, quality.coerceIn(0, 100), out)
+                    val ok = compress(bitmap, format, quality.coerceIn(0, 100), out)
+                    if (ok) {
+                        out.flush()
+                        out.fd.sync()
+                    }
+                    ok
                 }
             compressed && file.length() > 0L
         }.getOrDefault(false)

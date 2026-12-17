@@ -16,11 +16,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -36,8 +40,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.media.ThermalThrottlePolicy
@@ -90,14 +97,18 @@ fun LowRamExportProgressScreen(
             modifier
                 .fillMaxSize()
                 .background(colors.canvas)
+                .testTag("low_ram_export_root")
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(outerPadding),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier =
                 Modifier
+                    .widthIn(max = 520.dp)
                     .fillMaxWidth()
                     .background(colors.surfaceChrome, RoundedCornerShape(StudioShapeTokens.radiusMd))
+                    .testTag("low_ram_export_card")
                     .padding(20.dp)
                     .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -115,6 +126,7 @@ fun LowRamExportProgressScreen(
                     color = colors.inkSecondary,
                     fontSize = 12.sp,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (showCancelConfirm) {
@@ -229,6 +241,7 @@ private fun LowRamCompletionLeaf(
                     color = colors.semanticDanger,
                     fontSize = 12.sp,
                     maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LowRamActionButton("Retry", Modifier.weight(1f), accent = true) { onRetry() }
@@ -254,7 +267,7 @@ private fun LowRamActionButton(
     Box(
         modifier =
             modifier
-                .defaultMinSize(minHeight = LOW_RAM_CANCEL_MIN_TARGET)
+                .defaultMinSize(minWidth = LOW_RAM_CANCEL_MIN_TARGET, minHeight = LOW_RAM_CANCEL_MIN_TARGET)
                 .studioSurfaceClickable(
                     shape = RoundedCornerShape(10.dp),
                     containerColor = if (accent) colors.accentPrimary else colors.surfaceControl,
@@ -262,7 +275,7 @@ private fun LowRamActionButton(
                     borderColor = Color.Transparent,
                     role = Role.Button,
                     onClick = onClick,
-                ).padding(vertical = 12.dp),
+                ).padding(horizontal = 8.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -270,8 +283,10 @@ private fun LowRamActionButton(
             color = if (accent) colors.onAccent else colors.inkPrimary,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = 2,
+            softWrap = true,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
         )
     }
 }
@@ -347,6 +362,9 @@ private fun LowRamProgressReadout(
                 text = statusLabel(state, isThermalPaused),
                 color = if (state is ExportState.Failure) colors.semanticDanger else colors.inkSecondary,
                 fontSize = 11.sp,
+                modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             if (running != null) {
                 Text(

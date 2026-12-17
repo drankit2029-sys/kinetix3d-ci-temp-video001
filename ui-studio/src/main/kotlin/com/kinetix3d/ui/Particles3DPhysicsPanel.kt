@@ -7,7 +7,6 @@
 
 package com.kinetix3d.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -88,10 +88,11 @@ fun Particles3DPhysicsPanel(
     onStateCommit: (Particles3DPhysicsState) -> Unit = {},
 ) {
     val touchTarget =
-        Stage3DViewportMath.touchTarget(
-            layoutMode,
-            androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp,
-        )
+        Stage3DViewportMath
+            .touchTarget(
+                layoutMode,
+                androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp,
+            ).coerceAtLeast(48.dp)
     // FIX-005: do not key state on `initial` — upserting a missing node on the
     // first drag changes `initial` mid-gesture and would reset the slider.
     // External sync (undo/redo) applies only while no slider is dragging.
@@ -287,7 +288,7 @@ private fun ParticleToggleRow(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = minTouchTarget)
                 .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
-                .clickable(role = Role.Switch) { onCheckedChange(!checked) }
+                .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
                 .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
