@@ -105,13 +105,14 @@ fun Stage3DInspectorPanel(
     // FIX-005: do not key state on `initial` — upserting a missing node on the
     // first drag changes `initial` mid-gesture and would reset the slider.
     // External sync (undo/redo) applies only while no slider is dragging.
-    var state by remember { mutableStateOf(initial) }
+    var state by remember { mutableStateOf(initial.sanitized()) }
     val latestState = remember { arrayOf(state) }
     val isDragging = remember { booleanArrayOf(false) }
     LaunchedEffect(initial) {
         if (!isDragging[0]) {
-            state = initial
-            latestState[0] = initial
+            val safeInitial = initial.sanitized()
+            state = safeInitial
+            latestState[0] = safeInitial
         }
     }
     // Synchronous mirror of the latest state so a pointer-release commit can
@@ -125,9 +126,10 @@ fun Stage3DInspectorPanel(
             currentOnLockedAttempt?.invoke()
             return
         }
-        state = next
-        latestState[0] = next
-        onStateChange(next)
+        val safeNext = next.sanitized()
+        state = safeNext
+        latestState[0] = safeNext
+        onStateChange(safeNext)
     }
     val onSliderFinished: () -> Unit = {
         if (isLocked) currentOnLockedAttempt?.invoke() else currentOnStateCommit(latestState[0])
@@ -578,6 +580,24 @@ private fun InspectorToggleRow(
     }
 }
 
+private fun finiteInRange(
+    value: Float,
+    fallback: Float,
+    range: ClosedFloatingPointRange<Float>,
+): Float = (if (value.isFinite()) value else fallback).coerceIn(range.start, range.endInclusive)
+
+private fun Stage3DInspectorState.sanitized(): Stage3DInspectorState =
+    copy(
+        fovDeg = finiteInRange(fovDeg, 45f, 10f..120f),
+        nearPlane = finiteInRange(nearPlane, 0.1f, 0.01f..1f),
+        farPlane = finiteInRange(farPlane, 100f, 10f..500f),
+        aperture = finiteInRange(aperture, 2.8f, 1.4f..16f),
+        keyLight = finiteInRange(keyLight, 1f, 0f..2f),
+        fillLight = finiteInRange(fillLight, 0.45f, 0f..2f),
+        rimLight = finiteInRange(rimLight, 0.7f, 0f..2f),
+        iblIntensity = finiteInRange(iblIntensity, 1.0f, 0f..4f),
+    )
+
 @Composable
 private fun InspectorSliderRow(
     label: String,
@@ -601,6 +621,7 @@ private fun InspectorSliderRow(
             onDragStateChanged(false)
             onValueChangeFinished()
         },
+        onValueChangeCancelled = { onDragStateChanged(false) },
         modifier = Modifier.fillMaxWidth(),
     )
 }

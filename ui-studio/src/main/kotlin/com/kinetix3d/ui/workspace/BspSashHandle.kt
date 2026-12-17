@@ -215,60 +215,72 @@ internal fun BspSashHandle(
                         var dragStarted = false
                         var total = Offset.Zero
                         var lastMergeTarget: BspMergePreviewTarget? = null
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            total += change.positionChange()
-                            if (!dragStarted && total.getDistance() > viewConfiguration.touchSlop) {
-                                dragStarted = true
-                                dragging = true
+                        var gestureCompleted = false
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                total += change.positionChange()
+                                if (!dragStarted && total.getDistance() > viewConfiguration.touchSlop) {
+                                    dragStarted = true
+                                    dragging = true
+                                }
+                                if (dragStarted) {
+                                    change.consume()
+                                    val curRoot =
+                                        sashCoordsRef[0]
+                                            ?.takeIf { it.isAttached }
+                                            ?.localToRoot(change.position) ?: change.position
+                                    val totalRootDeltaPx =
+                                        if (horizontal) curRoot.x - startRoot.x else curRoot.y - startRoot.y
+                                    val rawRatio =
+                                        computeRootCoordSashRatio(
+                                            startRatio = startRatio,
+                                            totalRootDeltaPx = totalRootDeltaPx,
+                                            splitAxisPx = splitAxisPxRef[0].takeIf { it > 1f } ?: fallbackAxisPx,
+                                            sashTouchPx = sashTouchPx,
+                                        )
+                                    val mergeTarget = resolveSlideToMergeTarget(split.splitId, rawRatio)
+                                    if (mergeTarget != lastMergeTarget) {
+                                        if (mergeTarget != null) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                        lastMergeTarget = mergeTarget
+                                        currentController.updateMergePreviewTarget(mergeTarget)
+                                    }
+                                    currentController.updateLiveSashRatio(
+                                        split.splitId,
+                                        rawRatio,
+                                        currentContainerSize,
+                                    )
+                                }
                             }
                             if (dragStarted) {
-                                change.consume()
-                                val curRoot =
-                                    sashCoordsRef[0]
-                                        ?.takeIf { it.isAttached }
-                                        ?.localToRoot(change.position) ?: change.position
-                                val totalRootDeltaPx =
-                                    if (horizontal) curRoot.x - startRoot.x else curRoot.y - startRoot.y
-                                val rawRatio =
-                                    computeRootCoordSashRatio(
-                                        startRatio = startRatio,
-                                        totalRootDeltaPx = totalRootDeltaPx,
-                                        splitAxisPx = splitAxisPxRef[0].takeIf { it > 1f } ?: fallbackAxisPx,
-                                        sashTouchPx = sashTouchPx,
+                                dragging = false
+                                val mergeTarget = lastMergeTarget
+                                if (mergeTarget != null) {
+                                    currentController.mergeSplitCollapse(
+                                        split.splitId,
+                                        keepFirst = !mergeTarget.collapseFirst,
                                     )
-                                val mergeTarget = resolveSlideToMergeTarget(split.splitId, rawRatio)
-                                if (mergeTarget != lastMergeTarget) {
-                                    if (mergeTarget != null) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    }
-                                    lastMergeTarget = mergeTarget
-                                    currentController.updateMergePreviewTarget(mergeTarget)
+                                } else {
+                                    currentController.commitSashRatio(split.splitId, currentContainerSize)
                                 }
-                                currentController.updateLiveSashRatio(
-                                    split.splitId,
-                                    rawRatio,
-                                    currentContainerSize,
-                                )
-                            }
-                        }
-                        if (dragStarted) {
-                            dragging = false
-                            val mergeTarget = lastMergeTarget
-                            if (mergeTarget != null) {
-                                currentController.mergeSplitCollapse(
-                                    split.splitId,
-                                    keepFirst = !mergeTarget.collapseFirst,
-                                )
                             } else {
-                                currentController.commitSashRatio(split.splitId, currentContainerSize)
+                                pillMenuOpen = true
                             }
-                        } else {
-                            pillMenuOpen = true
+                            currentController.updateMergePreviewTarget(null)
+                            gestureCompleted = true
+                        } finally {
+                            if (!gestureCompleted) {
+                                if (dragStarted) {
+                                    dragging = false
+                                    currentController.commitSashRatio(split.splitId, currentContainerSize)
+                                }
+                                currentController.updateMergePreviewTarget(null)
+                            }
                         }
-                        currentController.updateMergePreviewTarget(null)
                     }
                 },
         contentAlignment = Alignment.Center,

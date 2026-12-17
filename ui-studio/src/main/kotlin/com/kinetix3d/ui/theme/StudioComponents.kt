@@ -240,15 +240,38 @@ fun StudioSliderTouchBox(
  * TASK-012D §1.2.2: pure-Kotlin fill-span math for [StudioCapsuleSlider]. Unsigned sliders fill
  * from the track start; bipolar sliders fill from the zero origin outward to the value.
  */
+internal fun sanitizeSliderRange(
+    valueRange: ClosedFloatingPointRange<Float>,
+): ClosedFloatingPointRange<Float> {
+    val rawStart = if (valueRange.start.isFinite()) valueRange.start else 0f
+    val rawEnd = if (valueRange.endInclusive.isFinite()) valueRange.endInclusive else rawStart + 1f
+    val lo = minOf(rawStart, rawEnd)
+    val hi = maxOf(rawStart, rawEnd)
+    return if (hi > lo) {
+        lo..hi
+    } else if (lo < Float.MAX_VALUE) {
+        lo..kotlin.math.nextUp(lo)
+    } else {
+        kotlin.math.nextDown(lo)..lo
+    }
+}
+
+internal fun sanitizeSliderValue(
+    value: Float,
+    safeRange: ClosedFloatingPointRange<Float>,
+): Float = if (value.isFinite()) value.coerceIn(safeRange.start, safeRange.endInclusive) else safeRange.start
+
 internal fun computeCapsuleFillSpan(
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     bipolar: Boolean,
 ): Pair<Float, Float> {
-    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f)
-    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val safeRange = sanitizeSliderRange(valueRange)
+    val safeValue = sanitizeSliderValue(value, safeRange)
+    val span = (safeRange.endInclusive.toDouble() - safeRange.start.toDouble()).coerceAtLeast(1e-6)
+    val fraction = ((safeValue.toDouble() - safeRange.start.toDouble()) / span).toFloat().coerceIn(0f, 1f)
     if (!bipolar) return 0f to fraction
-    val zeroFraction = ((0f - valueRange.start) / span).coerceIn(0f, 1f)
+    val zeroFraction = ((0.0 - safeRange.start.toDouble()) / span).toFloat().coerceIn(0f, 1f)
     return minOf(zeroFraction, fraction) to maxOf(zeroFraction, fraction)
 }
 
@@ -268,14 +291,18 @@ fun StudioCapsuleSlider(
 ) {
     val colors = LocalKinetixColors.current
     val view = LocalView.current
-    val currentValue by rememberUpdatedState(value)
+    val safeRange = sanitizeSliderRange(valueRange)
+    val safeValue = sanitizeSliderValue(value, safeRange)
+    val safeDefault =
+        defaultValue?.takeIf { it.isFinite() }?.coerceIn(safeRange.start, safeRange.endInclusive)
+    val detentValue = safeDefault ?: if (0f in safeRange) 0f else null
+    val currentValue by rememberUpdatedState(safeValue)
     val currentOnChange by rememberUpdatedState(onValueChange)
     val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
     val currentOnCancelled by rememberUpdatedState(onValueChangeCancelled)
-    val detentValue = defaultValue ?: if (0f in valueRange) 0f else null
+    val safeSpan = (safeRange.endInclusive.toDouble() - safeRange.start.toDouble()).coerceAtLeast(1e-6)
     val fraction =
-        ((value - valueRange.start) / (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f))
-            .coerceIn(0f, 1f)
+        ((safeValue.toDouble() - safeRange.start.toDouble()) / safeSpan).toFloat().coerceIn(0f, 1f)
     val capsuleShape = RoundedCornerShape(StudioShapeTokens.radiusMd)
     StudioSliderTouchBox(
         minHeight = 48.dp,
@@ -288,21 +315,22 @@ fun StudioCapsuleSlider(
                     // NOTE: this Compose version has no Role.Slider (checked against the
                     // ui-android 1.13.1 API surface); progressBarRangeInfo + setProgress
                     // give TalkBack the adjustable-slider contract, matching Material3 Slider.
-                    progressBarRangeInfo = ProgressBarRangeInfo(value, valueRange)
+                    progressBarRangeInfo = ProgressBarRangeInfo(safeValue, safeRange)
                     if (!enabled) {
                         disabled()
                     } else {
                         setProgress { target ->
-                            val clamped = target.coerceIn(valueRange.start, valueRange.endInclusive)
+                            val clamped = sanitizeSliderValue(target, safeRange)
                             currentOnChange(clamped)
                             currentOnFinished()
                             true
                         }
-                        if (defaultValue != null) {
+                        if (safeDefault != null) {
                             customActions =
                                 listOf(
                                     CustomAccessibilityAction("Reset to default") {
-                                        val clamped = defaultValue.coerceIn(valueRange.start, valueRange.endInclusive)
+                                        val clamped =
+                                            safeDefault.coerceIn(safeRange.start, safeRange.endInclusive)
                                         currentOnChange(clamped)
                                         currentOnFinished()
                                         true
@@ -315,7 +343,7 @@ fun StudioCapsuleSlider(
         // PointerEventPass.Main dispatches bottom-up and an inner detectTapGestures would
         // consume down before an outer drag detector).
         scrubPointerModifier =
-            Modifier.pointerInput(enabled, defaultValue, detentValue, valueRange) {
+            Modifier.pointerInput(enabled, safeDefault, detentValue, safeRange) {
                 if (!enabled) return@pointerInput
                 var lastTapUpMillis = 0L
                 var lastTapUpPos = Offset.Zero
@@ -325,6 +353,7 @@ fun StudioCapsuleSlider(
                     val preDragValue = currentValue
                     var dragged = false
                     var cancelled = false
+                    var gestureFinished = false
                     var lastCrossedSide: Int? =
                         detentValue?.let { d ->
                             when {
@@ -335,82 +364,93 @@ fun StudioCapsuleSlider(
                         }
                     var upTimeMillis = 0L
                     var upPos = downPos
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            if (change.isConsumed) {
-                                cancelled = true
-                            }
-                            upTimeMillis = change.uptimeMillis
-                            upPos = change.position
-                            break
-                        }
-                        val dx = kotlin.math.abs(change.position.x - downPos.x)
-                        val dy = kotlin.math.abs(change.position.y - downPos.y)
-                        if (!dragged) {
-                            if (dy > viewConfiguration.touchSlop && dx <= dy * 1.5f) {
-                                // Yield vertical scroll gesture cleanly to parent scrollable
-                                // (1.5f horizontal axis-lock ratio).
-                                lastTapUpMillis = 0L
-                                return@awaitEachGesture
-                            }
-                            if (dx > viewConfiguration.touchSlop && dx > dy * 1.5f) {
-                                dragged = true
-                            }
-                        }
-                        if (dragged) {
-                            change.consume()
-                            val w = size.width.toFloat().coerceAtLeast(1f)
-                            val nextFraction = (change.position.x / w).coerceIn(0f, 1f)
-                            val next =
-                                valueRange.start + nextFraction * (valueRange.endInclusive - valueRange.start)
-                            if (detentValue != null) {
-                                val nextSide =
-                                    when {
-                                        next < detentValue -> -1
-                                        next > detentValue -> 1
-                                        else -> 0
-                                    }
-                                val prevSide = lastCrossedSide
-                                val crossed =
-                                    prevSide != null &&
-                                        nextSide != prevSide &&
-                                        (nextSide == 0 || (prevSide != 0 && prevSide != nextSide))
-                                if (crossed) {
-                                    view.performHapticFeedback(
-                                        android.view.HapticFeedbackConstants.CLOCK_TICK,
-                                    )
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (change.isConsumed) {
+                                    cancelled = true
                                 }
-                                lastCrossedSide = nextSide
+                                upTimeMillis = change.uptimeMillis
+                                upPos = change.position
+                                break
                             }
-                            currentOnChange(next)
+                            val dx = kotlin.math.abs(change.position.x - downPos.x)
+                            val dy = kotlin.math.abs(change.position.y - downPos.y)
+                            if (!dragged) {
+                                if (dy > viewConfiguration.touchSlop && dx <= dy * 1.5f) {
+                                    // Yield vertical scroll gesture cleanly to parent scrollable
+                                    // (1.5f horizontal axis-lock ratio).
+                                    lastTapUpMillis = 0L
+                                    return@awaitEachGesture
+                                }
+                                if (dx > viewConfiguration.touchSlop && dx > dy * 1.5f) {
+                                    dragged = true
+                                }
+                            }
+                            if (dragged) {
+                                change.consume()
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val nextFraction = (change.position.x / w).coerceIn(0f, 1f)
+                                val next =
+                                    (
+                                        safeRange.start.toDouble() +
+                                            nextFraction.toDouble() * safeSpan
+                                    ).toFloat().coerceIn(safeRange.start, safeRange.endInclusive)
+                                if (detentValue != null) {
+                                    val nextSide =
+                                        when {
+                                            next < detentValue -> -1
+                                            next > detentValue -> 1
+                                            else -> 0
+                                        }
+                                    val prevSide = lastCrossedSide
+                                    val crossed =
+                                        prevSide != null &&
+                                            nextSide != prevSide &&
+                                            (nextSide == 0 || (prevSide != 0 && prevSide != nextSide))
+                                    if (crossed) {
+                                        view.performHapticFeedback(
+                                            android.view.HapticFeedbackConstants.CLOCK_TICK,
+                                        )
+                                    }
+                                    lastCrossedSide = nextSide
+                                }
+                                currentOnChange(next)
+                            }
                         }
-                    }
-                    if (cancelled) {
-                        if (dragged) {
+                        if (cancelled) {
+                            if (dragged) {
+                                currentOnChange(preDragValue)
+                                currentOnCancelled?.invoke()
+                            }
+                            lastTapUpMillis = 0L
+                        } else if (dragged) {
+                            lastTapUpMillis = 0L
+                            currentOnFinished()
+                        } else if (safeDefault != null) {
+                            val elapsed = upTimeMillis - lastTapUpMillis
+                            val tapDist = (upPos - lastTapUpPos).getDistance()
+                            if (lastTapUpMillis > 0L &&
+                                elapsed in 0L..viewConfiguration.doubleTapTimeoutMillis &&
+                                tapDist <= viewConfiguration.touchSlop * 2f
+                            ) {
+                                val clamped = safeDefault.coerceIn(safeRange.start, safeRange.endInclusive)
+                                view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                                currentOnChange(clamped)
+                                currentOnFinished()
+                                lastTapUpMillis = 0L
+                            } else {
+                                lastTapUpMillis = upTimeMillis
+                                lastTapUpPos = upPos
+                            }
+                        }
+                        gestureFinished = true
+                    } finally {
+                        if (!gestureFinished && dragged) {
                             currentOnChange(preDragValue)
                             currentOnCancelled?.invoke()
-                        }
-                        lastTapUpMillis = 0L
-                    } else if (dragged) {
-                        lastTapUpMillis = 0L
-                        currentOnFinished()
-                    } else if (defaultValue != null) {
-                        val elapsed = upTimeMillis - lastTapUpMillis
-                        val tapDist = (upPos - lastTapUpPos).getDistance()
-                        if (lastTapUpMillis > 0L &&
-                            elapsed in 0L..viewConfiguration.doubleTapTimeoutMillis &&
-                            tapDist <= viewConfiguration.touchSlop * 2f
-                        ) {
-                            val clamped = defaultValue.coerceIn(valueRange.start, valueRange.endInclusive)
-                            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                            currentOnChange(clamped)
-                            currentOnFinished()
-                            lastTapUpMillis = 0L
-                        } else {
-                            lastTapUpMillis = upTimeMillis
-                            lastTapUpPos = upPos
                         }
                     }
                 }
@@ -429,7 +469,7 @@ fun StudioCapsuleSlider(
                         val trackRadius = CornerRadius(StudioShapeTokens.radiusMd.toPx())
                         drawRoundRect(color = colors.surfaceControl, cornerRadius = trackRadius)
                         val (fillStart, fillEnd) =
-                            computeCapsuleFillSpan(value, valueRange, bipolar)
+                            computeCapsuleFillSpan(safeValue, safeRange, bipolar)
                         val left = size.width * fillStart
                         val right = size.width * fillEnd
                         if (right > left) {
@@ -451,8 +491,8 @@ fun StudioCapsuleSlider(
                             cornerRadius = CornerRadius(indicatorW / 2f),
                         )
                         if (bipolar) {
-                            val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f)
-                            val zeroFraction = ((0f - valueRange.start) / span).coerceIn(0f, 1f)
+                            val zeroFraction =
+                                ((0.0 - safeRange.start.toDouble()) / safeSpan).toFloat().coerceIn(0f, 1f)
                             val detentInset = 6.dp.toPx()
                             drawLine(
                                 color = colors.inkMuted.copy(alpha = 0.70f),
