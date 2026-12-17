@@ -224,6 +224,10 @@ for f in "${TOUCHED_KT[@]}"; do
   if git cat-file -e "$GIT_BASE:$f" 2>/dev/null; then
     mkdir -p "$BASE_TMP/${f%/*}"; git show "$GIT_BASE:$f" > "$BASE_TMP/$f"; M=$(cd "$BASE_TMP" && kt_count "$f")
     [ "$H" -le "$M" ] || FAIL=1
+  elif [ -n "${BASE_SRC_DIR:-}" ] && [ -f "$BASE_SRC_DIR/$f" ]; then
+    # Synced tree without .git: compare against pre-extracted base copies.
+    mkdir -p "$BASE_TMP/${f%/*}"; cp "$BASE_SRC_DIR/$f" "$BASE_TMP/$f"; M=$(cd "$BASE_TMP" && kt_count "$f")
+    [ "$H" -le "$M" ] || FAIL=1
   else [ "$H" -eq 0 ] || FAIL=1; fi
   printf '%-100s %5s %5s\n' "$f" "$M" "$H"
 done; rm -rf "$BASE_TMP"

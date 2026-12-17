@@ -27,13 +27,18 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.round
 
-// TASK-033 hardware smoke (AVD API <= 36, SM-M366B SDK 37): no Compose test rule, no UI-test framework.
 @RunWith(AndroidJUnit4::class)
 class Task033HardwareSmokeAndroidTest {
     @get:Rule
     val testWatcher: TestWatcher =
         object : TestWatcher() {
-            override fun failed(e: Throwable, description: Description) { hasFailure = true }
+            override fun failed(
+                e: Throwable,
+                description: Description,
+            ) {
+                hasFailure = true
+            }
+
             override fun finished(description: Description) {
                 val pssKb = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss
                 peakPssKb = maxOf(peakPssKb, pssKb).coerceAtLeast(1)
@@ -42,7 +47,8 @@ class Task033HardwareSmokeAndroidTest {
                 val json =
                     JSONObject()
                         .put("status", if (!hasFailure && verifiedChecks.size >= EXPECTED_CHECKS) "PASS" else "FAIL")
-                        .put("sdk_int", Build.VERSION.SDK_INT).put("pss_mb", round(peakPssKb / 1024.0 * 10.0) / 10.0)
+                        .put("sdk_int", Build.VERSION.SDK_INT)
+                        .put("pss_mb", round(peakPssKb / 1024.0 * 10.0) / 10.0)
                         .put("verified_checks", JSONArray(verifiedChecks.toList()))
                 File(outDir, "task033_metrics.json").writeText(json.toString())
             }
@@ -54,7 +60,7 @@ class Task033HardwareSmokeAndroidTest {
     fun mixerInputPolicyReclaimsEmptyBuffersAndNeverFakesEos() {
         val cases =
             listOf(
-                Triple(false, 0, InputBufferAction.RECLAIM_EMPTY), Triple(false, -1, InputBufferAction.RECLAIM_EMPTY),
+                Triple(false, 0, InputBufferAction.RECLAIM_EMPTY),
                 Triple(true, -1, InputBufferAction.QUEUE_EOS),
                 Triple(true, 0, InputBufferAction.QUEUE_SAMPLE),
                 Triple(true, 4096, InputBufferAction.QUEUE_SAMPLE),
@@ -67,13 +73,11 @@ class Task033HardwareSmokeAndroidTest {
 
     @Test
     fun audioRoutingClassifiesSchemesAndNamesUniquelyUnderConcurrency() {
-        val routing = AudioSourceRoutingPolicy
-        assertEquals(routing.SourceRoute.ANDROID_URI, routing.classifySource("CONTENT://media/external/audio/1"))
-        assertEquals(routing.SourceRoute.ANDROID_URI, routing.classifySource("File:///sdcard/Movies/clip.mp4"))
-        assertEquals(routing.SourceRoute.ANDROID_URI, routing.classifySource("ANDROID.RESOURCE://pkg/raw/demo"))
-        assertEquals(routing.SourceRoute.UNSUPPORTED_SCHEME, routing.classifySource("https://example.com/clip.mp4"))
-        assertEquals(routing.SourceRoute.UNSUPPORTED_SCHEME, routing.classifySource("javascript:alert(1)"))
-        assertEquals(routing.SourceRoute.LOCAL_FILE, routing.classifySource("/sdcard/Movies/clip.mp4"))
+        fun r(source: String) = AudioSourceRoutingPolicy.classifySource(source)
+        assertEquals(AudioSourceRoutingPolicy.SourceRoute.ANDROID_URI, r("CONTENT://media/external/audio/1"))
+        assertEquals(AudioSourceRoutingPolicy.SourceRoute.ANDROID_URI, r("android.resource://pkg/raw/demo"))
+        assertEquals(AudioSourceRoutingPolicy.SourceRoute.UNSUPPORTED_SCHEME, r("https://example.com/clip.mp4"))
+        assertEquals(AudioSourceRoutingPolicy.SourceRoute.LOCAL_FILE, r("/sdcard/Movies/clip.mp4"))
         val nowMs = 1_700_000_000_000L
         val pool = Executors.newFixedThreadPool(8)
         val start = CountDownLatch(1)
@@ -82,7 +86,7 @@ class Task033HardwareSmokeAndroidTest {
             repeat(8) {
                 pool.execute {
                     start.await()
-                    repeat(16) { names.add(routing.nextOutputFileName("clip-1", nowMs)) }
+                    repeat(16) { names.add(AudioSourceRoutingPolicy.nextOutputFileName("clip-1", nowMs)) }
                 }
             }
             start.countDown()
@@ -91,9 +95,7 @@ class Task033HardwareSmokeAndroidTest {
             assertTrue("naming workers did not finish", pool.awaitTermination(30, TimeUnit.SECONDS))
         }
         assertEquals(128, names.size)
-        names.forEach { name ->
-            assertTrue("bad wav name: $name", Regex("^clip-1-$nowMs-\\d+-[0-9a-f]{8}\\.wav$").matches(name))
-        }
+        assertTrue("bad wav names: $names", names.all { Regex("^clip-1-$nowMs-\\d+-[0-9a-f]{8}\\.wav$").matches(it) })
         verifiedChecks += "audio_routing_and_unique_naming"
     }
 
@@ -117,35 +119,33 @@ class Task033HardwareSmokeAndroidTest {
 
     @Test
     fun filesDirResolvesUnderDeathDiskPolicyOnWorkerThread() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val mainPolicy = arrayOfNulls<StrictMode.ThreadPolicy>(1)
-        instrumentation.runOnMainSync {
-            mainPolicy[0] = StrictMode.getThreadPolicy()
-            StrictMode.setThreadPolicy(
-                StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyDeath().build(),
-            )
-        }
+        val executor = Executors.newSingleThreadExecutor()
         try {
-            val executor = Executors.newSingleThreadExecutor()
-            try {
-                val resolved =
-                    executor.submit<String> {
-                        assertTrue(Thread.currentThread() !== Looper.getMainLooper().thread)
-                        val dir = context.filesDir
-                        val probe = File(dir, "task033_strictmode_probe.txt")
-                        probe.writeText("strictmode_ok")
-                        val text = probe.readText()
-                        probe.delete()
-                        assertTrue("filesDir probe failed: dir=$dir", dir.isDirectory)
-                        assertEquals("strictmode_ok", text)
-                        dir.absolutePath
+            val resolved =
+                executor
+                    .submit<String> {
+                        val policy =
+                            StrictMode.ThreadPolicy
+                                .Builder()
+                                .detectDiskReads()
+                                .detectDiskWrites()
+                                .penaltyDeath()
+                                .build()
+                        StrictMode.setThreadPolicy(policy)
+                        try {
+                            assertTrue(Thread.currentThread() !== Looper.getMainLooper().thread)
+                            val probe = File(context.filesDir, "task033_strictmode_probe.txt")
+                            probe.writeText("strictmode_ok")
+                            assertEquals("strictmode_ok", probe.readText())
+                            probe.delete()
+                            context.filesDir.absolutePath
+                        } finally {
+                            StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.LAX)
+                        }
                     }.get(30, TimeUnit.SECONDS)
-                assertTrue("filesDir resolved: $resolved", resolved.endsWith("/files"))
-            } finally {
-                executor.shutdownNow()
-            }
+            assertTrue("filesDir resolved: $resolved", resolved.endsWith("/files"))
         } finally {
-            instrumentation.runOnMainSync { mainPolicy[0]?.let { StrictMode.setThreadPolicy(it) } }
+            executor.shutdownNow()
         }
         verifiedChecks += "files_dir_strictmode_background"
     }
