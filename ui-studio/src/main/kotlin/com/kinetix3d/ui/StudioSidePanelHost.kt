@@ -347,6 +347,8 @@ internal fun ExportActionLeaf(
     val state by exportStateFlow.collectAsState()
     val running = state is ExportState.Running
     val colors = LocalKinetixColors.current
+    // TASK-032: this leaf has zero Roborazzi callers, so the 48.dp a11y floor is enforced here.
+    val touchTarget = minTouchTarget.coerceAtLeast(48.dp)
     val progress =
         when (state) {
             is ExportState.Running -> (state as ExportState.Running).progress
@@ -369,20 +371,26 @@ internal fun ExportActionLeaf(
             Button(
                 onClick = onExport,
                 enabled = !running,
-                modifier = Modifier.heightIn(min = minTouchTarget),
+                modifier = Modifier.heightIn(min = touchTarget),
             ) {
                 Text(if (running) "Exporting…" else exportLabel)
             }
             TextButton(
                 onClick = onImport,
-                modifier = Modifier.heightIn(min = minTouchTarget),
+                modifier = Modifier.heightIn(min = touchTarget),
             ) { Text("Import") }
             val successUri = (state as? ExportState.Success)?.uri
             if (successUri != null) {
-                TextButton(onClick = { onOpenExport(successUri) }) { Text("Open") }
+                TextButton(
+                    onClick = { onOpenExport(successUri) },
+                    modifier = Modifier.heightIn(min = touchTarget),
+                ) { Text("Open") }
             }
             if (running) {
-                TextButton(onClick = onCancelExport) { Text("Cancel") }
+                TextButton(
+                    onClick = onCancelExport,
+                    modifier = Modifier.heightIn(min = touchTarget),
+                ) { Text("Cancel") }
             }
         }
         if (status != null) {
@@ -513,6 +521,9 @@ internal fun StudioSidePanel(
         } else {
             Modifier
         }
+    // TASK-032: unpinned side-panel surfaces keep a 48.dp touch floor.
+    val touch48 = minTouchTarget.coerceAtLeast(48.dp)
+    val compactTouch = compactFxTabs || layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE
     Column(
         modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -555,23 +566,28 @@ internal fun StudioSidePanel(
                 itemContentDescriptions = listOf("FX & Color", "3D / GLSL", "Mask"),
             )
         } else {
-            // Two equal-weight rows of 4 keep every deck tab label visible.
-            val tabRows = if (tabSpec.tabTitles.size > 5) tabSpec.tabTitles.chunked(4) else listOf(tabSpec.tabTitles)
-            tabRows.forEachIndexed { rowIndex, rowTitles ->
-                val rowStart = rowIndex * 4
-                ObsidianSegmentedBar(
-                    items = rowTitles,
-                    selectedIndex =
-                        if (selectedTabIndex in rowStart until rowStart + rowTitles.size) {
-                            selectedTabIndex - rowStart
-                        } else {
-                            -1
-                        },
-                    onSelect = { idx -> holder.sidePanelTabState.intValue = tabSpec.tabIds[rowStart + idx] },
-                    minTouchTarget = minTouchTarget.coerceAtLeast(44.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                    equalWeight = true,
-                )
+            // TASK-032: equal-weight tab rows keep every deck tab label visible; at narrow
+            // side-panel widths > 4 tabs are chunked to 4 so no tab compresses below 48.dp.
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val chunkThreshold = if (maxWidth < 264.dp) 4 else 5
+                val titles = tabSpec.tabTitles
+                val tabRows = if (titles.size > chunkThreshold) titles.chunked(4) else listOf(titles)
+                tabRows.forEachIndexed { rowIndex, rowTitles ->
+                    val rowStart = rowIndex * 4
+                    ObsidianSegmentedBar(
+                        items = rowTitles,
+                        selectedIndex =
+                            if (selectedTabIndex in rowStart until rowStart + rowTitles.size) {
+                                selectedTabIndex - rowStart
+                            } else {
+                                -1
+                            },
+                        onSelect = { idx -> holder.sidePanelTabState.intValue = tabSpec.tabIds[rowStart + idx] },
+                        minTouchTarget = minTouchTarget.coerceAtLeast(48.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        equalWeight = true,
+                    )
+                }
             }
         }
         if (usesOuterSidePanelScroll(effectiveTab)) {
@@ -627,6 +643,7 @@ internal fun StudioSidePanel(
                                 ) { base -> applyColorLook(base, spec) }
                             },
                             onUndo = { holder.timeline.undo() },
+                            minTouchTarget = if (compactTouch) minTouchTarget else touch48,
                         )
                         FxTabExtras(
                             holder = holder,
@@ -660,7 +677,7 @@ internal fun StudioSidePanel(
                     2 -> {
                         ExportTabContent(
                             holder = holder,
-                            minTouchTarget = minTouchTarget,
+                            minTouchTarget = if (compactFxTabs) minTouchTarget else touch48,
                             exportStateFlow = exportStateFlow,
                             rangeStartUs = rangeStartUs,
                             rangeEndUs = rangeEndUs,
@@ -842,6 +859,7 @@ internal fun ColorLookRow(
     activeLook: String?,
     onSelect: (ColorLookSpec) -> Unit,
     onUndo: () -> Unit,
+    minTouchTarget: Dp = 0.dp,
 ) {
     val colors = LocalKinetixColors.current
     val cardShape = RoundedCornerShape(StudioShapeTokens.radiusSm)
@@ -864,6 +882,7 @@ internal fun ColorLookRow(
                     modifier =
                         Modifier
                             .widthIn(min = 64.dp)
+                            .let { if (minTouchTarget >= 48.dp) it.defaultMinSize(minHeight = minTouchTarget) else it }
                             .clip(cardShape)
                             .background(if (selected) colors.accentSoft else colors.surfaceControl)
                             .semantics {
@@ -889,6 +908,7 @@ internal fun ColorLookRow(
                     modifier =
                         Modifier
                             .widthIn(min = 64.dp)
+                            .let { if (minTouchTarget >= 48.dp) it.defaultMinSize(minHeight = minTouchTarget) else it }
                             .clip(cardShape)
                             .background(colors.surfaceControl)
                             .clickable(role = Role.Button) { onUndo() }

@@ -266,7 +266,7 @@ internal fun InspectorControl(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 44.dp)
+                        .defaultMinSize(minHeight = 48.dp)
                         .clickable(role = Role.Switch) {
                             onCommitChannels(
                                 node.nodeId,
