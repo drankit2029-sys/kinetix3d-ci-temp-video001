@@ -16,6 +16,10 @@ import java.io.File
 import java.io.FileDescriptor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 
 object PeaksCacheCodec {
     private const val MAGIC = 0x4B504B31 // "KPK1"
@@ -48,6 +52,40 @@ object PeaksCacheCodec {
 }
 
 object WaveformGenerator {
+    /** Fast fingerprint when meaningful, else the full SHA-256 of the path (never [String.hashCode]). */
+    internal fun waveformCacheKey(
+        path: String,
+        fastFingerprint: String?,
+    ): String = fastFingerprint?.takeIf { it.isNotBlank() } ?: sha256Hex(path)
+
+    private fun sha256Hex(value: String): String =
+        MessageDigest
+            .getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+
+    /** Atomic ATOMIC_MOVE commit with a replace fallback; always removes [tmp] afterwards. */
+    internal fun moveFileAtomically(
+        tmp: File,
+        target: File,
+    ) {
+        try {
+            target.parentFile?.mkdirs()
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete()
+        }
+    }
+
     /**
      * SAF-safe data source: `content://`/`file://` go through [Context]
      * (falling back to an asset file descriptor); local paths are checked
@@ -134,7 +172,7 @@ object WaveformGenerator {
         cacheManager: ProxyCacheManager? = null,
     ): WaveformPyramid {
         runCatching { cacheDir.mkdirs() }
-        val key = fastFingerprint?.takeIf { it.isNotBlank() } ?: path.hashCode().toString()
+        val key = waveformCacheKey(path, fastFingerprint)
         val file = File(cacheDir, "$key.wf")
         if (file.isFile) {
             val decoded = runCatching { WaveformPyramidCodec.decode(file.readBytes()) }.getOrNull()
@@ -145,12 +183,13 @@ object WaveformGenerator {
         }
         val pyramid = generatePyramid(path, context)
         runCatching {
-            val tmp = File(cacheDir, "$key.wf.tmp")
-            tmp.writeBytes(WaveformPyramidCodec.encode(pyramid))
-            if (file.exists()) file.delete()
-            if (!tmp.renameTo(file)) {
-                file.writeBytes(WaveformPyramidCodec.encode(pyramid))
+            val tmp = Files.createTempFile(cacheDir.toPath(), "wf-$key.", ".wf.tmp").toFile()
+            try {
+                tmp.writeBytes(WaveformPyramidCodec.encode(pyramid))
+                moveFileAtomically(tmp, file)
+            } catch (failure: Throwable) {
                 tmp.delete()
+                throw failure
             }
             cacheManager?.touch(key)
             cacheManager?.evictIfNeeded()
