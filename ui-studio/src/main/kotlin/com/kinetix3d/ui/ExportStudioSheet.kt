@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +94,16 @@ internal fun computeExportSheetMaxHeightFraction(
         0.55f
     }
 
+/** S001-15: non-finite/out-of-range fps must never reach preset lookup or the export request. */
+private fun safeFpsInt(fps: Double): Int =
+    (if (fps.isFinite() && fps > 0.0) fps else 30.0).coerceIn(1.0, 240.0).roundToInt()
+
+/** S001-15: clamps an Int bitrate to the 2..60 Mbps slider domain (12 Mbps fallback). */
+private fun safeMbps(bitRate: Int): Float = if (bitRate > 0) (bitRate / 1_000_000f).coerceIn(2f, 60f) else 12f
+
+/** S001-15: clamps a Float Mbps value to the slider domain, replacing NaN/Inf with 12 Mbps. */
+private fun safeMbpsFloat(mbps: Float): Float = if (mbps.isFinite()) mbps.coerceIn(2f, 60f) else 12f
+
 @Composable
 fun ExportStudioSheet(
     exportStateFlow: StateFlow<ExportState>,
@@ -133,23 +144,27 @@ fun ExportStudioSheet(
             exportStateFlow.map { it is ExportState.Running }.distinctUntilChanged()
         }.collectAsState(initial = false)
 
-    var categoryIndex by remember(projectId, sourcePath) { mutableIntStateOf(0) }
-    var subFormatIndex by remember(projectId, sourcePath) { mutableIntStateOf(0) }
+    var categoryIndex by rememberSaveable(projectId, sourcePath) { mutableIntStateOf(0) }
+    var subFormatIndex by rememberSaveable(projectId, sourcePath) { mutableIntStateOf(0) }
     val resolutionPresets = remember(aspectPreset) { exportResolutionPresetsFor(aspectPreset) }
-    var resolutionIndex by remember {
+    var resolutionIndex by rememberSaveable(projectId, sourcePath) {
         mutableIntStateOf(
             resolutionPresets
                 .indexOfFirst { it.width == width && it.height == height }
                 .let { if (it >= 0) it else 1 },
         )
     }
-    var fpsIndex by remember {
-        mutableIntStateOf(ExportFpsPresets.indexOfFirst { it == fps.roundToInt() }.let { if (it >= 0) it else 1 })
+    var fpsIndex by rememberSaveable(projectId, sourcePath) {
+        mutableIntStateOf(ExportFpsPresets.indexOfFirst { it == safeFpsInt(fps) }.let { if (it >= 0) it else 1 })
     }
-    var rateControlIndex by remember(projectId, sourcePath) { mutableIntStateOf(0) }
-    var bitRateMbps by remember { mutableFloatStateOf((bitRate / 1_000_000f).coerceIn(2f, 60f)) }
-    var lowRamMode by remember { mutableStateOf(isTier3) }
-    var rangeIndex by remember(projectId, sourcePath) { mutableIntStateOf(0) }
+    var rateControlIndex by rememberSaveable(projectId, sourcePath) { mutableIntStateOf(0) }
+    var bitRateMbps by rememberSaveable(projectId, sourcePath) { mutableFloatStateOf(safeMbps(bitRate)) }
+    var lowRamMode by rememberSaveable(projectId, sourcePath) { mutableStateOf(isTier3) }
+    var rangeIndex by rememberSaveable(projectId, sourcePath) { mutableIntStateOf(0) }
+    // S001-14: sync bookkeeping is saveable too, so rotation (same sync key, already visible) keeps
+    // user edits while a genuine re-open or project switch still re-syncs prop-backed defaults.
+    var lastSyncedKey by rememberSaveable(projectId, sourcePath) { mutableStateOf<String?>(null) }
+    var wasVisible by rememberSaveable(projectId, sourcePath) { mutableStateOf(false) }
     // TASK-026 §3.1: re-sync every prop-backed selection when the sheet re-opens (or the project /
     // aspect changes) so stale format/rate/range choices never bleed across projects, while user
     // edits made during an open session are preserved (none of these keys change on edit).
@@ -166,14 +181,25 @@ fun ExportStudioSheet(
         inPointUs,
         outPointUs,
     ) {
-        if (!visible) return@LaunchedEffect
-        val resolutionIdx = resolutionPresets.indexOfFirst { it.width == width && it.height == height }
-        resolutionIndex = if (resolutionIdx >= 0) resolutionIdx else 1
-        val fpsIdx = ExportFpsPresets.indexOfFirst { it == fps.roundToInt() }
-        fpsIndex = if (fpsIdx >= 0) fpsIdx else 1
-        bitRateMbps = (bitRate / 1_000_000f).coerceIn(2f, 60f)
-        lowRamMode = isTier3
-        rangeIndex = if (outPointUs > inPointUs && rangeIndex == 1) 1 else 0
+        if (!visible) {
+            wasVisible = false
+            return@LaunchedEffect
+        }
+        // Task026ExportAndMediaHardeningTest.kt:174: an invalidated range always drops to Full
+        // Timeline while visible, before the sync-key gate can skip the update.
+        if (outPointUs <= inPointUs && rangeIndex == 1) rangeIndex = 0
+        val syncKey = "$projectId|$sourcePath|$aspectPreset|$width|$height|${safeFpsInt(fps)}|$bitRate|$isTier3"
+        if (!wasVisible || lastSyncedKey != syncKey) {
+            val resolutionIdx = resolutionPresets.indexOfFirst { it.width == width && it.height == height }
+            resolutionIndex = if (resolutionIdx >= 0) resolutionIdx else 1
+            val fpsIdx = ExportFpsPresets.indexOfFirst { it == safeFpsInt(fps) }
+            fpsIndex = if (fpsIdx >= 0) fpsIdx else 1
+            bitRateMbps = safeMbps(bitRate)
+            lowRamMode = isTier3
+            rangeIndex = if (outPointUs > inPointUs && rangeIndex == 1) 1 else 0
+        }
+        wasVisible = true
+        lastSyncedKey = syncKey
     }
 
     val rangeValid = outPointUs > inPointUs
@@ -204,7 +230,7 @@ fun ExportStudioSheet(
     val resolution = resolutionPresets[resolutionIndex.coerceIn(0, resolutionPresets.lastIndex)]
     val selectedFps = ExportFpsPresets[fpsIndex.coerceIn(0, ExportFpsPresets.lastIndex)]
     val rateControl = RateControlMode.entries[rateControlIndex.coerceIn(0, RateControlMode.entries.lastIndex)]
-    val requestedBitRate = (bitRateMbps * 1_000_000f).roundToInt()
+    val requestedBitRate = (safeMbpsFloat(bitRateMbps) * 1_000_000f).roundToInt()
     val ramMb = if (isTier3) 2_048 else 8_192
     val safeCap =
         recommendSafeExportCap(
@@ -392,13 +418,13 @@ fun ExportStudioSheet(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         SectionHeader("BITRATE")
                         Spacer(Modifier.weight(1f))
-                        ObsidianPillBadge(text = "${bitRateMbps.roundToInt()} Mbps")
+                        ObsidianPillBadge(text = "${safeMbpsFloat(bitRateMbps).roundToInt()} Mbps")
                     }
                     StudioCapsuleSlider(
                         label = "Bitrate",
-                        value = bitRateMbps,
+                        value = safeMbpsFloat(bitRateMbps),
                         valueRange = 2f..60f,
-                        formattedValue = "${bitRateMbps.roundToInt()} Mbps",
+                        formattedValue = "${safeMbpsFloat(bitRateMbps).roundToInt()} Mbps",
                         onValueChange = { bitRateMbps = it },
                         onValueChangeFinished = {},
                     )
@@ -747,7 +773,9 @@ private fun ExportStatusLeaf(exportStateFlow: StateFlow<ExportState>) {
             }
 
             is ExportState.Running -> {
-                val percent = (current.progress.coerceIn(0f, 1f) * 100f).roundToInt()
+                // S001-15: NaN progress would crash both the percent text and fillMaxWidth.
+                val safeProgress = if (current.progress.isFinite()) current.progress.coerceIn(0f, 1f) else 0f
+                val percent = (safeProgress * 100f).roundToInt()
                 val frames =
                     if (current.totalFrames > 0) {
                         "${current.completedFrames}/${current.totalFrames} frames"
@@ -766,7 +794,7 @@ private fun ExportStatusLeaf(exportStateFlow: StateFlow<ExportState>) {
                 ) {
                     Box(
                         Modifier
-                            .fillMaxWidth(current.progress.coerceIn(0f, 1f))
+                            .fillMaxWidth(safeProgress)
                             .height(3.dp)
                             .background(colors.accentPrimary, RoundedCornerShape(StudioShapeTokens.radiusSm)),
                     )
