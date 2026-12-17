@@ -24,6 +24,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -31,8 +34,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -146,24 +152,33 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val ioScope = rememberCoroutineScope()
             var activeProjectId by rememberSaveable { mutableStateOf("demo") }
-            val projectsDir =
-                remember(context) {
-                    File(File(context.applicationInfo.dataDir, "files"), "projects")
-                }
-            val projectStore =
-                remember(projectsDir, activeProjectId) {
-                    ProjectStore(
-                        directory = projectsDir,
-                        wal = AndroidWalJournal(context.applicationContext, activeProjectId),
-                        projectId = activeProjectId,
-                    )
-                }
-            val catalog = remember(projectsDir) { ProjectCatalog(projectsDir) }
+            // TASK-033 §2.4: ProjectStore.init canonicalizes paths and the demo media
+            // lookup stats files, so both resolve off-Main (StrictMode DiskReadViolation).
+            var startupState by remember { mutableStateOf<StartupState?>(null) }
+            var demoMediaResolved by remember { mutableStateOf<String?>(null) }
+            var demoMediaLoaded by remember { mutableStateOf(false) }
+            LaunchedEffect(context, activeProjectId) {
+                val resolved =
+                    withContext(Dispatchers.IO) {
+                        val projectsRoot = File(context.filesDir, "projects")
+                        val media = if (demoMediaLoaded) demoMediaResolved else demoMediaPath(context)
+                        StartupState(
+                            projectsRoot = projectsRoot,
+                            projectStore =
+                                ProjectStore(
+                                    directory = projectsRoot,
+                                    wal = AndroidWalJournal(context.applicationContext, activeProjectId),
+                                    projectId = activeProjectId,
+                                ),
+                            demoMediaPath = media,
+                        )
+                    }
+                demoMediaResolved = resolved.demoMediaPath
+                demoMediaLoaded = true
+                startupState = resolved
+            }
             // ProjectCatalog list/create I/O never runs on the main thread.
             var projects by remember { mutableStateOf(emptyList<com.kinetix3d.platform.project.ProjectSummary>()) }
-            LaunchedEffect(catalog) {
-                projects = withContext(Dispatchers.IO) { catalog.list() }
-            }
             // TASK-008C §3: permission state machine + guide overlay. The export
             // request is held ONLY while a permission guide is displayed; every
             // start path consumes and nulls it first (no double start).
@@ -200,9 +215,11 @@ class MainActivity : ComponentActivity() {
             val archiveCancelRequested = remember { AtomicBoolean(false) }
             var archiveStateProvider by remember { mutableStateOf<(() -> ProjectState)?>(null) }
             var importedArchiveHandler by remember { mutableStateOf<((ImportArchiveResult) -> Unit)?>(null) }
+            val currentProjectStore by rememberUpdatedState(startupState?.projectStore)
             val exportArchiveLauncher =
                 rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-                    if (uri == null) return@rememberLauncherForActivityResult
+                    val store = currentProjectStore
+                    if (uri == null || store == null) return@rememberLauncherForActivityResult
                     archiveCancelRequested.set(false)
                     archiveTransferStatusState.value = "Exporting project archive\u2026"
                     ioScope.launch {
@@ -218,7 +235,7 @@ class MainActivity : ComponentActivity() {
                         try {
                             val state =
                                 archiveStateProvider?.invoke()
-                                    ?: withContext(Dispatchers.IO) { projectStore.load() }
+                                    ?: withContext(Dispatchers.IO) { store.load() }
                                     ?: emptyProjectState(projectId = activeProjectId)
                             withContext(Dispatchers.IO) {
                                 PortableProjectArchive.exportArchiveToUri(
@@ -262,10 +279,8 @@ class MainActivity : ComponentActivity() {
                         try {
                             val dir =
                                 withContext(Dispatchers.IO) {
-                                    File(
-                                        File(context.applicationInfo.dataDir, "files"),
-                                        "projects/imported-${System.currentTimeMillis()}",
-                                    ).apply { mkdirs() }
+                                    File(context.filesDir, "projects/imported-${System.currentTimeMillis()}")
+                                        .apply { mkdirs() }
                                 }
                             targetDir = dir
                             val result =
@@ -358,15 +373,24 @@ class MainActivity : ComponentActivity() {
                 lifecycle.addObserver(observer)
                 onDispose { lifecycle.removeObserver(observer) }
             }
-            DisposableEffect(projectStore) {
-                onDispose { projectStore.close() }
+            val resolved = startupState
+            if (resolved == null) {
+                Box(Modifier.fillMaxSize().background(Color(0xFF0A0A0D)))
+                return@setContent
+            }
+            val catalog = remember(resolved.projectsRoot) { ProjectCatalog(resolved.projectsRoot) }
+            LaunchedEffect(catalog) {
+                projects = withContext(Dispatchers.IO) { catalog.list() }
+            }
+            DisposableEffect(resolved.projectStore) {
+                onDispose { resolved.projectStore.close() }
             }
             KinetixStudioApp(
                 deviceProfile = deviceProfile,
                 renderGuard = renderGuard,
-                projectStore = projectStore,
+                projectStore = resolved.projectStore,
                 platformApi = platformApi,
-                mediaPath = demoMediaPath(context),
+                mediaPath = resolved.demoMediaPath,
                 exportStateFlow = ExportForegroundService.state,
                 onExport = { request ->
                     val missing =
@@ -667,6 +691,12 @@ class MainActivity : ComponentActivity() {
         )
     }
 }
+
+private data class StartupState(
+    val projectsRoot: File,
+    val projectStore: ProjectStore,
+    val demoMediaPath: String?,
+)
 
 // ---------------------------------------------------------------------------
 // TASK-008C §3: pure permission helpers (no new manifest permissions)

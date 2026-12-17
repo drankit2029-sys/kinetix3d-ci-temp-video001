@@ -5,15 +5,19 @@
 
 package com.kinetix3d.media
 
+import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.net.Uri
 import com.kinetix3d.model.ColorRange
 import com.kinetix3d.model.ColorStandard
 import com.kinetix3d.model.ColorTransfer
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import java.nio.channels.FileChannel
 import java.security.MessageDigest
 import kotlin.math.abs
 
@@ -32,10 +36,48 @@ data class MediaProbeResult(
 )
 
 object MediaImportProbe {
-    fun probe(path: String): MediaProbeResult {
+    @JvmOverloads
+    fun probe(
+        path: String,
+        context: Context? = null,
+    ): MediaProbeResult {
+        val trimmed = path.trim()
+        val route = AudioSourceRoutingPolicy.classifySource(trimmed)
+        // Pure-Kotlin checks BEFORE MediaExtractor() / Uri.parse (JVM-testable).
+        if (route == AudioSourceRoutingPolicy.SourceRoute.UNSUPPORTED_SCHEME) {
+            throw IllegalArgumentException("Unsupported media URI scheme: $trimmed")
+        }
+        val androidUri = AudioSourceRoutingPolicy.SourceRoute.ANDROID_URI
+        val isFileScheme = trimmed.startsWith("file:", ignoreCase = true)
+        if (route == androidUri && !isFileScheme) {
+            requireNotNull(context) { "Context required to probe URI: $trimmed" }
+        }
+        val uri = if (route == androidUri) Uri.parse(trimmed).normalizeScheme() else null
+        val localPath =
+            if (route == AudioSourceRoutingPolicy.SourceRoute.LOCAL_FILE) {
+                trimmed
+            } else if (uri != null && isFileScheme && context == null) {
+                uri.path ?: throw IllegalArgumentException("Malformed file URI: $trimmed")
+            } else {
+                null
+            }
         val extractor = MediaExtractor()
         try {
-            extractor.setDataSource(path)
+            if (localPath != null) {
+                extractor.setDataSource(localPath)
+            } else {
+                val sourceContext = context!!
+                val sourceUri = uri!!
+                try {
+                    extractor.setDataSource(sourceContext, sourceUri, null)
+                } catch (_: Throwable) {
+                    // SAF providers often report UNKNOWN_LENGTH (-1); the 1-arg AFD overload handles it.
+                    val afd =
+                        sourceContext.contentResolver.openAssetFileDescriptor(sourceUri, "r")
+                            ?: throw IllegalArgumentException("Unable to open media URI: $sourceUri")
+                    afd.use { descriptor -> extractor.setDataSource(descriptor) }
+                }
+            }
             var trackIndex = -1
             var format: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
@@ -91,7 +133,8 @@ object MediaImportProbe {
             val colorStandard = mapColorStandard(f)
             val colorTransfer = mapColorTransfer(f)
             val colorRange = mapColorRange(f)
-            val fingerprint = computeFastFingerprint(File(path))
+            val fingerprint =
+                localPath?.let { computeFastFingerprint(File(it)) } ?: computeFastFingerprint(context!!, uri!!)
 
             return MediaProbeResult(
                 width = width,
@@ -117,10 +160,7 @@ object MediaImportProbe {
         sortedTimestampsUs: List<Long>,
         declaredFps: Double,
     ): Pair<Double, Boolean> {
-        if (sortedTimestampsUs.size < 3) {
-            val fps = if (declaredFps > 0.0) declaredFps else 0.0
-            return fps to false
-        }
+        if (sortedTimestampsUs.size < 3) return (if (declaredFps > 0.0) declaredFps else 0.0) to false
         val deltas = ArrayList<Long>(sortedTimestampsUs.size - 1)
         for (i in 1 until sortedTimestampsUs.size) {
             val dt = sortedTimestampsUs[i] - sortedTimestampsUs[i - 1]
@@ -139,30 +179,65 @@ object MediaImportProbe {
         return measuredFps to isVfr
     }
 
-    fun computeFastFingerprint(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val len = file.length()
-        val buf8 =
-            ByteBuffer
-                .allocate(8)
-                .order(ByteOrder.BIG_ENDIAN)
-                .putLong(len)
-                .array()
-        digest.update(buf8)
-        RandomAccessFile(file, "r").use { raf ->
-            val headSize = minOf(64 * 1024L, len).toInt()
-            val head = ByteArray(headSize)
-            raf.seek(0)
-            raf.readFully(head)
-            digest.update(head)
-            val tailSize = minOf(64 * 1024L, len).toInt()
-            if (len > headSize) {
-                val tail = ByteArray(tailSize)
-                raf.seek((len - tailSize).coerceAtLeast(0L))
-                raf.readFully(tail)
-                digest.update(tail)
+    fun computeFastFingerprint(file: File): String =
+        RandomAccessFile(file, "r").use { raf -> fingerprintSeekable(raf.channel, file.length()) }
+
+    /** URI variant: seekable provider FDs hash like the File version; pipes stream in bounded chunks. */
+    fun computeFastFingerprint(
+        context: Context,
+        uri: Uri,
+    ): String {
+        runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                val channel = FileInputStream(pfd.fileDescriptor).channel
+                val size = if (pfd.statSize >= 0) pfd.statSize else channel.size()
+                if (size < 0 || runCatching { channel.position(0L) }.isFailure) return@use null
+                fingerprintSeekable(channel, size)
             }
+        }.getOrNull()?.let { return it }
+        context.contentResolver.openInputStream(uri)?.use { input -> return fingerprintStream(input) }
+            ?: throw IllegalArgumentException("Unable to open media URI: $uri")
+    }
+
+    private fun fingerprintSeekable(
+        channel: FileChannel,
+        len: Long,
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(ByteArray(8) { i -> (len ushr (56 - 8 * i)).toByte() })
+        val size = minOf(64 * 1024L, len).toInt()
+        val head = ByteBuffer.allocate(size)
+        while (head.hasRemaining() && channel.read(head) > 0) { /* fill head */ }
+        digest.update(head.array(), 0, head.position())
+        if (len > size) {
+            head.clear()
+            channel.position(len - size)
+            while (head.hasRemaining() && channel.read(head) > 0) { /* fill tail */ }
+            digest.update(head.array(), 0, head.position())
         }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun fingerprintStream(input: InputStream): String {
+        val head = ByteArray(64 * 1024)
+        var headLen = 0
+        var tail = ByteArray(0)
+        var total = 0L
+        val chunk = ByteArray(64 * 1024)
+        while (true) {
+            val read = input.read(chunk)
+            if (read <= 0) break
+            val take = minOf(read, head.size - headLen)
+            System.arraycopy(chunk, 0, head, headLen, take)
+            headLen += take
+            val merged = tail + chunk.copyOf(read)
+            tail = merged.copyOfRange(maxOf(0, merged.size - 64 * 1024), merged.size)
+            total += read
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(ByteArray(8) { i -> (total ushr (56 - 8 * i)).toByte() })
+        digest.update(head, 0, headLen)
+        if (total > headLen) digest.update(tail)
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 

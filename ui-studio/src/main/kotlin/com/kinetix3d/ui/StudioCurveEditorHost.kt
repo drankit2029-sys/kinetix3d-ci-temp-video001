@@ -847,6 +847,7 @@ internal fun StudioTimelinePanel(
         layoutMode = layoutMode,
         formFactor = formFactor,
         showInlineSelectionBar = true,
+        contextualBarMinTouchTarget = minTouchTarget.coerceAtLeast(48.dp),
         filmstripCache = filmstripCache,
         filmstripRevisionProvider = filmstripRevisionProvider,
         clipSourcePaths = clipSourcePaths,
