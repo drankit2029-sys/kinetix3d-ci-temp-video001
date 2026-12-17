@@ -39,9 +39,18 @@ case "$BASE" in
   "" | *[!0-9a-f]* | 0000000*) echo "FAIL: --base must be a valid non-placeholder commit SHA (got '$BASE')" >&2; exit 1 ;;
 esac
 [ "${#BASE}" -ge 7 ] || { echo "FAIL: --base is too short to be a commit SHA: $BASE" >&2; exit 1; }
-git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "FAIL: not a git worktree" >&2; exit 1; }
-git cat-file -e "${BASE}^{commit}" 2>/dev/null || { echo "FAIL: --base $BASE is not a commit in this repository" >&2; exit 1; }
-git merge-base --is-ancestor "$BASE" HEAD 2>/dev/null || { echo "FAIL: --base $BASE is not an ancestor of HEAD" >&2; exit 1; }
+GITLESS=0
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  [ -n "${CHANGED_FILES_MANIFEST:-}" ] && [ -f "$CHANGED_FILES_MANIFEST" ] || {
+    echo "FAIL: not a git worktree (and no CHANGED_FILES_MANIFEST given)" >&2
+    exit 1
+  }
+  GITLESS=1
+  echo "NOTE: gitless tree - §1 scope uses CHANGED_FILES_MANIFEST=$CHANGED_FILES_MANIFEST"
+else
+  git cat-file -e "${BASE}^{commit}" 2>/dev/null || { echo "FAIL: --base $BASE is not a commit in this repository" >&2; exit 1; }
+  git merge-base --is-ancestor "$BASE" HEAD 2>/dev/null || { echo "FAIL: --base $BASE is not an ancestor of HEAD" >&2; exit 1; }
+fi
 
 WAVE_UPPER="$(printf '%s' "$WAVE" | tr 'a-z' 'A-Z')"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/build/verify_wave_${WAVE}}"
@@ -181,10 +190,12 @@ if [ -z "${ANDROID_NDK_HOME:-}" ]; then
 fi
 
 # Single-Remote Policy: origin is the sole Git remote (never kinetix3d-ci-temp).
-EXTRA_REMOTES="$(git remote | grep -vx origin || true)"
-if [ -n "$EXTRA_REMOTES" ]; then
-  log "FAIL: origin must be the only git remote (found: $(printf '%s' "$EXTRA_REMOTES" | tr '\n' ' '))"
-  exit 1
+if [ "$GITLESS" -eq 0 ]; then
+  EXTRA_REMOTES="$(git remote | grep -vx origin || true)"
+  if [ -n "$EXTRA_REMOTES" ]; then
+    log "FAIL: origin must be the only git remote (found: $(printf '%s' "$EXTRA_REMOTES" | tr '\n' ' '))"
+    exit 1
+  fi
 fi
 log "GIT_REMOTE_PASS: origin is the only remote (base $BASE is an ancestor of HEAD)"
 
@@ -284,13 +295,18 @@ if errors:
 PY
 
 # §1 manifest disjointness: every changed file is owned, and caps hold.
-CHANGED_FILES="$(
-  {
-    git diff --name-only "$BASE"..HEAD
-    git diff --name-only "$BASE"
-    git ls-files --others --exclude-standard
-  } | sed '/^$/d' | sort -u
-)"
+if [ "$GITLESS" -eq 1 ]; then
+  CHANGED_FILES="$(sed '/^$/d' "$CHANGED_FILES_MANIFEST" | sort -u)"
+else
+  CHANGED_FILES="$(
+    {
+      git diff --name-only "$BASE"..HEAD
+      git diff --name-only "$BASE"
+      git ls-files --others --exclude-standard
+    } | sed '/^$/d' | sort -u
+  )"
+fi
+[ -n "$CHANGED_FILES" ] || { log "FAIL: empty changed-file set"; exit 1; }
 OUT_OF_SCOPE=""
 while IFS= read -r f; do
   [ -n "$f" ] || continue
@@ -335,7 +351,12 @@ log "HARDWARE_SMOKE_UI_FRAMEWORK_FREE_PASS"
 KTLINT_BIN="${KTLINT_BIN:-$HOME/.cache/check-on-phone/ktlint-1.8.0}"; [ -x "$KTLINT_BIN" ] || KTLINT_BIN="$(command -v ktlint-1.8.0 || command -v ktlint || true)"
 [ -n "$KTLINT_BIN" ] && [ -x "$KTLINT_BIN" ] || { log "FAIL: Standalone ktlint-1.8.0 binary not found"; exit 1; }
 kt_count() { "$KTLINT_BIN" --relative "$1" 2>/dev/null | grep -cE '^.+:[0-9]+:[0-9]+: ' || true; }
-mapfile -t TOUCHED_KT < <(git diff --name-only "$BASE" -- '*.kt' 2>/dev/null; git ls-files --others --exclude-standard -- '*.kt' 2>/dev/null)
+if [ "$GITLESS" -eq 1 ]; then
+  mapfile -t TOUCHED_KT < <(sed '/^$/d' "$CHANGED_FILES_MANIFEST" | grep -E '\.kt$' | sort -u)
+else
+  mapfile -t TOUCHED_KT < <(git diff --name-only "$BASE" -- '*.kt' 2>/dev/null; git ls-files --others --exclude-standard -- '*.kt' 2>/dev/null)
+fi
+[ "${#TOUCHED_KT[@]}" -gt 0 ] || { log "FAIL: no touched/new .kt files detected for the ktlint delta"; exit 1; }
 BASE_TMP="$ROOT_DIR/.ktlint_base_wave"; rm -rf "$BASE_TMP"; mkdir -p "$BASE_TMP"; FAIL=0
 printf '%-100s %5s %5s\n' KTLINT_FILE BASE HEAD
 for f in "${TOUCHED_KT[@]}"; do

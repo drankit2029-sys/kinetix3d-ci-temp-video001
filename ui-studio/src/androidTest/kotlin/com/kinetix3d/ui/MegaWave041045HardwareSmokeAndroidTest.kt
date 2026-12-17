@@ -364,7 +364,11 @@ class MegaWave041045HardwareSmokeAndroidTest {
 
     @Test
     fun projectStoreCancelPreservesKproj() {
-        val dir = File(context.cacheDir, "wave-041-045-kproj").apply { deleteRecursively(); mkdirs() }
+        val dir =
+            File(context.cacheDir, "wave-041-045-kproj").apply {
+                deleteRecursively()
+                mkdirs()
+            }
         try {
             runBlocking {
                 val store = ProjectStore(dir, InMemoryWalJournal(), "wave041045")
