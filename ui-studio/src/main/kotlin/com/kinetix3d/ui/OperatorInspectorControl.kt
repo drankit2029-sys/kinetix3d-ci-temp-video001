@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -43,6 +45,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -180,7 +184,10 @@ internal fun InspectorControl(
                     .roundToInt()
                     .coerceIn(control.min, control.max)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
                         text = control.label,
                         color = LocalKinetixColors.current.inkPrimary,
@@ -196,6 +203,8 @@ internal fun InspectorControl(
                         fontSize = 12.sp,
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 120.dp),
                     )
                 }
                 if (control.labels.size <= 3) {
@@ -222,7 +231,7 @@ internal fun InspectorControl(
                             Box(
                                 modifier =
                                     Modifier
-                                        .defaultMinSize(minHeight = 48.dp)
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                         .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                                         .background(
                                             if (selected) {
@@ -231,7 +240,8 @@ internal fun InspectorControl(
                                                 LocalKinetixColors.current.surfaceControl
                                             },
                                             RoundedCornerShape(StudioShapeTokens.radiusSm),
-                                        ).clickable(role = Role.Button) {
+                                        ).semantics { this.selected = selected }
+                                        .clickable(role = Role.Button) {
                                             onCommitChannels(
                                                 node.nodeId,
                                                 mapOf(control.key to ParamChannel.constant(value.toFloat())),
@@ -267,13 +277,18 @@ internal fun InspectorControl(
                     Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
-                        .clickable(role = Role.Switch) {
-                            onCommitChannels(
-                                node.nodeId,
-                                mapOf(control.key to ParamChannel.constant(if (current) 0f else 1f)),
-                            )
-                        },
+                        .toggleable(
+                            value = current,
+                            role = Role.Switch,
+                            onValueChange = { next ->
+                                onCommitChannels(
+                                    node.nodeId,
+                                    mapOf(control.key to ParamChannel.constant(if (next) 1f else 0f)),
+                                )
+                            },
+                        ),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = control.label,
@@ -296,13 +311,17 @@ internal fun InspectorControl(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
 
         is InspectorControlSpec.ColorSwatchControl -> {
             val color = readColor(node, control)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     text = control.label,
                     color = LocalKinetixColors.current.inkPrimary,
@@ -366,6 +385,7 @@ internal fun InspectorControl(
                         fontSize = 10.sp,
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
