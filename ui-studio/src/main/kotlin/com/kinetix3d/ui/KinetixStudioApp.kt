@@ -163,6 +163,7 @@ import com.kinetix3d.ui.workspace.readOrDefault
 import com.kinetix3d.ui.workspace.resolveNodeStudioRailWidthDp
 import com.kinetix3d.ui.workspace.writeAtomic
 import com.kinetix3d.ui.workspace.writeCustomPresetsAtomic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -261,6 +262,21 @@ fun demoMediaPath(context: Context): String? =
 fun setTestFixtureAutoloadAllowed(allowed: Boolean) {
     KinetixRenderView.allowTestFixtureAutoload = allowed
 }
+
+/**
+ * TASK-040 WS-2: IO for the kpreset launchers that keeps structured
+ * cancellation and fatal JVM errors intact: [CancellationException] is
+ * rethrown (never swallowed) and [Error] propagates, while ordinary IO
+ * failures return null (matching the previous runCatching().getOrNull()).
+ */
+internal suspend inline fun <T> runCancellableIo(crossinline block: suspend () -> T): T? =
+    try {
+        block()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        null
+    }
 
 @Composable
 fun KinetixStudioApp(
@@ -714,11 +730,11 @@ fun KinetixStudioApp(
             if (uri != null) {
                 scope.launch {
                     val bytes =
-                        runCatching {
+                        runCancellableIo {
                             withContext(Dispatchers.IO) {
                                 context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                             }
-                        }.getOrNull()
+                        }
                     if (bytes != null) pendingKpresetImportBytes = bytes
                 }
             }
@@ -728,7 +744,7 @@ fun KinetixStudioApp(
             if (uri != null) {
                 val bytes = kpresetExportBytes
                 scope.launch {
-                    runCatching {
+                    runCancellableIo {
                         withContext(Dispatchers.IO) {
                             context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
                         }
