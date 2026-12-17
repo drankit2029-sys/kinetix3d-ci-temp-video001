@@ -72,6 +72,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -131,6 +132,7 @@ fun StarterTemplateGallerySheet(
         }
 
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val bodyFraction = if (screenHeightDp < 480) 0.62f else 0.45f
     Box(
         modifier =
             modifier
@@ -176,7 +178,8 @@ fun StarterTemplateGallerySheet(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .heightIn(max = (screenHeightDp * 0.55f).dp)
+                    .testTag("sheet_starter_templates")
+                    .heightIn(max = (screenHeightDp * if (screenHeightDp < 480) 0.75f else 0.55f).dp)
                     .graphicsLayer { translationY = (1f - progressState.value) * 96.dp.toPx() }
                     .background(
                         LocalKinetixColors.current.surfaceChrome,
@@ -226,7 +229,8 @@ fun StarterTemplateGallerySheet(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(max = minOf(360.dp, (screenHeightDp * 0.45f).dp))
+                        .weight(1f, fill = false)
+                        .heightIn(max = minOf(360.dp, (screenHeightDp * bodyFraction).dp))
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),

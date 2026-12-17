@@ -608,7 +608,9 @@ fun KinetixStudioApp(
         }
     val playheadUsProvider: () -> Long = { playheadUsState.longValue }
     val audioPositionUsProvider: () -> Long? = {
-        playback.timelineAudioState.value?.positionUsOrNull()
+        playback.timelineAudioState.value
+            ?.takeIf { it.isActive() }
+            ?.positionUsOrNull()
     }
     val currentPlayheadUsProvider by rememberUpdatedState(playheadUsProvider)
     val currentAudioPositionUsProvider by rememberUpdatedState(audioPositionUsProvider)

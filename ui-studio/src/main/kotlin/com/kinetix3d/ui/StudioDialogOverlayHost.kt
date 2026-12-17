@@ -342,7 +342,7 @@ internal fun StudioOverlaySheets(
         onDismiss = { holder.showTrackpadSheetState.value = false },
         title = "OmniTrackpad",
         sheetGesturesEnabled = false,
-        maxHeightFraction = if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE) 0.62f else 0.75f,
+        maxHeightFraction = 0.75f,
     ) {
         OmniTrackpadDeckHost(
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
@@ -630,9 +630,12 @@ internal fun PresetManagerOverlayHost(
     if (!show) return
     val media = holder.mediaImport
     val body: @Composable (Modifier) -> Unit = { bodyModifier ->
-        Column(modifier = bodyModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            modifier = bodyModifier.testTag("sheet_preset_manager"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             PresetPackageManager(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                 builtInPresets = com.kinetix3d.model.BuiltInTransitions.all,
                 pendingImportBytes = nodeGraph.pendingKpresetImportBytesState.value,
                 onApplyPreset = { bundle ->
@@ -668,7 +671,7 @@ internal fun PresetManagerOverlayHost(
                     modifier =
                         Modifier
                             .weight(1f)
-                            .defaultMinSize(minHeight = 44.dp),
+                            .defaultMinSize(minHeight = 48.dp),
                     colors =
                         ButtonDefaults.buttonColors(
                             containerColor = LocalKinetixColors.current.surfaceElevated,
@@ -692,11 +695,13 @@ internal fun PresetManagerOverlayHost(
             show = true,
             onDismiss = onDismiss,
             title = "Workspace Presets",
-            maxHeightFraction = 0.55f,
+            maxHeightFraction = if (layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE) 0.75f else 0.55f,
         ) {
             body(Modifier.fillMaxWidth())
         }
     } else {
+        val screenHeightDp = LocalConfiguration.current.screenHeightDp
+        val dialogMaxHeight = (screenHeightDp * if (screenHeightDp < 480) 0.34f else 0.52f).dp
         StudioDialog(
             onDismissRequest = onDismiss,
             title = { Text("Workspace Presets") },
@@ -704,11 +709,14 @@ internal fun PresetManagerOverlayHost(
                 body(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.52f).dp),
+                        .heightIn(max = dialogMaxHeight),
                 )
             },
             confirmButton = {
-                TextButton(onClick = onDismiss) { Text("Close") }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                ) { Text("Close") }
             },
         )
     }

@@ -14,6 +14,44 @@ import android.os.Build
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
+/** How a video source path is handed to [MediaMetadataRetriever]. */
+internal enum class VideoRetrieverSourceKind { URI, LOCAL_FILE }
+
+private val URI_SCHEME = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
+private val ALLOWED_RETRIEVER_SCHEMES = setOf("content", "file", "android.resource")
+
+/**
+ * Classifies [sourcePath]: only `content://`, `file://` and `android.resource://`
+ * are accepted URIs (case-insensitive); any other scheme (`http:`,
+ * `javascript:`, `data:`, ...) or a single-slash form (`content:/foo`) is
+ * rejected instead of being handed to the platform as a raw path. Pure JVM.
+ */
+internal fun validateVideoSourcePath(sourcePath: String): VideoRetrieverSourceKind {
+    require(sourcePath.isNotBlank()) { "sourcePath must not be blank" }
+    val schemeMatch = URI_SCHEME.find(sourcePath) ?: return VideoRetrieverSourceKind.LOCAL_FILE
+    val scheme = schemeMatch.value.dropLast(1).lowercase()
+    require(scheme in ALLOWED_RETRIEVER_SCHEMES) { "unsupported video source scheme: $scheme" }
+    require(sourcePath.startsWith("$scheme://", ignoreCase = true)) {
+        "malformed video source URI (missing ://): $sourcePath"
+    }
+    return VideoRetrieverSourceKind.URI
+}
+
+/**
+ * Whether `setDataSource(fd, startOffset, length)` is safe: a bounded range
+ * needs both values non-negative. `UNKNOWN_LENGTH` (-1) is only allowed at
+ * offset 0, never with a non-zero offset (which would silently read from 0).
+ */
+internal fun shouldUseBoundedAfdRange(
+    startOffset: Long,
+    length: Long,
+): Boolean {
+    require(startOffset >= 0L) { "negative asset startOffset: $startOffset" }
+    if (length >= 0L) return true
+    require(startOffset == 0L) { "unknown asset length with non-zero startOffset: $startOffset" }
+    return false
+}
+
 /**
  * Extracts downsampled frames (luma <= 320x180, RGB <= 256x144) from a
  * media source. On API 27+ frames are decoded at the requested scaled
@@ -89,19 +127,27 @@ class VideoFrameSampler {
     ): MediaMetadataRetriever {
         val retriever = MediaMetadataRetriever()
         try {
-            if (sourcePath.startsWith("content://") || sourcePath.startsWith("file://")) {
-                val uri = Uri.parse(sourcePath)
-                try {
-                    retriever.setDataSource(context, uri)
-                } catch (failure: Exception) {
-                    val descriptor = context.contentResolver.openAssetFileDescriptor(uri, "r")
-                    if (descriptor == null) throw failure
-                    descriptor.use { afd ->
-                        retriever.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            when (validateVideoSourcePath(sourcePath)) {
+                VideoRetrieverSourceKind.URI -> {
+                    val uri = Uri.parse(sourcePath)
+                    try {
+                        retriever.setDataSource(context, uri)
+                    } catch (failure: Exception) {
+                        val descriptor = context.contentResolver.openAssetFileDescriptor(uri, "r")
+                        if (descriptor == null) throw failure
+                        descriptor.use { afd ->
+                            if (shouldUseBoundedAfdRange(afd.startOffset, afd.length)) {
+                                retriever.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                            } else {
+                                retriever.setDataSource(afd.fileDescriptor)
+                            }
+                        }
                     }
                 }
-            } else {
-                retriever.setDataSource(sourcePath)
+
+                VideoRetrieverSourceKind.LOCAL_FILE -> {
+                    retriever.setDataSource(sourcePath)
+                }
             }
             return retriever
         } catch (failure: Throwable) {

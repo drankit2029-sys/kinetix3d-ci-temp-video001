@@ -28,6 +28,15 @@ internal fun resolvePlaybackStartUs(
     durationUs: Long,
 ): Long = if (durationUs > 0L && currentPlayheadUs >= durationUs) 0L else currentPlayheadUs.coerceAtLeast(0L)
 
+/**
+ * Audio-master position gate: an inactive transport (paused/stopped) or a
+ * seek-pending null position must never be treated as a valid master clock.
+ */
+internal fun resolveAudioMasterPositionUs(
+    isActive: Boolean,
+    positionUsOrNull: () -> Long?,
+): Long? = if (isActive) positionUsOrNull() else null
+
 @Stable
 class PlaybackCoordinator(
     /** Non-delegated hot playhead state (only read in leaf scopes). */
@@ -102,12 +111,12 @@ class PlaybackCoordinator(
     fun togglePlayback() = setPlaying(!isPlayingState.value)
 
     /** Audio-master position (absolute timeline us) or null when silent. */
-    fun audioPositionUs(audioPlayback: AudioPlayback?): Long? =
-        if (audioPlayback != null && audioPlayback.isActive()) {
-            audioPlayback.positionUsOrNull()?.let { audioPlayback.startPtsUs() + it }
-        } else {
-            null
+    fun audioPositionUs(audioPlayback: AudioPlayback?): Long? {
+        val playback = audioPlayback ?: return null
+        return resolveAudioMasterPositionUs(playback.isActive()) {
+            playback.positionUsOrNull()?.let { playback.startPtsUs() + it }
         }
+    }
 
     /**
      * One frame of the playback loop. Audio is the master clock and re-syncs the
@@ -202,6 +211,9 @@ class PlaybackCoordinator(
         }
         val startNanos = System.nanoTime()
         val startUs = resolvePlaybackStartUs(playheadUs(), clock.durationUs)
+        // EOF rewind must be visible to the first frame: the stale durationUs
+        // playhead would otherwise re-park the transport on the next tick.
+        playheadUsState.longValue = startUs
         clock.seekTo(startUs, startNanos)
         try {
             clock.play(startNanos)
