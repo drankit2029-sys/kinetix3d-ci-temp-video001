@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -133,9 +134,9 @@ fun OperatorDeepSearchSheet(
     title: String = "Add Operator",
 ) {
     val activeChangeState = rememberUpdatedState(onTextInputOrModalActiveChange)
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var fieldFocused by remember { mutableStateOf(false) }
-    var categoryFilter by remember { mutableStateOf<OperatorCategory?>(null) }
+    var categoryFilter by rememberSaveable { mutableStateOf<OperatorCategory?>(null) }
 
     fun emitActive() {
         activeChangeState.value(visible || fieldFocused)
