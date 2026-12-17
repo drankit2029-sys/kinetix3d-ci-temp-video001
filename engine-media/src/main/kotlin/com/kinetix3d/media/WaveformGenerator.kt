@@ -253,26 +253,53 @@ object WaveformGenerator {
             decoder.start()
             val info = MediaCodec.BufferInfo()
             var inputDone = false
+            var consecutiveNullInputBuffers = 0
+            val inputPolicy = WaveformInputPolicy
             var globalShortIndex = 0L
             val scratch = ShortArray(4096)
-            while (true) {
+            val deadline = System.nanoTime() + DECODE_TIMEOUT_NANOS
+            while (!Thread.currentThread().isInterrupted && System.nanoTime() < deadline) {
                 if (!inputDone) {
                     val inputIndex = decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
                     if (inputIndex >= 0) {
                         val buffer = decoder.getInputBuffer(inputIndex)
-                        val size = if (buffer != null) mediaExtractor.readSampleData(buffer, 0) else -1
-                        if (size < 0) {
-                            decoder.queueInputBuffer(
-                                inputIndex,
-                                0,
-                                0,
-                                0L,
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                            )
-                            inputDone = true
+                        if (buffer == null) {
+                            consecutiveNullInputBuffers++
+                            when (inputPolicy.decideInputBufferAction(false, -1, consecutiveNullInputBuffers)) {
+                                WaveformInputAction.QUEUE_EOS_ABORT -> {
+                                    val eos = runCatching { decoder.queueInputBuffer(inputIndex, 0, 0, 0L, EOS_FLAG) }
+                                    inputDone = true
+                                    Log.w(TAG, "null input buffer x$consecutiveNullInputBuffers; aborting to EOS")
+                                    if (eos.isFailure) break
+                                }
+
+                                else -> {
+                                    // Transient null buffer: never EOF. Queue an empty
+                                    // non-EOS buffer at the current PTS (clamped >= 0 so a
+                                    // -1 sampleTime cannot rewind the clock) and retry.
+                                    val ptsUs = mediaExtractor.sampleTime.coerceAtLeast(0L)
+                                    val queued = runCatching { decoder.queueInputBuffer(inputIndex, 0, 0, ptsUs, 0) }
+                                    if (queued.isFailure) break
+                                    if (runCatching { Thread.sleep(1L) }.isFailure) {
+                                        Thread.currentThread().interrupt()
+                                        break
+                                    }
+                                }
+                            }
                         } else {
-                            decoder.queueInputBuffer(inputIndex, 0, size, mediaExtractor.sampleTime, 0)
-                            mediaExtractor.advance()
+                            consecutiveNullInputBuffers = 0
+                            val size = mediaExtractor.readSampleData(buffer, 0)
+                            when (inputPolicy.decideInputBufferAction(true, size)) {
+                                WaveformInputAction.END_OF_STREAM -> {
+                                    decoder.queueInputBuffer(inputIndex, 0, 0, 0L, EOS_FLAG)
+                                    inputDone = true
+                                }
+
+                                else -> {
+                                    decoder.queueInputBuffer(inputIndex, 0, size, mediaExtractor.sampleTime, 0)
+                                    mediaExtractor.advance()
+                                }
+                            }
                         }
                     }
                 }
@@ -284,12 +311,10 @@ object WaveformGenerator {
                             sampleRate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         }
                         if (outputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                            channelCount =
-                                outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                            channelCount = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
                         }
                         if (outputFormat.containsKey(MediaFormat.KEY_DURATION)) {
-                            durationUs =
-                                outputFormat.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(1L)
+                            durationUs = outputFormat.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(1L)
                         }
                     }
                 } else if (outputIndex >= 0) {
@@ -357,4 +382,28 @@ object WaveformGenerator {
 
     private const val TAG = "KinetixWaveform"
     private const val DEQUEUE_TIMEOUT_US = 10_000L
+    private const val DECODE_TIMEOUT_NANOS = 30_000_000_000L
+    private const val EOS_FLAG = MediaCodec.BUFFER_FLAG_END_OF_STREAM
+}
+
+/** Input-buffer decision for [WaveformGenerator]'s decode loop. */
+enum class WaveformInputAction { RETRY_EMPTY_BUFFER, END_OF_STREAM, QUEUE_SAMPLE, QUEUE_EOS_ABORT }
+
+/** Null input buffers are transient: retry up to [MAX_NULL_INPUT_BUFFERS], then abort to EOS. */
+object WaveformInputPolicy {
+    const val MAX_NULL_INPUT_BUFFERS: Int = 64
+
+    fun decideInputBufferAction(
+        hasBuffer: Boolean,
+        sampleSize: Int,
+        consecutiveNullBuffers: Int = 0,
+    ): WaveformInputAction {
+        val retry = !hasBuffer && consecutiveNullBuffers < MAX_NULL_INPUT_BUFFERS
+        return when {
+            retry -> WaveformInputAction.RETRY_EMPTY_BUFFER
+            !hasBuffer -> WaveformInputAction.QUEUE_EOS_ABORT
+            sampleSize < 0 -> WaveformInputAction.END_OF_STREAM
+            else -> WaveformInputAction.QUEUE_SAMPLE
+        }
+    }
 }

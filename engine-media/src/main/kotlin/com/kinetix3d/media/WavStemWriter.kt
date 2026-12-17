@@ -2,9 +2,9 @@
  * Kinetix3D Studio — :engine-media
  *
  * Pure-JVM streamed WAV stem writer. Emits a 44-byte RIFF/WAV header plus
- * 16-bit or 24-bit PCM. Writes to `<target>.tmp`, fsyncs, and atomically
- * renames on completion; deletes `<target>.tmp` inside `finally` on cancel or
- * error so no temp file is ever left behind.
+ * 16-bit or 24-bit PCM. Writes to a unique temp file next to the target,
+ * fsyncs, and atomically renames on completion; deletes the temp file inside
+ * `finally` on cancel or error so no temp file is ever left behind.
  */
 
 package com.kinetix3d.media
@@ -21,7 +21,7 @@ import kotlin.math.min
  * Streamed 16-bit / 24-bit PCM WAV writer with atomic temp-file publication.
  *
  * Construct, call [writeSamples] any number of times, then [finish]. On any
- * cancellation or error [close]/[cancel] removes the `<target>.tmp` file.
+ * cancellation or error [close]/[cancel] removes the temp file.
  */
 class WavStemWriter(
     private val target: File,
@@ -35,7 +35,12 @@ class WavStemWriter(
         require(sampleRate >= 1) { "sampleRate must be >= 1" }
     }
 
-    private val tmpFile = File(target.absolutePath + ".tmp")
+    private val tmpFile =
+        run {
+            val parentDir = target.absoluteFile.parentFile ?: File(".")
+            parentDir.mkdirs()
+            Files.createTempFile(parentDir.toPath(), "kinetix-${target.name}.", ".tmp").toFile()
+        }
     private val blockAlign = channels * (bitsPerSample / 8)
 
     // TASK-009A §1.1: dedicated 16 KB PCM payload buffer so streaming writes
@@ -49,8 +54,6 @@ class WavStemWriter(
 
     init {
         target.parentFile?.mkdirs()
-        // Remove any stale temp from a previous crashed run.
-        if (tmpFile.exists()) tmpFile.delete()
         val out = RandomAccessFile(tmpFile, "rw")
         raf = out
         try {
@@ -276,25 +279,7 @@ class WavStemWriter(
     private fun publish(
         source: File,
         dest: File,
-    ) {
-        try {
-            Files.move(
-                source.toPath(),
-                dest.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING,
-            )
-        } catch (_: AtomicMoveNotSupportedException) {
-            try {
-                Files.move(source.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: Throwable) {
-                if (dest.exists() && !dest.delete()) error("Failed to replace ${dest.name}")
-                check(source.renameTo(dest)) { "Failed to publish ${dest.name}" }
-            }
-        } finally {
-            runCatching { if (source.exists()) source.delete() }
-        }
-    }
+    ) = WavStemPublishPolicy.publishAtomically(source, dest)
 
     companion object {
         /** 44-byte header. */
@@ -303,5 +288,31 @@ class WavStemWriter(
         // RIFF chunk size = 36 + dataSize (everything after the first 8 bytes).
         private const val RIFF_SIZE_OFFSET_BASE: Int = 36
         private const val DATA_SIZE_OFFSET: Int = 40
+    }
+}
+
+/**
+ * Atomic WAV publication: [dest] is never deleted before the move succeeds, so
+ * a failed move leaves any previous stem intact. [source] is always cleaned up.
+ */
+object WavStemPublishPolicy {
+    fun publishAtomically(
+        source: File,
+        dest: File,
+    ) {
+        try {
+            try {
+                Files.move(
+                    source.toPath(),
+                    dest.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(source.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            runCatching { if (source.exists()) source.delete() }
+        }
     }
 }
