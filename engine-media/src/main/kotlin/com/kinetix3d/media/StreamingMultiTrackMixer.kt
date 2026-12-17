@@ -1162,6 +1162,26 @@ private const val MEDIA_CLIP_BLOCK_READER_TAG = "KinetixAudioReader"
 private const val AUDIO_DIAG_TAG = "KinetixAudioDiag"
 
 /**
+ * Binds an opened SAF [android.content.res.AssetFileDescriptor] to a consumer
+ * and guarantees it is closed when binding fails, without masking the
+ * primary failure with a close failure.
+ */
+object SafExtractorDataSourcePolicy {
+    inline fun <T : Any> bindAfdOrClose(
+        afd: T,
+        close: (T) -> Unit,
+        bind: (T) -> Unit,
+    ): T =
+        try {
+            bind(afd)
+            afd
+        } catch (t: Throwable) {
+            runCatching { close(afd) }
+            throw t
+        }
+}
+
+/**
  * Points [extractor] at [sourcePath], resolving SAF `content://` URIs via
  * [context]. Returns the opened AssetFileDescriptor (caller closes it strictly
  * after the extractor) or null; pipe-backed providers with UNKNOWN_LENGTH
@@ -1176,12 +1196,16 @@ internal fun setExtractorDataSourceSaf(
         val uri = android.net.Uri.parse(sourcePath)
         val afd = context.contentResolver.openAssetFileDescriptor(uri, "r")
         if (afd != null) {
-            if (afd.length >= 0L) {
-                extractor.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-            } else {
-                extractor.setDataSource(afd.fileDescriptor)
+            return SafExtractorDataSourcePolicy.bindAfdOrClose(
+                afd = afd,
+                close = { it.close() },
+            ) { descriptor ->
+                if (descriptor.length >= 0L) {
+                    extractor.setDataSource(descriptor.fileDescriptor, descriptor.startOffset, descriptor.length)
+                } else {
+                    extractor.setDataSource(descriptor.fileDescriptor)
+                }
             }
-            return afd
         }
         extractor.setDataSource(context, uri, null)
         return null
