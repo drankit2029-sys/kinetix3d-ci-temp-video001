@@ -397,6 +397,21 @@ object ProjectEditor {
         )
     }
 
+    fun clampReversedRippleSourceRange(
+        sourceInUs: Long,
+        sourceOutUs: Long,
+        srcDelta: Long,
+    ): Pair<Long, Long> {
+        val safeOut = sourceOutUs.coerceAtLeast(1L)
+        val shiftedIn =
+            try {
+                Math.subtractExact(sourceInUs, srcDelta)
+            } catch (_: ArithmeticException) {
+                if (srcDelta < 0L) Long.MAX_VALUE else Long.MIN_VALUE
+            }
+        return shiftedIn.coerceIn(0L, safeOut - 1L) to safeOut
+    }
+
     /**
      * Trims the clip's out point and shifts every later clip on the same track
      * by the same delta, closing or opening the gap.
@@ -460,8 +475,9 @@ object ProjectEditor {
                         mediaDur?.let { v.coerceAtMost(it) } ?: v
                     }
             } else {
-                newSourceOut = m.sourceOutUs
-                newSourceIn = (m.sourceInUs - srcDelta).coerceIn(0L, newSourceOut - 1L)
+                val (clampedIn, clampedOut) = clampReversedRippleSourceRange(m.sourceInUs, m.sourceOutUs, srcDelta)
+                newSourceIn = clampedIn
+                newSourceOut = clampedOut
             }
             clips =
                 clips.putting(

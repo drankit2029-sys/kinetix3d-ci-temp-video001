@@ -32,7 +32,7 @@ object GifLimits {
         return (w * scale).toInt().coerceAtLeast(1) to (h * scale).toInt().coerceAtLeast(1)
     }
 
-    fun clampFps(fps: Double): Double = fps.coerceIn(1.0, MAX_FPS)
+    fun clampFps(fps: Double): Double = if (fps.isFinite()) fps.coerceIn(1.0, MAX_FPS) else 12.0
 
     /** GIF frame delay in hundredths of a second (min 2 for browser compatibility). */
     fun delayHundredths(fps: Double): Int = max(2, (100.0 / clampFps(fps)).roundToInt())
