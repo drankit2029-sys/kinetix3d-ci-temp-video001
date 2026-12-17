@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -28,7 +29,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -119,6 +123,8 @@ fun PrecisionValuePill(
                 draft = sanitizeNumeric(valueText)
                 open = true
                 emitActive(true)
+            }.semantics(mergeDescendants = true) {
+                if (layoutMode == PrecisionPillLayoutMode.VALUE_ONLY) contentDescription = "$label: $valueText"
             }.padding(
                 horizontal = if (layoutMode == PrecisionPillLayoutMode.COMPACT_STACKED) 6.dp else 10.dp,
                 vertical = if (layoutMode == PrecisionPillLayoutMode.COMPACT_STACKED) 4.dp else 6.dp,
@@ -202,7 +208,7 @@ fun PrecisionValuePill(
             },
             title = { Text(label, color = LocalKinetixColors.current.inkPrimary) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     // dark numeric field
                     Box(
                         modifier =
@@ -221,8 +227,18 @@ fun PrecisionValuePill(
                             singleLine = true,
                             textStyle = studioTimecodeStyle().copy(textAlign = TextAlign.End),
                             cursorBrush = SolidColor(LocalKinetixColors.current.accentPrimary),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions =
+                                KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                            keyboardActions =
+                                KeyboardActions(
+                                    onDone = {
+                                        val out = draft
+                                        open = false
+                                        emitActive(false)
+                                        onCommit(out)
+                                    },
+                                ),
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$label value" },
                         )
                     }
                     NumericKeypad(
