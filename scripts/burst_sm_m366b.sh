@@ -28,6 +28,14 @@ esac
 WAVE_UPPER="$(printf '%s' "$WAVE" | tr 'a-z' 'A-Z')"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/build/burst_sm_m366b_wave_${WAVE}}"
 mkdir -p "$OUT_DIR"
+WAVE_ENV="$ROOT_DIR/scripts/waves/${WAVE}.env"
+if [ -f "$WAVE_ENV" ]; then
+  # shellcheck disable=SC1090
+  source "$WAVE_ENV"
+elif [ "$WAVE" != "041_045" ]; then
+  echo "FAIL: missing wave config $WAVE_ENV" >&2
+  exit 1
+fi
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 
 # Environment block: record ENV_BLOCKED on the host, never a faked PASS.
@@ -49,11 +57,13 @@ PY
 
 TEST_PKG="com.kinetix3d.ui.test"
 TEST_APK="$ROOT_DIR/ui-studio/build/outputs/apk/androidTest/debug/ui-studio-debug-androidTest.apk"
-SUITE="com.kinetix3d.ui.MegaWave041045HardwareSmokeAndroidTest"
-HW_TEST_KT="ui-studio/src/androidTest/kotlin/com/kinetix3d/ui/MegaWave041045HardwareSmokeAndroidTest.kt"
-UI_TEST_KT="ui-studio/src/androidTest/kotlin/com/kinetix3d/ui/MegaWave041045UiSmokeAndroidTest.kt"
+SUITE="${SUITE:-com.kinetix3d.ui.MegaWave041045HardwareSmokeAndroidTest}"
+HW_TEST_KT="${HW_TEST_KT:-ui-studio/src/androidTest/kotlin/com/kinetix3d/ui/MegaWave041045HardwareSmokeAndroidTest.kt}"
+UI_TEST_KT="${UI_TEST_KT:-ui-studio/src/androidTest/kotlin/com/kinetix3d/ui/MegaWave041045UiSmokeAndroidTest.kt}"
+UI_TEST_CLASS="${UI_TEST_CLASS:-com.kinetix3d.ui.MegaWave041045UiSmokeAndroidTest}"
 DEVICE_OUT_DIR="files/wave_${WAVE}_out"
 GIT_BASE="${GIT_BASE:-f63ad76}"
+EXPECTED_HW_CHECKS="${EXPECTED_HW_CHECKS:-15}"
 # Fail fast unless GIT_BASE is a real, non-placeholder commit SHA (never a template token).
 case "$GIT_BASE" in
   "" | *[!0-9a-f]* | 0000000*) log "FAIL: GIT_BASE must be a valid non-placeholder commit SHA (got '$GIT_BASE')"; exit 2 ;;
@@ -312,7 +322,7 @@ adb -s "$SERIAL" logcat -d > "$OUT_DIR/device_wave_logcat.txt" 2>/dev/null || tr
 
 # Deterministic pull of the pure-JSON metrics via exec-out run-as.
 adb -s "$SERIAL" exec-out run-as "$TEST_PKG" cat "$DEVICE_OUT_DIR/wave_metrics.json" > "$OUT_DIR/wave_metrics.json"
-python3 - "$OUT_DIR/wave_metrics.json" "$OUT_DIR/device_smoke_verify.json" <<'PY'
+python3 - "$OUT_DIR/wave_metrics.json" "$OUT_DIR/device_smoke_verify.json" "$EXPECTED_HW_CHECKS" <<'PY'
 import json
 import pathlib
 import sys
@@ -326,7 +336,8 @@ assert 0 < float(m["pss_mb"]) < 380, f"wave pss_mb={m['pss_mb']} outside (0, 380
 raw_checks = m.get("verified_checks")
 assert isinstance(raw_checks, list) and raw_checks, "wave verified_checks must be a non-empty JSON list"
 checks = list(raw_checks)
-assert len(checks) >= 15, f"wave verified_checks={len(checks)} < 15"
+expected_checks = int(sys.argv[3])
+assert len(checks) >= expected_checks, f"wave verified_checks={len(checks)} < {expected_checks}"
 pathlib.Path(sys.argv[2]).write_text(json.dumps({"status": "PASS", "wave": m}, indent=2) + "\n", encoding="utf-8")
 print(f"DEVICE_METRICS_VERIFY_PASS pss_mb={m['pss_mb']} (< 380) verified_checks={len(checks)} sdk_int={m['sdk_int']}")
 PY
