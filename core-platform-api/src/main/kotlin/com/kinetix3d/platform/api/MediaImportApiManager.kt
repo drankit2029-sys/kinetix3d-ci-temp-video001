@@ -1,8 +1,4 @@
-/*
- * Kinetix3D Studio — core-platform-api
- * Media-import strategy: SAF descriptor access plus the positioned-read
- * fingerprint shared with the relink flow.
- */
+// Kinetix3D Studio - core-platform-api: SAF import + positioned-read fingerprint.
 
 package com.kinetix3d.platform.api
 
@@ -13,6 +9,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -52,16 +49,10 @@ data class ImportedAssetHandle(
 )
 
 /**
- * SAF-backed import manager.
- *
- * The fingerprint is `SHA-256(size_le/be + windows)`: the 8-byte file size is fed
- * first, then the first, middle and last window (64 KiB each) through [Os.pread].
- * Files ≤ 192 KiB are hashed in one whole-file pass so windows never overlap.
- * [Os.pread] reads at an explicit offset and never advances the shared
- * open-file-description position. `ParcelFileDescriptor.dup()` must not be used:
- * POSIX `dup()` shares `f_pos`, so a concurrent MediaExtractor reader would corrupt
- * this stream (and vice versa). This is a re-encode/cache heuristic, not a
- * content-addressable hash — a match is never proof of identical content.
+ * SAF-backed import manager: fingerprint = SHA-256(size + first/middle/last 64 KiB
+ * windows via [Os.pread], which never advances the shared f_pos; `dup()` is banned
+ * because POSIX dup shares f_pos). Files <= 192 KiB hash whole. Heuristic, not a
+ * content-addressable hash.
  */
 class AndroidMediaImportApiManager(
     context: Context,
@@ -73,8 +64,14 @@ class AndroidMediaImportApiManager(
     @SuppressLint("Recycle")
     override suspend fun openFileDescriptor(uri: Uri): ParcelFileDescriptor =
         withContext(Dispatchers.IO) {
-            resolver.openFileDescriptor(uri, "r")
-                ?: throw FileNotFoundException("Unable to open a read descriptor for $uri")
+            requireReadableUri(uri)
+            val pfd =
+                resolver.openFileDescriptor(uri, "r")
+                    ?: throw FileNotFoundException("Unable to open a read descriptor for $uri")
+            useOrCloseOnFailure(pfd) {
+                currentCoroutineContext().ensureActive()
+                it
+            }
         }
 
     override fun computeFastAssetFingerprint(
@@ -123,6 +120,7 @@ class AndroidMediaImportApiManager(
                 try {
                     Os.pread(fd, buffer, offset + total)
                 } catch (e: ErrnoException) {
+                    if (e.errno == OsConstants.ESPIPE) throw NonSeekableDescriptorException(e)
                     throw IOException("Positioned read failed at offset ${offset + total}", e)
                 }
             if (read <= 0) break
@@ -131,22 +129,25 @@ class AndroidMediaImportApiManager(
         return total
     }
 
-    /**
-     * Resolves MIME type and size, opens the descriptor and computes the header
-     * fingerprint. Callers own the returned [ImportedAssetHandle.descriptor].
-     */
+    /** Resolves MIME/size, opens the descriptor, fingerprints it; caller owns it. */
     suspend fun inspectAsset(
         uri: Uri,
         source: ImportSource,
     ): ImportedAssetHandle =
         withContext(Dispatchers.IO) {
+            requireReadableUri(uri)
             val mimeType = resolver.getType(uri) ?: DEFAULT_MIME_TYPE
             val sizeBytes = resolveSize(uri)
             val descriptor = openFileDescriptor(uri)
             useOrCloseOnFailure(descriptor) { pfd ->
                 val header =
                     if (sizeBytes > 0L) {
-                        computeFastAssetFingerprint(pfd.fileDescriptor, sizeBytes)
+                        try {
+                            computeFastAssetFingerprint(pfd.fileDescriptor, sizeBytes)
+                        } catch (_: NonSeekableDescriptorException) {
+                            // Stream-only pipe/socket descriptors cannot be positionally read.
+                            null
+                        }
                     } else {
                         null
                     }
@@ -162,17 +163,28 @@ class AndroidMediaImportApiManager(
             }
         }
 
-    private fun resolveSize(uri: Uri): Long {
-        resolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
-            if (afd.length >= 0L) return afd.length
+    private fun resolveSize(uri: Uri): Long =
+        resolveAssetSize(
+            openAfdLength = {
+                resolver.openAssetFileDescriptor(uri, "r")?.use { afd -> afd.length }
+            },
+            queryOpenableSize = {
+                resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIndex >= 0 && cursor.moveToFirst() && !cursor.isNull(sizeIndex)) {
+                        cursor.getLong(sizeIndex)
+                    } else {
+                        null
+                    }
+                }
+            },
+        )
+
+    /** SAF URIs must resolve through ContentResolver; raw file paths belong to the relink flow. */
+    private fun requireReadableUri(uri: Uri) {
+        if (uri.scheme?.lowercase() !in setOf("content", "android.resource")) {
+            throw SecurityException("Unsupported URI scheme for media import: ${uri.scheme}")
         }
-        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-            if (sizeIndex >= 0 && cursor.moveToFirst() && !cursor.isNull(sizeIndex)) {
-                return cursor.getLong(sizeIndex)
-            }
-        }
-        return UNKNOWN_SIZE
     }
 
     private fun ByteArray.toHexString(): String {
@@ -189,16 +201,11 @@ class AndroidMediaImportApiManager(
         const val FINGERPRINT_WINDOW_BYTES = 64 * 1024
         const val SINGLE_PASS_LIMIT_BYTES = 3L * FINGERPRINT_WINDOW_BYTES
         const val DEFAULT_MIME_TYPE = "application/octet-stream"
-        const val UNKNOWN_SIZE = -1L
         val HEX_DIGITS = "0123456789abcdef".toCharArray()
     }
 }
 
-/**
- * Runs [block] on [resource], closing it when the block throws (including
- * [kotlinx.coroutines.CancellationException]) and returning the result
- * untouched on success. Pure JVM: no Android types required.
- */
+/** Runs [block] on [resource], closing it on any throw (incl. cancellation). */
 internal inline fun <T : AutoCloseable, R> useOrCloseOnFailure(
     resource: T,
     block: (T) -> R,
@@ -209,3 +216,39 @@ internal inline fun <T : AutoCloseable, R> useOrCloseOnFailure(
         runCatching { resource.close() }
         throw t
     }
+
+/**
+ * Pure-JVM SAF size resolution: descriptor length first, then OpenableColumns.SIZE,
+ * else -1 (UNKNOWN_SIZE). Stream-only providers may throw; cancellation propagates.
+ */
+fun resolveAssetSize(
+    openAfdLength: () -> Long?,
+    queryOpenableSize: () -> Long?,
+): Long {
+    val afdLength =
+        try {
+            openAfdLength()
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (e::class.java.name == "kotlinx.coroutines.CancellationException") throw e
+            null
+        }
+    if (afdLength != null && afdLength >= 0L) return afdLength
+    val queried =
+        try {
+            queryOpenableSize()
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (e::class.java.name == "kotlinx.coroutines.CancellationException") throw e
+            null
+        }
+    if (queried != null && queried >= 0L) return queried
+    return -1L
+}
+
+/** A SAF descriptor backed by a pipe/socket cannot serve positioned reads. */
+internal class NonSeekableDescriptorException(
+    cause: Throwable,
+) : IOException("SAF descriptor is not seekable", cause)

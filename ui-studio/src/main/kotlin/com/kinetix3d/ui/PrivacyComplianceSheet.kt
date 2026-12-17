@@ -77,13 +77,14 @@ fun PrivacyComplianceSheet(
         show = visible,
         onDismiss = onDismiss,
         title = "Privacy & Data Safety",
-        maxHeightFraction = 0.55f,
+        maxHeightFraction = if (screenHeightDp < 480) 0.75f else 0.55f,
     ) {
+        val bodyFraction = if (screenHeightDp < 480) 0.65f else 0.48f
         Column(
             modifier =
                 modifier
                     .fillMaxWidth()
-                    .heightIn(max = minOf(360.dp, (screenHeightDp * 0.48f).dp))
+                    .heightIn(max = minOf(360.dp, (screenHeightDp * bodyFraction).dp))
                     .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -122,7 +123,7 @@ fun PrivacyComplianceSheet(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 44.dp),
+                        .defaultMinSize(minHeight = 48.dp),
                 colors =
                     ButtonDefaults.buttonColors(
                         containerColor = colors.accentPrimary,
