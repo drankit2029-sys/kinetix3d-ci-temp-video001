@@ -8,8 +8,16 @@
  * State<Boolean> itself, never `.value`), so toggling visibility never
  * recomposes StudioDialogHost or KinetixStudioApp. Visibility is read
  * only for the animateFloatAsState target / BackHandler enablement in
- * this leaf scope, and inside placement-phase layout / draw-phase
- * graphicsLayer blocks — never to conditionally attach modifiers.
+ * this leaf scope, inside placement-phase layout / draw-phase
+ * graphicsLayer blocks, and by the one intentional exception below.
+ * TASK-040 WS-2: the outer Box carries the sole intentional
+ * visibility-conditional modifier,
+ * `.then(if (!visibleState.value) Modifier.clearAndSetSemantics {} else Modifier)`,
+ * which excludes the entire hidden subtree from accessibility services
+ * (TalkBack) the moment the sheet is dismissed — including during the
+ * 350 ms exit tween while progressState.value > 0f — and fully restores
+ * it when visibleState.value == true. It draws nothing, so Roborazzi
+ * pixels are unchanged. No other modifier is attached conditionally.
  * The outer Box sits at a constant zIndex(30f); when hidden it is
  * placement-phase parked at y = 100_000 (offscreen, zero hit-testing,
  * zero modifier-node teardown/recreation) with alpha = progress.
@@ -74,6 +82,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,6 +113,13 @@ fun StarterTemplateGallerySheet(
     // composition body; reads live only in the layout/graphicsLayer
     // phases below), so the first on-screen draw at t1 has every card
     // display list + glyph atlas already hot in RenderThread.
+    // TASK-040 WS-2: the outer Box also carries the sole intentional
+    // visibility-conditional modifier, .then(if (!visibleState.value)
+    // Modifier.clearAndSetSemantics {} else Modifier), which excludes the
+    // hidden subtree from accessibility services immediately on dismiss
+    // (including during the 350 ms exit tween while progressState.value >
+    // 0f) and restores it when visible. cardsContent stays remembered, so
+    // the leaf cards still never recompose on open/close.
     val warmedState = remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         withFrameNanos {}
@@ -154,7 +170,13 @@ fun StarterTemplateGallerySheet(
                             progressState.value
                         }
                     compositingStrategy = CompositingStrategy.ModulateAlpha
-                },
+                }
+                // TASK-040 WS-2: the sole intentional visibility-conditional
+                // modifier on the outer Box. clearAndSetSemantics {} drops the
+                // whole subtree from the semantics tree the instant the sheet
+                // is dismissed (even mid exit tween) and restores it when
+                // visible; it has no visual effect.
+                .then(if (!visibleState.value) Modifier.clearAndSetSemantics {} else Modifier),
     ) {
         // Constant scrim: always attached (no conditional clickable node);
         // hidden state is unreachable via the offscreen placement above,
