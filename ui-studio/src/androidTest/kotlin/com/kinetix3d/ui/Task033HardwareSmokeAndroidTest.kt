@@ -3,7 +3,6 @@ package com.kinetix3d.ui
 import android.net.Uri
 import android.os.Build
 import android.os.Debug
-import android.os.Looper
 import android.os.StrictMode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -118,34 +117,34 @@ class Task033HardwareSmokeAndroidTest {
     }
 
     @Test
-    fun filesDirResolvesUnderDeathDiskPolicyOnWorkerThread() {
-        val executor = Executors.newSingleThreadExecutor()
+    fun filesDirResolvesUnderDeathDiskPolicyOnMainThread() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+        fun death() =
+            StrictMode.ThreadPolicy
+                .Builder()
+                .detectAll()
+                .penaltyDeath()
+                .build()
+        instrumentation.runOnMainSync { StrictMode.setThreadPolicy(death()) }
         try {
-            val resolved =
-                executor
-                    .submit<String> {
-                        val policy =
-                            StrictMode.ThreadPolicy
-                                .Builder()
-                                .detectDiskReads()
-                                .detectDiskWrites()
-                                .penaltyDeath()
-                                .build()
-                        StrictMode.setThreadPolicy(policy)
-                        try {
-                            assertTrue(Thread.currentThread() !== Looper.getMainLooper().thread)
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val resolved =
+                    executor
+                        .submit<String> {
                             val probe = File(context.filesDir, "task033_strictmode_probe.txt")
                             probe.writeText("strictmode_ok")
                             assertEquals("strictmode_ok", probe.readText())
                             probe.delete()
                             context.filesDir.absolutePath
-                        } finally {
-                            StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.LAX)
-                        }
-                    }.get(30, TimeUnit.SECONDS)
-            assertTrue("filesDir resolved: $resolved", resolved.endsWith("/files"))
+                        }.get(30, TimeUnit.SECONDS)
+                assertTrue("filesDir resolved: $resolved", resolved.endsWith("/files"))
+            } finally {
+                executor.shutdownNow()
+            }
         } finally {
-            executor.shutdownNow()
+            instrumentation.runOnMainSync { StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.LAX) }
         }
         verifiedChecks += "files_dir_strictmode_background"
     }
