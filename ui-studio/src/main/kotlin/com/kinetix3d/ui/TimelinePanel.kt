@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.model.AudioClipPayload
 import com.kinetix3d.model.ClipNode
@@ -360,6 +361,7 @@ fun TimelinePanel(
     onOpenFx: (() -> Unit)? = null,
     onOpenColor: () -> Unit = {},
     onOpenNodeStudio: () -> Unit = {},
+    contextualBarMinTouchTarget: Dp = 44.dp,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalKinetixColors.current
@@ -667,6 +669,7 @@ fun TimelinePanel(
             val clip = selectedClip ?: return
             TimelineContextualBar(
                 modifier = modifier,
+                minTouchTarget = contextualBarMinTouchTarget,
                 clipStartUs = clip.startUs, clipEndUs = clip.startUs + clip.durationUs,
                 playheadUsProvider = playheadUsProvider, clipId = clip.id,
                 isSelectedTrackLocked = isSelectedTrackLocked, muted = clip.isAudioMuted,

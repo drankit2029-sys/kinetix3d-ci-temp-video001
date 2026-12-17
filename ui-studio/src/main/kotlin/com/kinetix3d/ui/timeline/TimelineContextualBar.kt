@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.MIN_CLIP_DURATION_US
@@ -101,9 +102,11 @@ internal fun TimelineContextualBar(
     curveIcon: ImageVector = StudioIcons.Layers,
     closeIcon: ImageVector = StudioIcons.Close,
     moreIcon: ImageVector = StudioIcons.MoreVert,
+    minTouchTarget: Dp = 48.dp,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalKinetixColors.current
+    val targetHeight = minTouchTarget.coerceAtLeast(44.dp)
     val currentPlayheadProvider by rememberUpdatedState(playheadUsProvider)
     val canSplitAtPlayhead by remember(clipStartUs, clipEndUs, minClipDurationUs) {
         derivedStateOf {
@@ -118,7 +121,7 @@ internal fun TimelineContextualBar(
         modifier =
             modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
+                .heightIn(min = targetHeight)
                 .background(colors.surfaceChrome)
                 .then(
                     if (navBarBottom > 0) {
@@ -134,26 +137,29 @@ internal fun TimelineContextualBar(
             modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ContextChip("Split", splitIcon, onSplit, enabled = canSplitAtPlayhead && !isSelectedTrackLocked)
-            ContextChip("FX", fxIcon, onOpenFx)
-            ContextChip("Curve", curveIcon, onOpenCurve)
+            val splitEnabled = canSplitAtPlayhead && !isSelectedTrackLocked
+            ContextChip("Split", splitIcon, onSplit, targetHeight, enabled = splitEnabled)
+            ContextChip("FX", fxIcon, onOpenFx, targetHeight)
+            ContextChip("Curve", curveIcon, onOpenCurve, targetHeight)
             ContextChip(
                 if (muted) "Unmute" else "Mute",
                 if (muted) StudioIcons.VolumeOff else StudioIcons.VolumeUp,
                 onToggleMute,
+                targetHeight,
                 enabled = !isSelectedTrackLocked,
                 active = muted,
             )
-            ContextChip(speedLabel, speedIcon, onCycleClipSpeed, enabled = !isSelectedTrackLocked)
+            ContextChip(speedLabel, speedIcon, onCycleClipSpeed, targetHeight, enabled = !isSelectedTrackLocked)
             ContextChip(
                 "Delete",
                 StudioIcons.Delete,
                 onDelete,
+                targetHeight,
                 enabled = !isSelectedTrackLocked,
                 tint = colors.semanticDanger,
             )
             Box {
-                ContextChip("More", moreIcon, { moreExpanded = true }, description = "More clip actions")
+                ContextChip("More", moreIcon, { moreExpanded = true }, targetHeight, description = "More clip actions")
                 ContextMoreMenu(
                     expanded = moreExpanded,
                     onDismiss = { moreExpanded = false },
@@ -187,7 +193,7 @@ internal fun TimelineContextualBar(
         Box(
             modifier =
                 Modifier
-                    .defaultMinSize(44.dp, 44.dp)
+                    .defaultMinSize(targetHeight, targetHeight)
                     .semantics { contentDescription = "Dismiss selection" }
                     .clickable(role = Role.Button) { onClose() },
             contentAlignment = Alignment.Center,
@@ -202,6 +208,7 @@ private fun ContextChip(
     label: String,
     icon: ImageVector,
     onClick: () -> Unit,
+    minTouchTarget: Dp = 48.dp,
     enabled: Boolean = true,
     active: Boolean = false,
     tint: Color? = null,
@@ -212,7 +219,7 @@ private fun ContextChip(
     Column(
         modifier =
             Modifier
-                .defaultMinSize(52.dp, 44.dp)
+                .defaultMinSize(52.dp, minTouchTarget)
                 .alpha(if (enabled) 1f else 0.38f)
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (active) colors.accentSoft else Color.Transparent)

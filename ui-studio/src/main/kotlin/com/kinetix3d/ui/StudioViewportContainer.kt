@@ -402,7 +402,7 @@ internal fun StudioViewportContainer(
                         Box(
                             modifier =
                                 Modifier
-                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(colors.accentPrimary, RoundedCornerShape(999.dp))
                                     .clickable(role = Role.Button) { onRelinkMedia() }
@@ -420,7 +420,7 @@ internal fun StudioViewportContainer(
                         Box(
                             modifier =
                                 Modifier
-                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(colors.surfaceControl, RoundedCornerShape(999.dp))
                                     .clickable(role = Role.Button) { onClearBrokenSource() }
@@ -466,7 +466,7 @@ internal fun StudioViewportContainer(
                         Box(
                             modifier =
                                 Modifier
-                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(colors.accentPrimary, RoundedCornerShape(999.dp))
                                     .semantics(mergeDescendants = true) { contentDescription = "Import Media" }
