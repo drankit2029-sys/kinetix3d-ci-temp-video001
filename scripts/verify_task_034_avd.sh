@@ -54,6 +54,9 @@ HW_TEST_KT="ui-studio/src/androidTest/kotlin/com/kinetix3d/ui/Task034HardwareSmo
 UI_TEST_APK="$ROOT_DIR/ui-studio/build/outputs/apk/androidTest/debug/ui-studio-debug-androidTest.apk"
 PSS_LIMIT_KB=389120 # 380 MB
 # TASK-034 §5 inventory: 12 lane files + 4 QA files (exact scope + ktlint fallback list).
+# TASK-034 §3.3 authorizes a sheetHosted-only edit of LiveGlslEditorSheet.kt, so the
+# TASK-029 byte-pin guard test must be re-pinned (documented in RESULT-TASK-034.md).
+ALLOWED_PRIOR_TOUCH="app/src/test/java/com/kinetix3d/studio/Task029AppHardeningTest.kt"
 TASK034_FILES="
 engine-render/src/main/kotlin/com/kinetix3d/render/MediaCodecSource.kt
 engine-render/src/main/kotlin/com/kinetix3d/render/export/HardwareAudioEncoder.kt
@@ -207,7 +210,7 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   OVERLAP=""; OUT_OF_SCOPE=""
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    printf '%s\n' "$TASK_PRIOR_FILES" | grep -Fxq "$f" && OVERLAP+="$f"$'\n'
+    if [ "$f" != "${ALLOWED_PRIOR_TOUCH:-}" ]; then printf '%s\n' "$TASK_PRIOR_FILES" | grep -Fxq "$f" && OVERLAP+="$f"$'\n'; fi
     printf '%s\n' "$TASK033_FILES" | grep -Fxq "$f" || OUT_OF_SCOPE+="$f"$'\n'
   done <<< "$CHANGED_FILES"
   if [ -n "$OVERLAP" ]; then log "FAIL: TASK-034 overlaps TASK-028..033 owned files:"; printf '%s' "$OVERLAP"; exit 1; fi
