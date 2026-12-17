@@ -36,8 +36,13 @@ class CurveDeformKernel {
         if (ready) return true
         val vs = compileShader(GLES20.GL_VERTEX_SHADER, Phase4Shaders.CURVE_DEFORM_VERT)
         val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, Phase4Shaders.CURVE_DEFORM_FRAG)
-        if (vs == 0 || fs == 0) return false
+        if (!CurveDeformShaderCleanupPolicy.verifyOrCleanup(vs, fs) { GLES20.glDeleteShader(it) }) return false
         program = GLES20.glCreateProgram()
+        if (program == 0) {
+            GLES20.glDeleteShader(vs)
+            GLES20.glDeleteShader(fs)
+            return false
+        }
         GLES20.glAttachShader(program, vs)
         GLES20.glAttachShader(program, fs)
         GLES20.glLinkProgram(program)
@@ -51,8 +56,9 @@ class CurveDeformKernel {
             return false
         }
         createMesh()
-        ready = program != 0 && vbo != 0 && ibo != 0
-        return ready
+        if (!CurveDeformShaderCleanupPolicy.verifyMeshOrRelease(program, vbo, ibo) { release() }) return false
+        ready = true
+        return true
     }
 
     /**
@@ -435,5 +441,36 @@ class CurveDeformKernel {
             }
             return out
         }
+    }
+}
+
+/**
+ * Pure-Kotlin GL resource cleanup policy for [CurveDeformKernel.ensureCreated].
+ * Kept public so cross-module hardware smoke tests can exercise the exact
+ * branches without an EGL context.
+ */
+object CurveDeformShaderCleanupPolicy {
+    /** True when both shader handles are live; otherwise deletes whatever compiled and returns false. */
+    inline fun verifyOrCleanup(
+        vs: Int,
+        fs: Int,
+        deleteShader: (Int) -> Unit,
+    ): Boolean {
+        if (vs > 0 && fs > 0) return true
+        if (vs > 0) deleteShader(vs)
+        if (fs > 0) deleteShader(fs)
+        return false
+    }
+
+    /** True when the program and both mesh buffers are live; otherwise releases everything and returns false. */
+    inline fun verifyMeshOrRelease(
+        program: Int,
+        vbo: Int,
+        ibo: Int,
+        releaseResources: () -> Unit,
+    ): Boolean {
+        if (program > 0 && vbo > 0 && ibo > 0) return true
+        releaseResources()
+        return false
     }
 }

@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -779,15 +780,21 @@ private fun MixerToggleButton(
         modifier =
             Modifier
                 .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
-                .studioSurfaceClickable(
+                .semantics(mergeDescendants = true) {
+                    this.contentDescription = contentDescription
+                    this.selected = active
+                    onClick(label = "Toggle $contentDescription") {
+                        onClick()
+                        true
+                    }
+                }.studioSurfaceClickable(
                     shape = RoundedCornerShape(StudioShapeTokens.radiusSm),
                     containerColor = if (active) colors.accentPrimary else colors.surfaceElevated,
                     borderWidth = if (active) 1.dp else 0.dp,
                     borderColor = if (active) colors.accentPrimary else Color.Transparent,
                     role = Role.Button,
                     onClick = onClick,
-                ).semantics { this.contentDescription = contentDescription }
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                ).padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

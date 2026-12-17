@@ -473,16 +473,23 @@ object StreamingBeatAnalyzer {
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var idleOutputCycles = 0
+            var consecutiveNullInputBuffers = 0
+            var inputAborted = false
             val scratch = PcmScratch()
-            while (true) {
+            while (!Thread.currentThread().isInterrupted) {
                 if (isCancelled()) break
                 if (!inputDone) {
                     val inputIndex = decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
                     if (inputIndex >= 0) {
                         val buffer = decoder.getInputBuffer(inputIndex)
                         val size = if (buffer != null) mediaExtractor.readSampleData(buffer, 0) else 0
+                        if (buffer == null) consecutiveNullInputBuffers++ else consecutiveNullInputBuffers = 0
                         val action =
-                            TranscoderInputSlotPolicy.decideSlotAction(hasBuffer = buffer != null, sampleSize = size)
+                            TranscoderInputSlotPolicy.decideSlotAction(
+                                hasBuffer = buffer != null,
+                                sampleSize = size,
+                                consecutiveNullBuffers = consecutiveNullInputBuffers,
+                            )
                         when (action) {
                             TranscoderInputSlotPolicy.SlotAction.RECLAIM_EMPTY -> {
                                 // No buffer for the dequeued slot: return it empty instead
@@ -495,9 +502,27 @@ object StreamingBeatAnalyzer {
                                 inputDone = true
                             }
 
+                            TranscoderInputSlotPolicy.SlotAction.QUEUE_EOS_ABORT -> {
+                                // Null-buffer cap hit: stop feeding and drain what is queued.
+                                inputAborted = true
+                                runCatching {
+                                    decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                }
+                                inputDone = true
+                            }
+
                             TranscoderInputSlotPolicy.SlotAction.QUEUE_SAMPLE -> {
-                                decoder.queueInputBuffer(inputIndex, 0, size, mediaExtractor.sampleTime, 0)
-                                mediaExtractor.advance()
+                                val queued =
+                                    runCatching {
+                                        decoder.queueInputBuffer(
+                                            inputIndex,
+                                            0,
+                                            size,
+                                            TranscoderInputSlotPolicy.sanitizePtsUs(mediaExtractor.sampleTime),
+                                            0,
+                                        )
+                                    }
+                                if (queued.isSuccess) mediaExtractor.advance() else inputAborted = true
                             }
                         }
                     }
@@ -537,7 +562,10 @@ object StreamingBeatAnalyzer {
                     }
                 }
             }
-            if (isCancelled()) throw CancellationException("Beat analysis cancelled")
+            if (isCancelled() || Thread.currentThread().isInterrupted) {
+                throw CancellationException("Beat analysis cancelled")
+            }
+            if (inputAborted) throw IllegalStateException("Beat analysis input aborted before output EOS")
             return acc.finish(sensitivity = sensitivity, minSpacingMs = minSpacingMs)
         } finally {
             runCatching { codec?.stop() }

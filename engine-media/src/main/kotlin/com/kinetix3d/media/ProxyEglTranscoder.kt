@@ -87,9 +87,7 @@ class ProxyEglTranscoder(
     }
 
     private fun transcodeInternal(callbackThread: HandlerThread) {
-        val tmp = File("$outputPath.tmp")
-        tmp.parentFile?.mkdirs()
-        if (tmp.exists()) tmp.delete()
+        val tmp = TranscoderInputSlotPolicy.createUniqueTempFile(File(outputPath))
 
         var extractor: MediaExtractor? = null
         var decoder: MediaCodec? = null
@@ -269,6 +267,8 @@ class ProxyEglTranscoder(
             val bufferInfo = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
+            var consecutiveNullInputBuffers = 0
+            var inputAborted = false
             var muxTrack = -1
             var lastMuxedPtsUs = Long.MIN_VALUE
             val resampler = CfrResampler()
@@ -296,23 +296,49 @@ class ProxyEglTranscoder(
                 resolveHdrMode(inputFormat)
             }
 
-            while (!outputDone) {
+            while (!outputDone && !Thread.currentThread().isInterrupted) {
                 if (cancelled.get()) throw java.util.concurrent.CancellationException("Proxy transcode cancelled")
                 if (!inputDone) {
                     val inIndex = dec.dequeueInputBuffer(10_000)
                     if (inIndex >= 0) {
                         val buf = dec.getInputBuffer(inIndex)
                         val size = if (buf != null) ex.readSampleData(buf, 0) else 0
-                        val action = TranscoderInputSlotPolicy.decideSlotAction(buf != null, size)
-                        if (action == TranscoderInputSlotPolicy.SlotAction.RECLAIM_EMPTY) {
-                            // No buffer: return the slot empty instead of faking EOS.
-                            dec.queueInputBuffer(inIndex, 0, 0, 0L, 0)
-                        } else if (action == TranscoderInputSlotPolicy.SlotAction.QUEUE_EOS) {
-                            dec.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            dec.queueInputBuffer(inIndex, 0, size, ex.sampleTime, 0)
-                            ex.advance()
+                        if (buf == null) consecutiveNullInputBuffers++ else consecutiveNullInputBuffers = 0
+                        val action =
+                            TranscoderInputSlotPolicy.decideSlotAction(buf != null, size, consecutiveNullInputBuffers)
+                        when (action) {
+                            TranscoderInputSlotPolicy.SlotAction.RECLAIM_EMPTY -> {
+                                // No buffer: return the slot empty instead of faking EOS.
+                                dec.queueInputBuffer(inIndex, 0, 0, 0L, 0)
+                            }
+
+                            TranscoderInputSlotPolicy.SlotAction.QUEUE_EOS -> {
+                                dec.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            }
+
+                            TranscoderInputSlotPolicy.SlotAction.QUEUE_EOS_ABORT -> {
+                                // Null-buffer cap hit: stop feeding and let the output drain.
+                                inputAborted = true
+                                runCatching {
+                                    dec.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                }
+                                inputDone = true
+                            }
+
+                            TranscoderInputSlotPolicy.SlotAction.QUEUE_SAMPLE -> {
+                                val queued =
+                                    runCatching {
+                                        dec.queueInputBuffer(
+                                            inIndex,
+                                            0,
+                                            size,
+                                            TranscoderInputSlotPolicy.sanitizePtsUs(ex.sampleTime),
+                                            0,
+                                        )
+                                    }
+                                if (queued.isSuccess) ex.advance() else inputAborted = true
+                            }
                         }
                     }
                 }
@@ -388,6 +414,12 @@ class ProxyEglTranscoder(
                 encodedFrames = d[3].toInt()
             }
 
+            if (cancelled.get() || Thread.currentThread().isInterrupted) {
+                throw java.util.concurrent.CancellationException("Proxy transcode cancelled")
+            }
+            if (inputAborted || !outputDone) {
+                throw IllegalStateException("Proxy transcode input aborted before output EOS")
+            }
             encoder!!.signalEndOfInputStream()
             val eosDeadline = System.nanoTime() + 5_000_000_000L
             var eos = false
@@ -781,17 +813,33 @@ class ProxyEglTranscoder(
  * static initializers so it is testable on a plain JVM.
  */
 object TranscoderInputSlotPolicy {
-    enum class SlotAction { QUEUE_SAMPLE, QUEUE_EOS, RECLAIM_EMPTY }
+    const val MAX_NULL_INPUT_BUFFERS: Int = 64
+
+    enum class SlotAction { QUEUE_SAMPLE, QUEUE_EOS, QUEUE_EOS_ABORT, RECLAIM_EMPTY }
 
     fun decideSlotAction(
         hasBuffer: Boolean,
         sampleSize: Int,
+        consecutiveNullBuffers: Int = 0,
     ): SlotAction =
         when {
+            !hasBuffer && consecutiveNullBuffers >= MAX_NULL_INPUT_BUFFERS -> SlotAction.QUEUE_EOS_ABORT
             !hasBuffer -> SlotAction.RECLAIM_EMPTY
             sampleSize < 0 -> SlotAction.QUEUE_EOS
             else -> SlotAction.QUEUE_SAMPLE
         }
+
+    fun sanitizePtsUs(rawPtsUs: Long): Long = rawPtsUs.coerceAtLeast(0L)
+
+    /**
+     * Unique temp file beside [targetFile]: concurrent proxy builds can never
+     * clobber each other's in-flight output, and the parent directory is created.
+     */
+    fun createUniqueTempFile(targetFile: File): File {
+        val parentDir = targetFile.absoluteFile.parentFile ?: File(".")
+        parentDir.mkdirs()
+        return Files.createTempFile(parentDir.toPath(), "kinetix-${targetFile.name}.", ".tmp").toFile()
+    }
 
     /** Atomic replace with a non-atomic fallback; a failed move cleans up [tempFile] and keeps the target. */
     fun atomicReplaceFile(

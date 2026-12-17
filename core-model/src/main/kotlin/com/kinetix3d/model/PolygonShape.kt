@@ -38,6 +38,12 @@ data class PolygonShape(
     val booleanOtherPolygonId: String? = null,
 )
 
+/** [v] when finite, else [fallback]: parametric builders must never emit NaN/Inf vertices. */
+private fun finiteOr(
+    v: Float,
+    fallback: Float,
+): Float = if (v.isFinite()) v else fallback
+
 object ParametricPolygons {
     fun regularPolygon(
         polygonId: String,
@@ -47,12 +53,15 @@ object ParametricPolygons {
         radius: Float = 0.25f,
     ): PolygonShape {
         val n = sides.coerceIn(3, 64)
+        val cx = finiteOr(centerX, 0.5f)
+        val cy = finiteOr(centerY, 0.5f)
+        val r = finiteOr(radius, 0.25f).coerceAtLeast(0f)
         val verts =
             (0 until n).map { i ->
                 val a = (Math.PI * 2.0 * i / n - Math.PI / 2.0)
                 PolygonVertex(
-                    x = centerX + (radius * kotlin.math.cos(a)).toFloat(),
-                    y = centerY + (radius * kotlin.math.sin(a)).toFloat(),
+                    x = cx + (r * kotlin.math.cos(a)).toFloat(),
+                    y = cy + (r * kotlin.math.sin(a)).toFloat(),
                 )
             }
         return PolygonShape(polygonId = polygonId, name = "Polygon $n", vertices = verts)
@@ -67,19 +76,23 @@ object ParametricPolygons {
         innerRadius: Float = 0.12f,
     ): PolygonShape {
         val n = points.coerceIn(3, 32)
+        val cx = finiteOr(centerX, 0.5f)
+        val cy = finiteOr(centerY, 0.5f)
+        val outer = finiteOr(outerRadius, 0.28f).coerceAtLeast(0f)
+        val inner = finiteOr(innerRadius, 0.12f).coerceAtLeast(0f)
         val verts = ArrayList<PolygonVertex>(n * 2)
         for (i in 0 until n) {
             val ao = (Math.PI * 2.0 * i / n - Math.PI / 2.0)
             val ai = ao + Math.PI / n
             verts +=
                 PolygonVertex(
-                    x = centerX + (outerRadius * kotlin.math.cos(ao)).toFloat(),
-                    y = centerY + (outerRadius * kotlin.math.sin(ao)).toFloat(),
+                    x = cx + (outer * kotlin.math.cos(ao)).toFloat(),
+                    y = cy + (outer * kotlin.math.sin(ao)).toFloat(),
                 )
             verts +=
                 PolygonVertex(
-                    x = centerX + (innerRadius * kotlin.math.cos(ai)).toFloat(),
-                    y = centerY + (innerRadius * kotlin.math.sin(ai)).toFloat(),
+                    x = cx + (inner * kotlin.math.cos(ai)).toFloat(),
+                    y = cy + (inner * kotlin.math.sin(ai)).toFloat(),
                 )
         }
         return PolygonShape(polygonId = polygonId, name = "Star $n", vertices = verts)
@@ -93,18 +106,28 @@ object ParametricPolygons {
         bottom: Float = 0.8f,
         cornerRadius: Float = 0.05f,
     ): PolygonShape {
-        val r = cornerRadius.coerceAtLeast(0f)
+        val l = finiteOr(left, 0.2f)
+        val t = finiteOr(top, 0.2f)
+        val rInput = finiteOr(right, 0.8f)
+        val bInput = finiteOr(bottom, 0.8f)
+        // Normalize swapped edges so an inverted drag never emits a negative span.
+        val minX = minOf(l, rInput)
+        val maxX = maxOf(l, rInput)
+        val minY = minOf(t, bInput)
+        val maxY = maxOf(t, bInput)
+        val maxRadius = minOf(maxX - minX, maxY - minY) * 0.5f
+        val r = finiteOr(cornerRadius, 0.05f).coerceIn(0f, maxRadius.coerceAtLeast(0f))
         // Simple axis-aligned rounded rect as 8 vertices (corner points) with radius metadata.
         val verts =
             listOf(
-                PolygonVertex(left + r, top, cornerRadius = r),
-                PolygonVertex(right - r, top, cornerRadius = r),
-                PolygonVertex(right, top + r, cornerRadius = r),
-                PolygonVertex(right, bottom - r, cornerRadius = r),
-                PolygonVertex(right - r, bottom, cornerRadius = r),
-                PolygonVertex(left + r, bottom, cornerRadius = r),
-                PolygonVertex(left, bottom - r, cornerRadius = r),
-                PolygonVertex(left, top + r, cornerRadius = r),
+                PolygonVertex(minX + r, minY, cornerRadius = r),
+                PolygonVertex(maxX - r, minY, cornerRadius = r),
+                PolygonVertex(maxX, minY + r, cornerRadius = r),
+                PolygonVertex(maxX, maxY - r, cornerRadius = r),
+                PolygonVertex(maxX - r, maxY, cornerRadius = r),
+                PolygonVertex(minX + r, maxY, cornerRadius = r),
+                PolygonVertex(minX, maxY - r, cornerRadius = r),
+                PolygonVertex(minX, minY + r, cornerRadius = r),
             )
         return PolygonShape(polygonId = polygonId, name = "Rounded Rect", vertices = verts)
     }
@@ -119,6 +142,10 @@ object ParametricPolygons {
     ): PolygonShape {
         val n = segments.coerceIn(8, 128)
         val k = 0.5522847498f // cubic approx for circle
+        val cx = finiteOr(centerX, 0.5f)
+        val cy = finiteOr(centerY, 0.5f)
+        val rx = finiteOr(radiusX, 0.3f).coerceAtLeast(0f)
+        val ry = finiteOr(radiusY, 0.2f).coerceAtLeast(0f)
         val verts =
             (0 until n).map { i ->
                 val a = (Math.PI * 2.0 * i / n)
@@ -126,10 +153,10 @@ object ParametricPolygons {
                 val sa = kotlin.math.sin(a).toFloat()
                 val tx = -sa
                 val ty = ca
-                val handle = (2.0 * Math.PI * radiusX.coerceAtLeast(radiusY) / n * k).toFloat() * 0.5f
+                val handle = (2.0 * Math.PI * maxOf(rx, ry) / n * k).toFloat() * 0.5f
                 PolygonVertex(
-                    x = centerX + radiusX * ca,
-                    y = centerY + radiusY * sa,
+                    x = cx + rx * ca,
+                    y = cy + ry * sa,
                     inX = -tx * handle,
                     inY = -ty * handle,
                     outX = tx * handle,
