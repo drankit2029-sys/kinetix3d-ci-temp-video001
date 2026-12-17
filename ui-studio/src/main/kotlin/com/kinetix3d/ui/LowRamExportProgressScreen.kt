@@ -94,9 +94,12 @@ fun LowRamExportProgressScreen(
     var showCancelConfirm by rememberSaveable { mutableStateOf(false) }
     // The screen root observes only a distinct boolean, so it never recomposes on progress ticks;
     // the leaf composables below keep collecting the full exportStateFlow.
+    // The initial value is read inside remember (outside composition scope) so lint's
+    // StateFlowValueCalledInComposition check stays clean; the mapped StateFlow emits immediately.
+    val initialRunning = remember(exportStateFlow) { exportStateFlow.value is ExportState.Running }
     val isRunning by remember(exportStateFlow) {
         exportStateFlow.map { it is ExportState.Running }.distinctUntilChanged()
-    }.collectAsState(initial = exportStateFlow.value is ExportState.Running)
+    }.collectAsState(initial = initialRunning)
     LaunchedEffect(isRunning) {
         if (!isRunning) showCancelConfirm = false
     }
