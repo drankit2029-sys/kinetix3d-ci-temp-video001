@@ -41,6 +41,13 @@ object GlyphAtlasPolicy {
 
     /** Max atlas VRAM in bytes. */
     fun maxBytes(profile: DeviceCapabilityProfile): Int = maxPages(profile) * PAGE_BYTES
+
+    /** True when a [width]x[height] glyph fits on a fresh page of [pageSize]. */
+    fun canFitInEmptyPage(
+        width: Int,
+        height: Int,
+        pageSize: Int = PAGE_SIZE,
+    ): Boolean = width in 1..pageSize && height in 1..pageSize
 }
 
 /**
@@ -142,6 +149,12 @@ class GlyphAtlasCache(
     private var released = false
     private var uploadBuffer: ByteBuffer? = null
 
+    // Explicit test seams: default to the real GL helpers, so production callers are unchanged.
+    internal var textureCreator: () -> Int = ::createPageTexture
+    internal var textureDeleter: (Int) -> Unit = ::deletePageTexture
+    internal var pixelUploader: (textureId: Int, x: Int, y: Int, w: Int, h: Int, pixels: ByteArray) -> Unit =
+        ::uploadToPage
+
     val maxPages: Int get() = GlyphAtlasPolicy.maxPages(profile)
 
     val pageCount: Int get() = pages.size
@@ -165,23 +178,26 @@ class GlyphAtlasCache(
         // try existing pages
         for ((pi, page) in pages.withIndex()) {
             val pos = page.allocator.place(w, h) ?: continue
-            uploadToPage(page.textureId, pos.first, pos.second, w, h, pixels)
+            pixelUploader(page.textureId, pos.first, pos.second, w, h, pixels)
             val glyph = makeGlyph(pi, page.textureId, pos.first, pos.second, w, h)
             insert(key, glyph)
             return glyph
         }
-        // new page
+        // new page: allocate the texture first and evict only when a page will really be added
+        val texId = textureCreator()
+        if (texId == 0) return null
         if (pages.size >= maxPages) evictOnePage()
         val page = AtlasPage()
-        page.textureId = createPageTexture()
-        if (page.textureId == 0) return null
+        page.textureId = texId
         pages += page
         val pos =
             page.allocator.place(w, h) ?: run {
+                textureDeleter(page.textureId)
+                page.textureId = 0
                 pages.removeAt(pages.size - 1)
                 return null
             }
-        uploadToPage(page.textureId, pos.first, pos.second, w, h, pixels)
+        pixelUploader(page.textureId, pos.first, pos.second, w, h, pixels)
         val glyph = makeGlyph(pages.size - 1, page.textureId, pos.first, pos.second, w, h)
         insert(key, glyph)
         return glyph
@@ -201,19 +217,13 @@ class GlyphAtlasCache(
 
     /** Evict all pages on LOW_MEMORY. */
     fun trim() {
-        if (pages.isEmpty()) {
-            keyToGlyph.clear()
-            lruOrder.clear()
-            uploadBuffer = null
-            return
-        }
-        val textures = pages.mapNotNull { it.textureId.takeIf { id -> id != 0 } }.toIntArray()
+        val textures = pages.map { it.textureId }
         pages.clear()
         keyToGlyph.clear()
         lruOrder.clear()
         uploadBuffer = null
-        if (textures.isNotEmpty() && EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT) {
-            GLES20.glDeleteTextures(textures.size, textures, 0)
+        for (textureId in textures) {
+            textureDeleter(textureId)
         }
     }
 
@@ -243,9 +253,7 @@ class GlyphAtlasCache(
         val victimPage = victimKey?.let { keyToGlyph[it]?.page } ?: if (pages.isNotEmpty()) 0 else return
         if (victimPage !in pages.indices) return
         val page = pages.removeAt(victimPage)
-        if (page.textureId != 0 && EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT) {
-            GLES20.glDeleteTextures(1, intArrayOf(page.textureId), 0)
-        }
+        textureDeleter(page.textureId)
         // remove keys referencing victim page; reindex pages after victimPage
         val keys = keyToGlyph.keys.toList()
         for (k in keys) {
@@ -308,6 +316,13 @@ class GlyphAtlasCache(
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
         return tex
+    }
+
+    /** Single deletion path: never touches GL without a current EGL context. */
+    private fun deletePageTexture(textureId: Int) {
+        if (textureId != 0 && EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT) {
+            GLES20.glDeleteTextures(1, intArrayOf(textureId), 0)
+        }
     }
 
     /** Lazily grown direct buffer reused across uploads (no per-glyph allocation). */

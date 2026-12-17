@@ -617,9 +617,13 @@ internal fun StudioDialogHost(
                                 "${formatSeconds(marker.ptsUs)} ${marker.label}".trim(),
                                 modifier = Modifier.weight(1f),
                             )
+                            val markerName = marker.label.ifBlank { formatSeconds(marker.ptsUs) }
                             TextButton(
                                 onClick = { timeline.removeMarker(marker.markerId) },
-                                modifier = DialogMinTouchModifier,
+                                modifier =
+                                    DialogMinTouchModifier.semantics {
+                                        contentDescription = "Delete marker $markerName"
+                                    },
                             ) {
                                 Text("Delete")
                             }
@@ -690,7 +694,10 @@ internal fun StudioDialogHost(
                                         )
                                         TextButton(
                                             onClick = { timeline.removeAsset(asset.assetId) },
-                                            modifier = DialogMinTouchModifier,
+                                            modifier =
+                                                DialogMinTouchModifier.semantics {
+                                                    contentDescription = "Delete media ${asset.displayName()}"
+                                                },
                                         ) {
                                             Text("Delete")
                                         }
@@ -710,7 +717,10 @@ internal fun StudioDialogHost(
                                                     holder.playheadUsState.longValue,
                                                 )
                                             },
-                                            modifier = DialogMinTouchModifier,
+                                            modifier =
+                                                DialogMinTouchModifier.semantics {
+                                                    contentDescription = "Add ${asset.displayName()} to timeline"
+                                                },
                                         ) {
                                             Text("Add")
                                         }
@@ -732,7 +742,11 @@ internal fun StudioDialogHost(
                                                     timeline.onPersist(updated, "bin updated")
                                                 }
                                             },
-                                            modifier = DialogMinTouchModifier,
+                                            modifier =
+                                                DialogMinTouchModifier.semantics {
+                                                    contentDescription =
+                                                        "Change bin for ${asset.displayName()}, current ${asset.binId}"
+                                                },
                                         ) {
                                             Text("Bin: ${asset.binId}")
                                         }
@@ -741,7 +755,10 @@ internal fun StudioDialogHost(
                                                 holder.tagAssetIdState.value = asset.assetId
                                                 holder.tagTextState.value = ""
                                             },
-                                            modifier = DialogMinTouchModifier,
+                                            modifier =
+                                                DialogMinTouchModifier.semantics {
+                                                    contentDescription = "Manage tags for ${asset.displayName()}"
+                                                },
                                         ) {
                                             Text("Tag")
                                         }
@@ -815,7 +832,10 @@ internal fun StudioDialogHost(
                                         timeline.onPersist(updated, "tag removed")
                                     }
                                 },
-                                modifier = DialogMinTouchModifier,
+                                modifier =
+                                    DialogMinTouchModifier.semantics {
+                                        contentDescription = "Remove tag $tag from ${tagAsset.displayName()}"
+                                    },
                             ) {
                                 Text("Remove")
                             }

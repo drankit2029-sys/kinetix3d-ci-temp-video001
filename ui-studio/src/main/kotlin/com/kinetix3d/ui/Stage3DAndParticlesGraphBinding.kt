@@ -200,25 +200,53 @@ object Stage3DAndParticlesGraphBinding {
             withStage.nodes.values.first { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID }
         val timeUs = ptsUs.coerceAtLeast(0L)
         var params = stage.params
-        params = putCameraKeyframe(params, "orbitYaw", timeUs, orbitYawDeg)
-        params = putCameraKeyframe(params, "orbitPitch", timeUs, orbitPitchDeg)
-        params = putCameraKeyframe(params, "dolly", timeUs, dolly)
-        params = putCameraKeyframe(params, "fov", timeUs, fovDeg)
+        params = putCameraKeyframe(params, "orbitYaw", timeUs, sanitize(orbitYawDeg, 0f))
+        params = putCameraKeyframe(params, "orbitPitch", timeUs, sanitize(orbitPitchDeg, 0f))
+        params = putCameraKeyframe(params, "dolly", timeUs, sanitize(dolly, 1f))
+        params =
+            putCameraKeyframe(
+                params,
+                "fov",
+                timeUs,
+                sanitize(fovDeg, Stage3DInspectorState().fovDeg.coerceIn(1f, 179f)),
+            )
         val updatedStage = stage.copy(params = params)
         return withStage.copy(nodes = withStage.nodes.putting(stage.nodeId, updatedStage))
     }
 
     /** Inserts/replaces a keyframe, preserving the channel's curve metadata. */
-    private fun putCameraKeyframe(
+    internal fun putCameraKeyframe(
         params: PersistentMap<String, ParamChannel>,
         key: String,
         timeUs: Long,
         value: Float,
+        fallback: Float? = null,
+        min: Float? = null,
+        max: Float? = null,
     ): PersistentMap<String, ParamChannel> {
-        val existing = params[key] ?: ParamChannel.constant(value)
+        val defaultFallback =
+            when (key) {
+                "fov" -> Stage3DInspectorState().fovDeg
+                "dolly" -> 1f
+                else -> 0f
+            }
+        val resolvedFallback = fallback ?: defaultFallback
+        val resolvedMin = min ?: if (key == "fov") 1f else null
+        val resolvedMax = max ?: if (key == "fov") 179f else null
+
+        fun clamp(v: Float): Float {
+            var clamped = sanitize(v, resolvedFallback)
+            resolvedMin?.let { if (clamped < it) clamped = it }
+            resolvedMax?.let { if (clamped > it) clamped = it }
+            return clamped
+        }
+        val safeVal = clamp(value)
+        val existing =
+            params[key]?.let { it.copy(value = clamp(it.value)) }
+                ?: ParamChannel.constant(safeVal)
         val baseCurve = existing.curve ?: KeyframeCurve()
         val keyframes =
-            (baseCurve.keyframes.filterNot { it.timeUs == timeUs } + Keyframe(timeUs, value))
+            (baseCurve.keyframes.filterNot { it.timeUs == timeUs } + Keyframe(timeUs, safeVal))
                 .sortedBy { it.timeUs }
         return params.putting(key, existing.copy(curve = baseCurve.copy(keyframes = keyframes)))
     }

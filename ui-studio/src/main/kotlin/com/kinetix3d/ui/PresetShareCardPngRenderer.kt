@@ -17,6 +17,7 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import com.kinetix3d.model.QrMatrix
 import java.io.File
+import java.io.IOException
 import kotlin.math.roundToInt
 
 object PresetShareCardPngRenderer {
@@ -33,50 +34,62 @@ object PresetShareCardPngRenderer {
         shareUrl: String,
     ): File {
         val bitmap = Bitmap.createBitmap(CARD_WIDTH, CARD_HEIGHT, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF090B0E.toInt() }
-        canvas.drawRect(0f, 0f, CARD_WIDTH.toFloat(), CARD_HEIGHT.toFloat(), bgPaint)
+        val cardFile =
+            try {
+                val canvas = Canvas(bitmap)
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF090B0E.toInt() }
+                canvas.drawRect(0f, 0f, CARD_WIDTH.toFloat(), CARD_HEIGHT.toFloat(), bgPaint)
 
-        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF22D3EE.toInt() }
-        canvas.drawRect(0f, 0f, CARD_WIDTH.toFloat(), 10f, accentPaint)
+                val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF22D3EE.toInt() }
+                canvas.drawRect(0f, 0f, CARD_WIDTH.toFloat(), 10f, accentPaint)
 
-        val titlePaint =
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFFF1F5F9.toInt()
-                textSize = 54f
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                val titlePaint =
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xFFF1F5F9.toInt()
+                        textSize = 54f
+                        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    }
+                val handlePaint =
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xFF22D3EE.toInt()
+                        textSize = 36f
+                        typeface = Typeface.SANS_SERIF
+                    }
+                val safeTitle = title.ifBlank { "Untitled preset" }
+                drawFittedText(canvas, safeTitle, 64f, 110f, CARD_WIDTH - 128f, titlePaint)
+                drawFittedText(canvas, creatorHandle, 64f, 168f, CARD_WIDTH - 128f, handlePaint)
+
+                drawQr(canvas, matrix)
+
+                val footerPaint =
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xFF64748B.toInt()
+                        textSize = 30f
+                        typeface = Typeface.SANS_SERIF
+                    }
+                val footer = "KINETIX3D STUDIO"
+                val footerW = footerPaint.measureText(footer)
+                canvas.drawText(footer, (CARD_WIDTH - footerW) / 2f, CARD_HEIGHT - 64f, footerPaint)
+
+                val dir = File(context.cacheDir, "share_cards")
+                if (!dir.exists()) dir.mkdirs()
+                val file = File(dir, "kinetix_preset_${System.currentTimeMillis()}.png")
+                try {
+                    val ok =
+                        file.outputStream().use { out ->
+                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        }
+                    if (!ok) throw IOException("Failed to compress share card PNG")
+                } catch (t: Throwable) {
+                    runCatching { file.delete() }
+                    throw t
+                }
+                file
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
             }
-        val handlePaint =
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFF22D3EE.toInt()
-                textSize = 36f
-                typeface = Typeface.SANS_SERIF
-            }
-        val safeTitle = title.ifBlank { "Untitled preset" }
-        drawFittedText(canvas, safeTitle, 64f, 110f, CARD_WIDTH - 128f, titlePaint)
-        drawFittedText(canvas, creatorHandle, 64f, 168f, CARD_WIDTH - 128f, handlePaint)
-
-        drawQr(canvas, matrix)
-
-        val footerPaint =
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFF64748B.toInt()
-                textSize = 30f
-                typeface = Typeface.SANS_SERIF
-            }
-        val footer = "KINETIX3D STUDIO"
-        val footerW = footerPaint.measureText(footer)
-        canvas.drawText(footer, (CARD_WIDTH - footerW) / 2f, CARD_HEIGHT - 64f, footerPaint)
-
-        val dir = File(context.cacheDir, "share_cards")
-        if (!dir.exists()) dir.mkdirs()
-        val file = File(dir, "kinetix_preset_${System.currentTimeMillis()}.png")
-        file.outputStream().use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-        }
-        bitmap.recycle()
         Log.i("KinetixWorkflow", "share_card_png_exported url=$shareUrl")
-        return file
+        return cardFile
     }
 
     fun shareCardPng(
