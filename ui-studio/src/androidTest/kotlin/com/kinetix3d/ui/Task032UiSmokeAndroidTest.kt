@@ -3,20 +3,23 @@ package com.kinetix3d.ui
 import android.os.Build
 import android.os.Debug
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -73,9 +76,8 @@ class Task032UiSmokeAndroidTest {
 
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
-    private fun assert48(label: String) {
+    private fun assert48(label: String) =
         composeRule.onAllNodesWithText(label)[0].assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
-    }
 
     @Test
     fun shellInspectorAndSidePanelTargetsMeet48dp() {
@@ -89,27 +91,29 @@ class Task032UiSmokeAndroidTest {
         composeRule.setContent {
             KinetixTheme {
                 Column {
-                    if (landscape) {
-                        PhoneLandscapeSplitLayout(
-                            splitFractionState = fraction,
-                            onSplitFractionChange = { fraction.floatValue = it },
-                            onResetSplitFraction = {},
-                            activeSegment = LandscapeRightSegment.TIMELINE,
-                            onSelectSegment = {},
-                            previewSlot = { _ -> },
-                            timelineSlot = { _ -> },
-                            fxInspectorSlot = { _ -> },
-                            audioMixerSlot = { _ -> },
-                            topBarSlot = { _ -> Text("smoke_topbar") },
-                        )
-                    } else {
-                        CompactPortraitShell(
-                            compactChrome = true,
-                            focusMode = StudioFocusMode.BALANCED,
-                            previewSlot = { _ -> },
-                            timelineSlot = { _ -> },
-                            topBarSlot = { _ -> Text("smoke_topbar") },
-                        )
+                    Box(Modifier.height(320.dp)) {
+                        if (landscape) {
+                            PhoneLandscapeSplitLayout(
+                                splitFractionState = fraction,
+                                onSplitFractionChange = { fraction.floatValue = it },
+                                onResetSplitFraction = {},
+                                activeSegment = LandscapeRightSegment.TIMELINE,
+                                onSelectSegment = {},
+                                previewSlot = { _ -> },
+                                timelineSlot = { _ -> },
+                                fxInspectorSlot = { _ -> },
+                                audioMixerSlot = { _ -> },
+                                topBarSlot = { mod -> Box(mod.testTag("smoke_topbar")) },
+                            )
+                        } else {
+                            CompactPortraitShell(
+                                compactChrome = true,
+                                focusMode = StudioFocusMode.BALANCED,
+                                previewSlot = { _ -> },
+                                timelineSlot = { _ -> },
+                                topBarSlot = { mod -> Box(mod.testTag("smoke_topbar")) },
+                            )
+                        }
                     }
                     InspectorControl(
                         node = GraphNode("task032_toggle", "kinetix.follow-path"),
@@ -150,9 +154,9 @@ class Task032UiSmokeAndroidTest {
                 }
             }
         }
-        composeRule.onAllNodesWithText("smoke_topbar")[0].assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithTag("smoke_topbar").assertHeightIsAtLeast(48.dp)
         composeRule
-            .onNodeWithContentDescription(LandscapeRightSegment.TIMELINE.fullLabel)
+            .onNodeWithContentDescription("Active pane: ${LandscapeRightSegment.TIMELINE.fullLabel}")
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
         composeRule
@@ -160,7 +164,7 @@ class Task032UiSmokeAndroidTest {
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
         composeRule.runOnIdle { landscape = false }
-        composeRule.onAllNodesWithText("smoke_topbar")[0].assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithTag("smoke_topbar").assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText("Loop").assertHeightIsAtLeast(48.dp).performClick()
         composeRule.runOnIdle { assertEquals(1f, committed?.get("loop")?.value) }
         composeRule.runOnIdle { showPanel = true }
@@ -173,12 +177,12 @@ class Task032UiSmokeAndroidTest {
         composeRule.runOnIdle { exportFlow.value = ExportState.Success("content://task032", 12) }
         composeRule.onNodeWithText("Open").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         listOf("Cine Dusk", "Noir 35", "Undo").forEach { assert48(it) }
-        verifiedChecks += "shell_inspector_side_panel_export_leaf_color_look_48dp"
+        verifiedChecks += listOf("shell_48dp", "toggle_48dp", "side_panel_export_color_48dp")
     }
 
     private companion object {
         const val PSS_LIMIT_KB = 389120
-        const val EXPECTED_CHECKS = 1
+        const val EXPECTED_CHECKS = 3
         var hasFailure: Boolean = false
         val verifiedChecks: MutableSet<String> = linkedSetOf()
         var peakPssKb: Int = 0
