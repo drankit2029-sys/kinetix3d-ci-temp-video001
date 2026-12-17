@@ -31,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -116,18 +118,20 @@ internal fun StudioMediaPoolSlot(
                 Text("No media imported", color = colors.inkSecondary, fontSize = 12.sp)
             } else {
                 poolItems.forEach { asset ->
+                    val displayLabel = asset.displayName().substringBeforeLast('.')
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
-                            .clickable {
+                            .semantics(mergeDescendants = true) {}
+                            .clickable(role = Role.Button, onClickLabel = "Preview $displayLabel") {
                                 media.selectAssetForPreview(asset, persistToPrefs = true, persistToStore = true)
                             }.padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = asset.displayName().substringBeforeLast('.'),
+                            text = displayLabel,
                             color = colors.inkPrimary,
                             fontSize = 12.sp,
                             maxLines = 1,

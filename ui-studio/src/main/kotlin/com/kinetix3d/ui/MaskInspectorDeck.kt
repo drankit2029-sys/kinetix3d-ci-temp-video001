@@ -130,7 +130,9 @@ fun MaskInspectorDeck(
                     )
                 guardedPreset(split, mode, feather, invert)
             }
-            MaskPresetPill("Pen") { if (isLocked) onLockedAttempt?.invoke() else onOpenPen() }
+            MaskPresetPill("Pen", onClickLabel = "Open polygon pen tool") {
+                if (isLocked) onLockedAttempt?.invoke() else onOpenPen()
+            }
         }
         StudioCapsuleSlider(
             label = "Feather",
@@ -213,7 +215,8 @@ fun MaskInspectorDeck(
             Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 48.dp)
-                .clickable(role = Role.Button) {
+                .semantics(mergeDescendants = true) {}
+                .clickable(role = Role.Button, onClickLabel = "Clear mask") {
                     guardedClear()
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
@@ -232,13 +235,15 @@ fun MaskInspectorDeck(
 @Composable
 private fun MaskPresetPill(
     label: String,
+    onClickLabel: String = "Apply $label mask preset",
     onClick: () -> Unit,
 ) {
     Box(
         Modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(StudioShapeTokens.radiusMd))
-            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) {}
+            .clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {

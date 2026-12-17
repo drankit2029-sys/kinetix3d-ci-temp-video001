@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -24,6 +25,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.state.StatusBannerEvent
@@ -58,11 +63,14 @@ internal fun StudioStatusBanner(
     Box(
         modifier =
             modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(LocalKinetixColors.current.surfaceElevated, RoundedCornerShape(999.dp))
                 .border(1.dp, LocalKinetixColors.current.accentPrimary, RoundedCornerShape(999.dp))
-                .clickable { visibleEvent = null }
+                .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+                .clickable(role = Role.Button, onClickLabel = "Dismiss status message") { visibleEvent = null }
                 .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = shown.message,

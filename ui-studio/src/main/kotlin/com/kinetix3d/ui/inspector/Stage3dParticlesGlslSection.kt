@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.media.ScheduledClip
@@ -77,6 +78,7 @@ internal fun Stage3dParticlesGlslSection(
     isTier3: Boolean,
     activeClipProvider: () -> ScheduledClip?,
     modifier: Modifier = Modifier,
+    minTouchTarget: Dp = 44.dp,
 ) {
     val colors = LocalKinetixColors.current
     val nodeGraph = holder.nodeGraph
@@ -103,6 +105,7 @@ internal fun Stage3dParticlesGlslSection(
     ) {
         Stage3dSubTabSwitcher(
             selectedIndex = tabIndex.coerceIn(0, 2),
+            minTouchTarget = minTouchTarget,
             onSelect = { tabIndex = it.coerceIn(0, 2) },
         )
         if (isLocked) {
@@ -167,6 +170,7 @@ internal fun Stage3dParticlesGlslSection(
 @Composable
 private fun Stage3dSubTabSwitcher(
     selectedIndex: Int,
+    minTouchTarget: Dp = 44.dp,
     onSelect: (Int) -> Unit,
 ) {
     Row(
@@ -174,15 +178,26 @@ private fun Stage3dSubTabSwitcher(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Stage3dSubTabChip("3D Stage", selectedIndex == 0, Modifier.weight(1f).testTag("stage3d_subtab_3d")) {
+        Stage3dSubTabChip(
+            "3D Stage",
+            selectedIndex == 0,
+            Modifier.weight(1f).testTag("stage3d_subtab_3d"),
+            minTouchTarget,
+        ) {
             onSelect(0)
         }
         Stage3dSubTabChip(
             "Particles",
             selectedIndex == 1,
             Modifier.weight(1f).testTag("stage3d_subtab_particles"),
+            minTouchTarget,
         ) { onSelect(1) }
-        Stage3dSubTabChip("GLSL", selectedIndex == 2, Modifier.weight(1f).testTag("stage3d_subtab_glsl")) {
+        Stage3dSubTabChip(
+            "GLSL",
+            selectedIndex == 2,
+            Modifier.weight(1f).testTag("stage3d_subtab_glsl"),
+            minTouchTarget,
+        ) {
             onSelect(2)
         }
     }
@@ -193,18 +208,19 @@ private fun Stage3dSubTabChip(
     label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    minTouchTarget: Dp = 44.dp,
     onClick: () -> Unit,
 ) {
     val colors = LocalKinetixColors.current
     Row(
         modifier =
             modifier
-                .defaultMinSize(minHeight = 44.dp)
+                .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
                 .background(
                     if (selected) colors.accentSoft else colors.surfaceControl,
                     RoundedCornerShape(StudioShapeTokens.radiusSm),
-                ).clickable(role = Role.Tab, onClick = onClick)
-                .semantics {
+                ).clickable(role = Role.Tab, onClickLabel = "Switch to $label", onClick = onClick)
+                .semantics(mergeDescendants = true) {
                     this.selected = selected
                     contentDescription = label
                 }.padding(horizontal = 8.dp, vertical = 8.dp),
@@ -256,10 +272,12 @@ private fun GlslRecipeList(
                         .background(
                             if (selected) colors.surfaceControl else colors.surfaceChrome,
                             RoundedCornerShape(StudioShapeTokens.radiusSm),
-                        ).clickable(role = Role.Button) {
+                        ).semantics(mergeDescendants = true) {
+                            this.selected = selected
+                            contentDescription = "GLSL recipe ${recipe.name}"
+                        }.clickable(role = Role.Button, onClickLabel = "Select GLSL recipe ${recipe.name}") {
                             holder.nodeGraph.glslDraftState.value = recipe.source
-                        }.padding(horizontal = 10.dp, vertical = 8.dp)
-                        .semantics { contentDescription = "GLSL recipe ${recipe.name}" },
+                        }.padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -289,9 +307,9 @@ private fun GlslRecipeList(
             overflow = TextOverflow.Ellipsis,
             modifier =
                 Modifier
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusSm))
-                    .clickable(role = Role.Button) {
+                    .clickable(role = Role.Button, onClickLabel = "Apply GLSL recipe") {
                         if (isLocked) {
                             onLockedAttempt()
                         } else {
@@ -316,9 +334,9 @@ private fun GlslRecipeList(
             overflow = TextOverflow.Ellipsis,
             modifier =
                 Modifier
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusSm))
-                    .clickable(role = Role.Button) {
+                    .clickable(role = Role.Button, onClickLabel = "Open live GLSL editor") {
                         holder.nodeGraph.showGlslEditorState.value = true
                     }.padding(horizontal = 12.dp, vertical = 10.dp),
         )
@@ -383,6 +401,12 @@ internal fun hasStage3dCameraKeyframes(graph: NodeGraph): Boolean =
             listOf("orbitYaw", "orbitPitch", "dolly", "fov").any { k -> p[k]?.curve?.keyframes?.isNotEmpty() == true }
         } == true
 
+/** NaN / ±Inf collapses to [fallback] so camera keyframes never persist non-finite values. */
+private fun safeFinite(
+    value: Float,
+    fallback: Float,
+): Float = if (value.isFinite()) value else fallback
+
 internal fun keyStage3dCamera(
     holder: StudioStateHolder,
     effectiveNodeGraph: NodeGraph,
@@ -411,10 +435,10 @@ internal fun keyStage3dCamera(
         Stage3DAndParticlesGraphBinding.addStage3DCameraKeyframe(
             graph = base,
             ptsUs = ptsUs,
-            orbitYawDeg = liveOverride("orbitYaw", 0f),
-            orbitPitchDeg = liveOverride("orbitPitch", 0f),
-            dolly = liveOverride("dolly", 1f),
-            fovDeg = liveOverride("fov", stageState.fovDeg),
+            orbitYawDeg = safeFinite(liveOverride("orbitYaw", 0f), 0f),
+            orbitPitchDeg = safeFinite(liveOverride("orbitPitch", 0f), 0f),
+            dolly = safeFinite(liveOverride("dolly", 1f), 1f),
+            fovDeg = safeFinite(liveOverride("fov", stageState.fovDeg), 45f),
         )
     }
     listOfNotNull(stage3dNodeId, "stage3d-preview").forEach { id ->

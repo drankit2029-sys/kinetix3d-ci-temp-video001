@@ -36,6 +36,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -162,12 +163,16 @@ fun TextInspectorPanel(
                 label = "B",
                 selected = source.bold,
                 bold = true,
+                accessibilityLabel = "Bold",
+                onClickLabel = "Toggle Bold",
                 onClick = { commit { it.copy(bold = !source.bold) } },
             )
             TextChip(
                 label = "I",
                 selected = source.italic,
                 italic = true,
+                accessibilityLabel = "Italic",
+                onClickLabel = "Toggle Italic",
                 onClick = { commit { it.copy(italic = !source.italic) } },
             )
         }
@@ -315,6 +320,8 @@ fun TextInspectorPanel(
                 TextChip(
                     label = if (source.backgroundColor != null) "On" else "Off",
                     selected = source.backgroundColor != null,
+                    accessibilityLabel = "Background",
+                    onClickLabel = "Toggle Background",
                     onClick = {
                         commit {
                             it.copy(
@@ -522,12 +529,14 @@ private fun TextChip(
     selected: Boolean,
     bold: Boolean = false,
     italic: Boolean = false,
+    accessibilityLabel: String = label,
+    onClickLabel: String = "Select $accessibilityLabel",
     onClick: () -> Unit,
 ) {
     Box(
         modifier =
             Modifier
-                .defaultMinSize(minHeight = 48.dp)
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .background(
                     if (selected) {
                         LocalKinetixColors.current.accentPrimary
@@ -535,7 +544,10 @@ private fun TextChip(
                         LocalKinetixColors.current.surfaceControl
                     },
                     RoundedCornerShape(StudioShapeTokens.radiusSm),
-                ).clickable(role = Role.Button, onClick = onClick)
+                ).semantics(mergeDescendants = true) {
+                    this.selected = selected
+                    if (accessibilityLabel != label) contentDescription = accessibilityLabel
+                }.clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -568,7 +580,8 @@ private fun ColorRow(
             Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 48.dp)
-                .clickable(role = Role.Button, onClick = onClick),
+                .semantics(mergeDescendants = true) {}
+                .clickable(role = Role.Button, onClickLabel = "Edit $label", onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -586,16 +599,19 @@ private fun ColorRow(
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .background(
                         androidx.compose.ui.graphics.Color(
-                            color.r.coerceIn(0f, 1f),
-                            color.g.coerceIn(0f, 1f),
-                            color.b.coerceIn(0f, 1f),
-                            color.a.coerceIn(0f, 1f),
+                            safeChannel(color.r),
+                            safeChannel(color.g),
+                            safeChannel(color.b),
+                            safeChannel(color.a),
                         ),
                         RoundedCornerShape(StudioShapeTokens.radiusSm),
                     ),
         )
     }
 }
+
+/** Non-finite or out-of-range color channels collapse to a finite [0, 1] value. */
+internal fun safeChannel(value: Float): Float = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
 
 @Composable
 private fun TextSlider(
