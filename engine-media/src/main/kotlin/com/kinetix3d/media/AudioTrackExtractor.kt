@@ -23,6 +23,39 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteOrder
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Pure-Kotlin media source routing + WAV output naming (TASK-033 §2.2).
+ * Kept free of android.* static initializers so it is testable on a plain JVM.
+ */
+object AudioSourceRoutingPolicy {
+    enum class SourceRoute { ANDROID_URI, LOCAL_FILE, UNSUPPORTED_SCHEME }
+
+    private val schemeRegex = Regex("^([A-Za-z][A-Za-z0-9+.-]*):")
+    private val unsafeClipIdChars = Regex("[^A-Za-z0-9_-]")
+    private val extractSeq = AtomicLong(0L)
+
+    fun classifySource(rawSource: String): SourceRoute {
+        val match = schemeRegex.find(rawSource.trim()) ?: return SourceRoute.LOCAL_FILE
+        val scheme = match.groupValues[1].lowercase()
+        return when (scheme) {
+            "content", "file", "android.resource" -> SourceRoute.ANDROID_URI
+            else -> SourceRoute.UNSUPPORTED_SCHEME
+        }
+    }
+
+    fun nextOutputFileName(
+        clipId: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        val safeClipId = clipId.replace(unsafeClipIdChars, "_").take(32).ifBlank { "clip" }
+        val seq = extractSeq.incrementAndGet()
+        val salt = UUID.randomUUID().toString().take(8)
+        return "$safeClipId-$nowMs-$seq-$salt.wav"
+    }
+}
 
 sealed interface ExtractAudioResult {
     data class Success(
@@ -66,8 +99,10 @@ object AudioTrackExtractor {
             var writer: WavStemWriter? = null
             try {
                 // ---- 1. SAF-safe URI routing / local path validation ----
-                if (sourceUriOrPath.startsWith("content://") || sourceUriOrPath.startsWith("file://")) {
-                    val uri = Uri.parse(sourceUriOrPath)
+                val trimmed = sourceUriOrPath.trim()
+                val route = AudioSourceRoutingPolicy.classifySource(trimmed)
+                if (route == AudioSourceRoutingPolicy.SourceRoute.ANDROID_URI) {
+                    val uri = Uri.parse(trimmed).normalizeScheme()
                     try {
                         extractor.setDataSource(context, uri, null)
                     } catch (_: Throwable) {
@@ -79,11 +114,13 @@ object AudioTrackExtractor {
                                 ?: return@withContext ExtractAudioResult.Failure("Unable to open media URI")
                         afd.use { descriptor -> extractor.setDataSource(descriptor) }
                     }
+                } else if (route == AudioSourceRoutingPolicy.SourceRoute.UNSUPPORTED_SCHEME) {
+                    return@withContext ExtractAudioResult.Failure("Unsupported media URI scheme")
                 } else {
-                    if (!File(sourceUriOrPath).isFile) {
+                    if (!File(trimmed).isFile) {
                         return@withContext ExtractAudioResult.Failure("Media file not found")
                     }
-                    extractor.setDataSource(sourceUriOrPath)
+                    extractor.setDataSource(trimmed)
                 }
 
                 // ---- 2. audio track discovery ----
@@ -133,9 +170,8 @@ object AudioTrackExtractor {
                 decoder.configure(inputFormat, null, null, 0)
                 decoder.start()
 
-                val safeClipId = clipId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(32).ifBlank { "clip" }
                 val targetFile =
-                    File(context.filesDir, "extracted_audio/$safeClipId-${System.currentTimeMillis()}.wav")
+                    File(context.filesDir, "extracted_audio/${AudioSourceRoutingPolicy.nextOutputFileName(clipId)}")
 
                 // ---- 5. decoder loop ----
                 var writtenFrames = 0L
@@ -156,16 +192,20 @@ object AudioTrackExtractor {
                         val inIdx = decoder.dequeueInputBuffer(0L)
                         if (inIdx >= 0) {
                             val inBuf = decoder.getInputBuffer(inIdx)
-                            if (inBuf != null) {
-                                val sampleSize = extractor.readSampleData(inBuf, 0)
-                                val ptsUs = extractor.sampleTime.coerceAtLeast(0L)
-                                if (sampleSize < 0 || (endUs != Long.MAX_VALUE && ptsUs > feedCutoffUs)) {
-                                    decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                    inputDone = true
-                                } else {
-                                    decoder.queueInputBuffer(inIdx, 0, sampleSize, ptsUs, 0)
-                                    extractor.advance()
-                                }
+                            val sampleSize = if (inBuf != null) extractor.readSampleData(inBuf, 0) else 0
+                            val ptsUs = extractor.sampleTime.coerceAtLeast(0L)
+                            val action = StreamingMixerInputPolicy.decideInputBufferAction(inBuf != null, sampleSize)
+                            if (action == StreamingMixerInputPolicy.InputBufferAction.RECLAIM_EMPTY) {
+                                decoder.queueInputBuffer(inIdx, 0, 0, 0L, 0)
+                            } else if (action == StreamingMixerInputPolicy.InputBufferAction.QUEUE_EOS) {
+                                decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else if (endUs != Long.MAX_VALUE && ptsUs > feedCutoffUs) {
+                                decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                decoder.queueInputBuffer(inIdx, 0, sampleSize, ptsUs, 0)
+                                extractor.advance()
                             }
                         }
                     }

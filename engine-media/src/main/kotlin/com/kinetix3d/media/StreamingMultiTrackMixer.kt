@@ -5,6 +5,7 @@
 
 package com.kinetix3d.media
 
+import android.media.MediaCodec
 import android.util.Log
 import com.kinetix3d.model.AudioBusSpec
 import com.kinetix3d.model.ProjectState
@@ -1413,21 +1414,16 @@ class MediaClipBlockReader(
                 val inIndex = dec.dequeueInputBuffer(10_000L)
                 if (inIndex >= 0) {
                     val buf = dec.getInputBuffer(inIndex)
-                    if (buf != null) {
-                        val size = ex.readSampleData(buf, 0)
-                        if (size < 0) {
-                            dec.queueInputBuffer(
-                                inIndex,
-                                0,
-                                0,
-                                0L,
-                                android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                            )
-                            inputEosQueued = true
-                        } else {
-                            dec.queueInputBuffer(inIndex, 0, size, ex.sampleTime, 0)
-                            ex.advance()
-                        }
+                    val size = if (buf != null) ex.readSampleData(buf, 0) else 0
+                    val action = StreamingMixerInputPolicy.decideInputBufferAction(buf != null, size)
+                    if (action == InputAction.RECLAIM_EMPTY) {
+                        dec.queueInputBuffer(inIndex, 0, 0, 0L, 0)
+                    } else if (action == InputAction.QUEUE_EOS) {
+                        dec.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputEosQueued = true
+                    } else {
+                        dec.queueInputBuffer(inIndex, 0, size, ex.sampleTime, 0)
+                        ex.advance()
                     }
                 }
             }
@@ -1631,16 +1627,13 @@ class MediaClipBlockReader(
                 val inIndex = dec.dequeueInputBuffer(10_000L)
                 if (inIndex >= 0) {
                     val buf = dec.getInputBuffer(inIndex)
-                    val size = if (buf != null) ex.readSampleData(buf, 0) else -1
+                    val size = if (buf != null) ex.readSampleData(buf, 0) else 0
                     val pts = ex.sampleTime
-                    if (size < 0 || pts >= endUs) {
-                        dec.queueInputBuffer(
-                            inIndex,
-                            0,
-                            0,
-                            0L,
-                            android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                        )
+                    val action = StreamingMixerInputPolicy.decideInputBufferAction(buf != null, size)
+                    if (action == InputAction.RECLAIM_EMPTY) {
+                        dec.queueInputBuffer(inIndex, 0, 0, 0L, 0)
+                    } else if (action == InputAction.QUEUE_EOS || pts >= endUs) {
+                        dec.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         inputDone = true
                     } else {
                         dec.queueInputBuffer(inIndex, 0, size, pts, 0)
@@ -1898,9 +1891,12 @@ fun decodeRangeToStereo48k(
                 val inIndex = dec.dequeueInputBuffer(10_000L)
                 if (inIndex >= 0) {
                     val buf = dec.getInputBuffer(inIndex)
-                    val size = if (buf != null) extractor.readSampleData(buf, 0) else -1
-                    if (size < 0 || (durationUs > 0 && extractor.sampleTime >= endUs)) {
-                        dec.queueInputBuffer(inIndex, 0, 0, 0L, android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    val size = if (buf != null) extractor.readSampleData(buf, 0) else 0
+                    val action = StreamingMixerInputPolicy.decideInputBufferAction(buf != null, size)
+                    if (action == InputAction.RECLAIM_EMPTY) {
+                        dec.queueInputBuffer(inIndex, 0, 0, 0L, 0)
+                    } else if (action == InputAction.QUEUE_EOS || (durationUs > 0 && extractor.sampleTime >= endUs)) {
+                        dec.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         inputDone = true
                     } else {
                         dec.queueInputBuffer(inIndex, 0, size, extractor.sampleTime, 0)
@@ -2023,3 +2019,23 @@ object WavFileReader {
         }
     }
 }
+
+/**
+ * Pure-Kotlin policy for a dequeued codec input buffer slot (TASK-033 §2.1).
+ * Kept free of android.* static initializers so it is testable on a plain JVM.
+ */
+object StreamingMixerInputPolicy {
+    enum class InputBufferAction { QUEUE_SAMPLE, QUEUE_EOS, RECLAIM_EMPTY }
+
+    fun decideInputBufferAction(
+        hasBuffer: Boolean,
+        sampleSize: Int,
+    ): InputBufferAction =
+        when {
+            !hasBuffer -> InputBufferAction.RECLAIM_EMPTY
+            sampleSize < 0 -> InputBufferAction.QUEUE_EOS
+            else -> InputBufferAction.QUEUE_SAMPLE
+        }
+}
+
+private typealias InputAction = StreamingMixerInputPolicy.InputBufferAction
