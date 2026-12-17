@@ -20,11 +20,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -52,6 +56,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.theme.LocalKinetixColors
@@ -107,16 +112,18 @@ internal fun BspSplitModeOverlay(
     root: WorkspaceBspNode,
     controller: WorkspaceBspController,
     containerSizeDp: BspSizeDp,
+    minTouchTarget: Dp? = null,
 ) {
     val colors = LocalKinetixColors.current
     val density = LocalDensity.current
     val formFactor = controller.formFactorState.value
     val cancelHeight =
-        when (formFactor) {
-            WorkspaceFormFactor.PHONE_LANDSCAPE -> 44.dp
-            WorkspaceFormFactor.COMPACT_PORTRAIT -> 44.dp
-            else -> 48.dp
-        }
+        minTouchTarget
+            ?: when (formFactor) {
+                WorkspaceFormFactor.PHONE_LANDSCAPE -> 44.dp
+                WorkspaceFormFactor.COMPACT_PORTRAIT -> 44.dp
+                else -> 48.dp
+            }
     var activeLeaf by remember { mutableStateOf<WorkspaceBspNode.Leaf?>(null) }
     var activeBoundsPx by remember { mutableStateOf<Rect?>(null) }
     var cut by remember { mutableStateOf<BspSplitModeCut?>(null) }
@@ -289,6 +296,10 @@ internal fun BspSplitModeOverlay(
         // Floating focusable status pill with TalkBack split actions + Cancel.
         // BottomCenter keeps it clear of the Viewport header chip.
         val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
+        val safeHorizontalInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+        val layoutDirection = LocalLayoutDirection.current
+        val insetLeftDp = with(density) { safeHorizontalInsets.getLeft(density, layoutDirection).toDp() }
+        val insetRightDp = with(density) { safeHorizontalInsets.getRight(density, layoutDirection).toDp() }
         Row(
             modifier =
                 Modifier
@@ -300,9 +311,8 @@ internal fun BspSplitModeOverlay(
                             } else {
                                 16.dp
                             },
-                        start = 12.dp,
-                        end = 12.dp,
-                    ).background(
+                    ).absolutePadding(left = 12.dp + insetLeftDp, right = 12.dp + insetRightDp)
+                    .background(
                         colors.surfaceElevated,
                         RoundedCornerShape(StudioShapeTokens.radiusPill),
                     ).padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),

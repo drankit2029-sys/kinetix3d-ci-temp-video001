@@ -7,12 +7,30 @@
 
 package com.kinetix3d.model
 
+import java.io.Closeable
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
 import java.util.zip.CRC32
+
+/**
+ * TASK-035 §2.3: pure-Kotlin close policy for the lock's paired descriptors.
+ *
+ * A failure closing the channel must never skip closing the backing
+ * [RandomAccessFile], or the file descriptor leaks.
+ */
+object DirtyRenderLockPolicy {
+    fun closeSeparately(
+        channel: Closeable?,
+        access: Closeable?,
+    ): Throwable? {
+        val chErr = runCatching { channel?.close() }.exceptionOrNull()
+        val rafErr = runCatching { access?.close() }.exceptionOrNull()
+        return chErr ?: rafErr
+    }
+}
 
 /**
  * Memory-mapped `render_guard.lock` wrapper.
@@ -123,17 +141,26 @@ class DirtyRenderLock(
         if (parent != null && !parent.exists()) {
             parent.mkdirs()
         }
-        val raf = RandomAccessFile(lockFile, "rw")
-        if (raf.length() < RECORD_BYTES) {
-            raf.setLength(RECORD_BYTES.toLong())
+        var raf: RandomAccessFile? = null
+        var ch: FileChannel? = null
+        try {
+            val opened = RandomAccessFile(lockFile, "rw")
+            raf = opened
+            if (opened.length() < RECORD_BYTES) {
+                opened.setLength(RECORD_BYTES.toLong())
+            }
+            val openedChannel = opened.channel
+            ch = openedChannel
+            val buffer = openedChannel.map(FileChannel.MapMode.READ_WRITE, 0L, RECORD_BYTES.toLong())
+            buffer.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            access = opened
+            channel = openedChannel
+            mapped = buffer
+            return buffer
+        } catch (t: Throwable) {
+            DirtyRenderLockPolicy.closeSeparately(ch, raf)
+            throw t
         }
-        val ch = raf.channel
-        val buffer = ch.map(FileChannel.MapMode.READ_WRITE, 0L, RECORD_BYTES.toLong())
-        buffer.order(java.nio.ByteOrder.LITTLE_ENDIAN)
-        access = raf
-        channel = ch
-        mapped = buffer
-        return buffer
     }
 
     private fun crcOf(buffer: ByteBuffer): Int {
@@ -147,11 +174,12 @@ class DirtyRenderLock(
 
     @Synchronized
     override fun close() {
+        val ch = channel
+        val raf = access
         mapped = null
-        channel?.close()
-        access?.close()
         channel = null
         access = null
+        DirtyRenderLockPolicy.closeSeparately(ch, raf)?.let { throw it }
     }
 
     companion object {

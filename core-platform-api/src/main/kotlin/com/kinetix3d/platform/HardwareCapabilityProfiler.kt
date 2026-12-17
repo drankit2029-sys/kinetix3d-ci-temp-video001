@@ -30,6 +30,10 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.protobuf.ProtoBuf
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -37,6 +41,42 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * TASK-035 §2.2: crash-safe capability cache writes.
+ *
+ * The temporary file is fsynced before an atomic rename so a crash or I/O error
+ * can never leave a torn `device_profile.pb` / `device_profile.key` behind, and
+ * the temporary is always removed.
+ */
+object CapabilityAtomicWritePolicy {
+    fun writeAtomically(
+        target: File,
+        bytes: ByteArray,
+    ) {
+        target.parentFile?.mkdirs()
+        val temporary = File(target.parentFile, "${target.name}.tmp")
+        try {
+            FileOutputStream(temporary).use { fos ->
+                fos.write(bytes)
+                fos.flush()
+                fos.fd.sync()
+            }
+            try {
+                Files.move(
+                    temporary.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            runCatching { if (temporary.exists()) temporary.delete() }
+        }
+    }
+}
 
 class HardwareCapabilityProfiler(
     private val context: Context,
@@ -497,12 +537,7 @@ class HardwareCapabilityProfiler(
         target: File,
         bytes: ByteArray,
     ) {
-        val temporary = File(target.parentFile, "${target.name}.tmp")
-        temporary.writeBytes(bytes)
-        if (!temporary.renameTo(target)) {
-            temporary.copyTo(target, overwrite = true)
-            temporary.delete()
-        }
+        CapabilityAtomicWritePolicy.writeAtomically(target, bytes)
     }
 
     private fun readSidecarValue(
