@@ -32,6 +32,7 @@ internal fun computePinchZoomScrollPx(
     oldScrollPx: Float,
     focalXInViewportPx: Float,
 ): Int {
+    if (!oldScrollPx.isFinite() || !focalXInViewportPx.isFinite()) return 0
     if (oldPxPerSecond <= 0f || !oldPxPerSecond.isFinite() || !newPxPerSecond.isFinite()) {
         return oldScrollPx.toInt().coerceAtLeast(0)
     }
@@ -99,7 +100,18 @@ internal fun hitTestClip(
     trackPx: Float,
     durationUs: Long,
 ): TimelineClipUi? {
-    if (y < rulerPx || widthPx <= 0f || durationUs <= 0L) return null
+    if (!x.isFinite() ||
+        !y.isFinite() ||
+        !widthPx.isFinite() ||
+        !trackPx.isFinite() ||
+        !rulerPx.isFinite() ||
+        y < rulerPx ||
+        widthPx <= 0f ||
+        trackPx <= 0f ||
+        durationUs <= 0L
+    ) {
+        return null
+    }
     val trackIndex = ((y - rulerPx) / trackPx).toInt()
     val track = project.tracks.getOrNull(trackIndex) ?: return null
     return track.clips.firstOrNull { clip ->
@@ -122,9 +134,20 @@ internal fun hitTestClipEdge(
     outerEdgeHitPx: Float = 0f,
     density: Float = 1f,
 ): ClipEdgeHit? {
+    if (!x.isFinite() ||
+        !y.isFinite() ||
+        !widthPx.isFinite() ||
+        !trackPx.isFinite() ||
+        !rulerPx.isFinite() ||
+        y < rulerPx ||
+        widthPx <= 0f ||
+        trackPx <= 0f ||
+        durationUs <= 0L
+    ) {
+        return null
+    }
     val safeDensity = if (density.isFinite() && density > 0f) density else 1f
     if (selectedClipId != null && outerEdgeHitPx > 0f) {
-        if (y < rulerPx || widthPx <= 0f || trackPx <= 0f || durationUs <= 0L) return null
         val trackIndex = ((y - rulerPx) / trackPx).toInt()
         val touchedTrack = project.tracks.getOrNull(trackIndex) ?: return null
         val selectedClip = touchedTrack.clips.firstOrNull { it.id == selectedClipId }
@@ -237,7 +260,16 @@ internal fun hitTestMarker(
     durationUs: Long,
     hitPx: Float,
 ): com.kinetix3d.model.TimelineMarker? {
-    if (y > rulerPx || widthPx <= 0f || durationUs <= 0L) return null
+    if (!x.isFinite() ||
+        !y.isFinite() ||
+        !widthPx.isFinite() ||
+        !rulerPx.isFinite() ||
+        y > rulerPx ||
+        widthPx <= 0f ||
+        durationUs <= 0L
+    ) {
+        return null
+    }
     return markers
         .minByOrNull { marker ->
             abs(x - (marker.ptsUs.toFloat() / durationUs.toFloat()) * widthPx)
@@ -251,7 +283,7 @@ internal fun xToUs(
     widthPx: Float,
     durationUs: Long,
 ): Long {
-    if (widthPx <= 0f) return 0L
+    if (!x.isFinite() || !widthPx.isFinite() || widthPx <= 0f || durationUs <= 0L) return 0L
     val fraction = (x.coerceIn(0f, widthPx) / widthPx)
     return (fraction * durationUs).toLong().coerceIn(0L, durationUs)
 }
@@ -261,7 +293,7 @@ internal fun usToX(
     widthPx: Float,
     durationUs: Long,
 ): Float {
-    if (widthPx <= 0f || durationUs <= 0L) return 0f
+    if (!widthPx.isFinite() || widthPx <= 0f || durationUs <= 0L) return 0f
     val fraction = (ptsUs.toDouble() / durationUs.toDouble()).coerceIn(0.0, 1.0)
     return (fraction * widthPx).toFloat()
 }
