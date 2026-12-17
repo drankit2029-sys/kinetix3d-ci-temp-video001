@@ -22,9 +22,15 @@ import com.kinetix3d.model.TransformBlock
 import com.kinetix3d.model.TransientOverrideMap
 import com.kinetix3d.render.glsl.GlslError
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -79,6 +85,10 @@ class KinetixRenderView
         private var selectedClipId: String? = null
         private val released = AtomicBoolean(false)
 
+        // TASK-032 §2.2: fixture lookup runs off the UI thread (StrictMode
+        // DiskReadViolation during view construction); cancelled in release().
+        private val autoloadScope = CoroutineScope(SupervisorJob() + autoloadDispatcher)
+
         fun setSelectedClipId(clipId: String?) {
             if (selectedClipId == clipId) return
             selectedClipId = clipId
@@ -98,10 +108,19 @@ class KinetixRenderView
 
         init {
             if (allowTestFixtureAutoload) {
-                val autoloadPath = findTestMedia(context)
-                currentSourcePath = autoloadPath
-                hasSetSourcePath = true
-                renderThread.setSourcePath(autoloadPath)
+                autoloadScope.launch {
+                    val autoloadPath = findTestMedia(appContext)
+                    if (autoloadPath != null && !released.get()) {
+                        post {
+                            // An explicit setSourcePath(...) or release() always wins.
+                            if (!released.get() && !hasSetSourcePath) {
+                                currentSourcePath = autoloadPath
+                                hasSetSourcePath = true
+                                renderThread.setSourcePath(autoloadPath)
+                            }
+                        }
+                    }
+                }
             }
             renderThread.setStatsListener { stats -> post { onStats?.invoke(stats) } }
             renderThread.setSourceErrorListener { message -> post { onSourceError?.invoke(message) } }
@@ -283,6 +302,7 @@ class KinetixRenderView
 
         fun release() {
             if (!released.compareAndSet(false, true)) return
+            autoloadScope.cancel()
             holder.removeCallback(this)
             onStats = null
             onSourceError = null
@@ -386,6 +406,14 @@ class KinetixRenderView
              */
             @Volatile
             var allowTestFixtureAutoload: Boolean = false
+
+            /**
+             * TASK-032 §2.2: dispatcher for the background test-fixture lookup.
+             * Tests may swap it before construction to hold/cancel the lookup
+             * deterministically instead of racing real disk I/O.
+             */
+            @Volatile
+            var autoloadDispatcher: CoroutineDispatcher = Dispatchers.IO
 
             /** Demo media lookup shared by the preview and the export session. */
             fun findTestMedia(context: Context): String? {

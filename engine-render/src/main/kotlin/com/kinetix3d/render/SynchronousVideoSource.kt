@@ -191,9 +191,7 @@ class SynchronousVideoSource(
                 outputDone = false
                 currentPtsUs = -1L
             }
-            val latch = CountDownLatch(1)
-            frameAvailableLatch = latch
-            var releasedFrame = false
+            var frameArrived = false
             val info = MediaCodec.BufferInfo()
             val deadline = System.nanoTime() + SEEK_TIMEOUT_NANOS
             var outputPts = currentPtsUs
@@ -222,12 +220,31 @@ class SynchronousVideoSource(
                 when {
                     outputIndex >= 0 -> {
                         val hasData = info.size > 0
-                        decoder.releaseOutputBuffer(outputIndex, hasData)
+                        val isEos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                        val render =
+                            SynchronousVideoFramePolicy.shouldRenderDecodedOutputFrame(
+                                hasData = hasData,
+                                presentationTimeUs = info.presentationTimeUs,
+                                targetUs = targetUs,
+                                isEndOfStream = isEos,
+                                inputDone = inputDone,
+                            )
+                        if (render) {
+                            // Arm a fresh latch per rendered frame: a single reused
+                            // latch was exhausted by the first intermediate GOP frame.
+                            val latch = CountDownLatch(1)
+                            frameAvailableLatch = latch
+                            decoder.releaseOutputBuffer(outputIndex, true)
+                            frameArrived =
+                                runCatching { latch.await(FRAME_AVAILABLE_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+                                    .getOrDefault(false)
+                        } else {
+                            decoder.releaseOutputBuffer(outputIndex, false)
+                        }
                         if (hasData) {
-                            releasedFrame = true
                             outputPts = info.presentationTimeUs
                         }
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                        if (isEos) outputDone = true
                     }
 
                     outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
@@ -240,23 +257,24 @@ class SynchronousVideoSource(
                 }
                 if (outputDone && outputPts < targetUs) break
             }
-            if (releasedFrame) {
-                // Wait until the codec's EGL render into this SurfaceTexture
-                // has been posted, otherwise updateTexImage() acquires the
-                // previous (initially empty/black) image and a zero matrix.
-                runCatching { latch.await(FRAME_AVAILABLE_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+            if (frameArrived) {
+                // Commit only frames actually posted into this SurfaceTexture;
+                // a timed-out latch or failed updateTexImage must not poison the
+                // targetUs == lastTargetUs / REUSE_TOLERANCE_US fast paths.
+                runCatching {
+                    st.updateTexImage()
+                    st.getTransformMatrix(transform)
+                }.onSuccess {
+                    currentPtsUs = outputPts
+                    if (outputPts >= 0L) lastTargetUs = targetUs
+                }.onFailure { throwable ->
+                    Log.w(TAG, "updateTexImage failed for $path", throwable)
+                }
             }
-            frameAvailableLatch = null
-            runCatching {
-                st.updateTexImage()
-                st.getTransformMatrix(transform)
-            }.onFailure { throwable ->
-                Log.w(TAG, "updateTexImage failed for $path", throwable)
-            }
-            currentPtsUs = outputPts
-            if (outputPts >= 0L) lastTargetUs = targetUs
         } catch (throwable: Throwable) {
             Log.w(TAG, "Synchronous update failed at $targetUs us", throwable)
+        } finally {
+            frameAvailableLatch = null
         }
     }
 
@@ -415,4 +433,25 @@ class SynchronousVideoSource(
             HandlerThread("kinetix-sync-frames").apply { start() }
         private val frameAvailableHandler = Handler(frameAvailableThread.looper)
     }
+}
+
+/**
+ * Pure-JVM target-frame gating for [SynchronousVideoSource]. Kept top-level so
+ * unit tests never touch the source's companion, whose static initializer
+ * eagerly starts the OnFrameAvailable HandlerThread.
+ *
+ * A decoded output buffer is rendered (posted to the SurfaceTexture) only when
+ * it carries image data and can satisfy the target timestamp, the stream is
+ * ending, or every input sample is already queued. The last condition covers
+ * the final decoded frame that MediaCodec emits before a separate 0-byte EOS
+ * buffer when targetUs is beyond the last frame pts.
+ */
+object SynchronousVideoFramePolicy {
+    fun shouldRenderDecodedOutputFrame(
+        hasData: Boolean,
+        presentationTimeUs: Long,
+        targetUs: Long,
+        isEndOfStream: Boolean,
+        inputDone: Boolean = false,
+    ): Boolean = hasData && (presentationTimeUs >= targetUs || isEndOfStream || inputDone)
 }
