@@ -106,7 +106,7 @@ internal fun StudioMediaPoolSlot(
             }
             TextButton(
                 onClick = { TextClipFactory.appendTextClip(holder, holder.playheadUsState.longValue) },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
             ) { Text("+ Add Text Clip", color = colors.accentPrimary) }
             val poolItems =
                 holder.timeline.demoState.mediaPool.values
@@ -119,6 +119,7 @@ internal fun StudioMediaPoolSlot(
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                             .clickable {
                                 media.selectAssetForPreview(asset, persistToPrefs = true, persistToStore = true)
                             }.padding(vertical = 4.dp),
@@ -216,9 +217,18 @@ internal fun MediaTabContent(
             holder.timeline.demoState.mediaPool.values
                 .toList(),
     )
-    TextButton(onClick = { media.launchImport() }) { Text("Import") }
-    TextButton(onClick = { holder.showMediaState.value = true }) { Text("Open Media Pool") }
-    TextButton(onClick = { TextClipFactory.appendTextClip(holder, holder.playheadUsState.longValue) }) {
+    TextButton(
+        onClick = { media.launchImport() },
+        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+    ) { Text("Import") }
+    TextButton(
+        onClick = { holder.showMediaState.value = true },
+        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+    ) { Text("Open Media Pool") }
+    TextButton(
+        onClick = { TextClipFactory.appendTextClip(holder, holder.playheadUsState.longValue) },
+        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+    ) {
         Text("+ Add Text Clip")
     }
     BeatDetectionCard(holder = holder, beatDetectionScope = beatDetectionScope)
@@ -329,7 +339,10 @@ internal fun ExportTabContent(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
         )
     }
-    TextButton(onClick = { export.showExportSheetState.value = true }) {
+    TextButton(
+        onClick = { export.showExportSheetState.value = true },
+        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+    ) {
         Text("Open Export Studio", fontSize = 11.sp)
     }
 }
