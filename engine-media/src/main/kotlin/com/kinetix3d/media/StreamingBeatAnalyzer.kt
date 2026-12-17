@@ -480,13 +480,25 @@ object StreamingBeatAnalyzer {
                     val inputIndex = decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
                     if (inputIndex >= 0) {
                         val buffer = decoder.getInputBuffer(inputIndex)
-                        val size = if (buffer != null) mediaExtractor.readSampleData(buffer, 0) else -1
-                        if (size < 0) {
-                            decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            decoder.queueInputBuffer(inputIndex, 0, size, mediaExtractor.sampleTime, 0)
-                            mediaExtractor.advance()
+                        val size = if (buffer != null) mediaExtractor.readSampleData(buffer, 0) else 0
+                        val action =
+                            TranscoderInputSlotPolicy.decideSlotAction(hasBuffer = buffer != null, sampleSize = size)
+                        when (action) {
+                            TranscoderInputSlotPolicy.SlotAction.RECLAIM_EMPTY -> {
+                                // No buffer for the dequeued slot: return it empty instead
+                                // of faking EOS, which would truncate the remaining audio.
+                                decoder.queueInputBuffer(inputIndex, 0, 0, 0L, 0)
+                            }
+
+                            TranscoderInputSlotPolicy.SlotAction.QUEUE_EOS -> {
+                                decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            }
+
+                            TranscoderInputSlotPolicy.SlotAction.QUEUE_SAMPLE -> {
+                                decoder.queueInputBuffer(inputIndex, 0, size, mediaExtractor.sampleTime, 0)
+                                mediaExtractor.advance()
+                            }
                         }
                     }
                 }

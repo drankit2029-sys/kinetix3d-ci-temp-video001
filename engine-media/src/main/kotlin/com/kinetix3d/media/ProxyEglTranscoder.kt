@@ -28,6 +28,9 @@ import android.view.Surface
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -299,8 +302,12 @@ class ProxyEglTranscoder(
                     val inIndex = dec.dequeueInputBuffer(10_000)
                     if (inIndex >= 0) {
                         val buf = dec.getInputBuffer(inIndex)
-                        val size = if (buf != null) ex.readSampleData(buf, 0) else -1
-                        if (size < 0) {
+                        val size = if (buf != null) ex.readSampleData(buf, 0) else 0
+                        val action = TranscoderInputSlotPolicy.decideSlotAction(buf != null, size)
+                        if (action == TranscoderInputSlotPolicy.SlotAction.RECLAIM_EMPTY) {
+                            // No buffer: return the slot empty instead of faking EOS.
+                            dec.queueInputBuffer(inIndex, 0, 0, 0L, 0)
+                        } else if (action == TranscoderInputSlotPolicy.SlotAction.QUEUE_EOS) {
                             dec.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
@@ -414,8 +421,7 @@ class ProxyEglTranscoder(
             runCatching { muxer?.release() }
             muxer = null
             val finalFile = File(outputPath)
-            if (finalFile.exists()) finalFile.delete()
-            if (!tmp.renameTo(finalFile)) error("proxy rename failed: $outputPath")
+            TranscoderInputSlotPolicy.atomicReplaceFile(tmp, finalFile)
             Log.d(TAG, "proxy built ${encodedFrames}f -> $outputPath")
         } catch (t: Throwable) {
             runCatching { tmp.delete() }
@@ -766,5 +772,43 @@ class ProxyEglTranscoder(
     companion object {
         private const val TAG = "KinetixProxyEglTranscoder"
         private const val FRAME_AWAIT_TIMEOUT_MS = 2_000L
+    }
+}
+
+/**
+ * Pure-Kotlin policy for a dequeued codec input buffer slot plus the atomic
+ * output replace used by proxy builds (TASK-034 §2.3). Kept free of android.*
+ * static initializers so it is testable on a plain JVM.
+ */
+object TranscoderInputSlotPolicy {
+    enum class SlotAction { QUEUE_SAMPLE, QUEUE_EOS, RECLAIM_EMPTY }
+
+    fun decideSlotAction(
+        hasBuffer: Boolean,
+        sampleSize: Int,
+    ): SlotAction =
+        when {
+            !hasBuffer -> SlotAction.RECLAIM_EMPTY
+            sampleSize < 0 -> SlotAction.QUEUE_EOS
+            else -> SlotAction.QUEUE_SAMPLE
+        }
+
+    /** Atomic replace with a non-atomic fallback; a failed move cleans up [tempFile] and keeps the target. */
+    fun atomicReplaceFile(
+        tempFile: File,
+        targetFile: File,
+    ) {
+        val src = tempFile.toPath()
+        val dst = targetFile.toPath()
+        try {
+            try {
+                Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (t: Throwable) {
+            runCatching { tempFile.delete() }
+            throw t
+        }
     }
 }
