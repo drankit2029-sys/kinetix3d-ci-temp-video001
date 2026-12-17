@@ -75,11 +75,13 @@ class WavStemWriter(
     ) {
         check(!finished && !cancelled) { "WavStemWriter already closed" }
         val out = raf ?: error("WavStemWriter not open")
-        val end = (offset + count).coerceAtMost(samples.size)
-        var i = offset.coerceAtLeast(0)
+        val safeOffset = offset.coerceIn(0, samples.size)
+        val safeCount = count.coerceIn(0, samples.size - safeOffset)
+        val end = safeOffset + safeCount
+        var i = safeOffset
         // Only whole frames are written; trailing partial frame is dropped.
         val frameAlignedEnd = i + ((end - i) / channels) * channels
-        while (i + channels <= frameAlignedEnd) {
+        while (i < frameAlignedEnd) {
             var c = 0
             while (c < channels) {
                 writePcmSample(out, samples[i + c])
@@ -98,10 +100,12 @@ class WavStemWriter(
         check(!finished && !cancelled) { "WavStemWriter already closed" }
         require(bitsPerSample == 16) { "writePcm16 requires bitsPerSample=16" }
         val out = raf ?: error("WavStemWriter not open")
-        val end = (offset + count).coerceAtMost(samples.size)
-        var i = offset.coerceAtLeast(0)
+        val safeOffset = offset.coerceIn(0, samples.size)
+        val safeCount = count.coerceIn(0, samples.size - safeOffset)
+        val end = safeOffset + safeCount
+        var i = safeOffset
         val frameAlignedEnd = i + ((end - i) / channels) * channels
-        while (i + channels <= frameAlignedEnd) {
+        while (i < frameAlignedEnd) {
             var c = 0
             while (c < channels) {
                 appendPcmShortLE(out, samples[i + c])

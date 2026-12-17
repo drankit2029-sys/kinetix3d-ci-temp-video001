@@ -4,7 +4,6 @@ import com.kinetix3d.model.PolygonShape
 import com.kinetix3d.model.PolygonVertex
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.min
 
 data class PolygonPoint(
     val x: Float,
@@ -26,13 +25,18 @@ object PolygonEvaluator {
         maxPoints: Int = 256,
         tolerance: Float = 0.002f,
     ): List<PolygonPoint> {
+        if (maxPoints <= 0) return emptyList()
         val verts = shape.vertices
         if (verts.isEmpty()) return emptyList()
+        if (maxPoints == 1) return listOf(PolygonPoint(verts[0].x, verts[0].y))
         if (verts.size == 1) return listOf(PolygonPoint(verts[0].x, verts[0].y))
-        val out = ArrayList<PolygonPoint>(min(maxPoints, verts.size * 4))
+        val safeTol = if (tolerance.isFinite() && tolerance >= 0f) tolerance else 0.002f
+        val initialCap = minOf(maxPoints.toLong(), verts.size.toLong() * 4L).toInt()
+        val out = ArrayList<PolygonPoint>(initialCap)
         val count = verts.size
         val last = if (shape.closed) count else count - 1
         for (i in 0 until last) {
+            if (out.size >= maxPoints) break
             val a = verts[i]
             val b = verts[(i + 1) % count]
             if (out.isEmpty()) out += PolygonPoint(a.x, a.y)
@@ -40,11 +44,11 @@ object PolygonEvaluator {
             val p1 = PolygonPoint(a.x + a.outX, a.y + a.outY)
             val p2 = PolygonPoint(b.x + b.inX, b.y + b.inY)
             val p3 = PolygonPoint(b.x, b.y)
-            val flat = isFlat(p0, p1, p2, p3, tolerance)
+            val flat = isFlat(p0, p1, p2, p3, safeTol)
             if (flat || out.size >= maxPoints - 1) {
                 out += p3
             } else {
-                subdivide(p0, p1, p2, p3, tolerance, out, maxPoints)
+                subdivide(p0, p1, p2, p3, safeTol, out, maxPoints)
                 if (out.isEmpty() || out.last() != p3) out += p3
             }
         }

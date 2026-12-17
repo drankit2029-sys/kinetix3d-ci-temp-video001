@@ -36,6 +36,28 @@ const val OFFLINE_BLOCK_FRAMES: Int = 2_048
 
 private const val AUDIO_DIAG_TAG = "KinetixAudioDiag"
 
+/** Sign-aware saturating add: never wraps past Long.MAX_VALUE / Long.MIN_VALUE. */
+private fun saturatingAdd(
+    a: Long,
+    b: Long,
+): Long =
+    try {
+        Math.addExact(a, b)
+    } catch (_: ArithmeticException) {
+        if (b >= 0L) Long.MAX_VALUE else Long.MIN_VALUE
+    }
+
+/** Sign-aware saturating subtract: never wraps past Long.MAX_VALUE / Long.MIN_VALUE. */
+private fun saturatingSub(
+    a: Long,
+    b: Long,
+): Long =
+    try {
+        Math.subtractExact(a, b)
+    } catch (_: ArithmeticException) {
+        if (b < 0L) Long.MAX_VALUE else Long.MIN_VALUE
+    }
+
 /** TASK-036 §2.1: input-buffer decision for the offline MediaCodec decode loop. */
 enum class OfflineMixerInputAction { RETRY_EMPTY_BUFFER, END_OF_STREAM, QUEUE_SAMPLE, QUEUE_EOS_ABORT }
 
@@ -77,6 +99,9 @@ object OfflineAudioResampler {
         sourceChannels: Int,
         outputSampleRate: Int = OUTPUT_SAMPLE_RATE,
     ): FloatArray {
+        require(sourceChannels > 0) { "sourceChannels must be > 0, got $sourceChannels" }
+        require(sourceSampleRate > 0) { "sourceSampleRate must be > 0, got $sourceSampleRate" }
+        require(outputSampleRate > 0) { "outputSampleRate must be > 0, got $outputSampleRate" }
         val channels = sourceChannels.coerceAtLeast(1)
         val srcRate = sourceSampleRate.coerceAtLeast(1)
         val dstRate = outputSampleRate.coerceAtLeast(1)
@@ -85,12 +110,16 @@ object OfflineAudioResampler {
         val srcFrames = input.size / channels
         if (srcFrames <= 0) return FloatArray(0)
 
-        val outFrames =
+        val outFramesLong =
             if (srcRate == dstRate) {
-                srcFrames
+                srcFrames.toLong()
             } else {
-                max(1, (srcFrames.toLong() * dstRate / srcRate).toInt())
+                max(1L, (srcFrames.toLong() * dstRate.toLong()) / srcRate.toLong())
             }
+        require(outFramesLong <= Int.MAX_VALUE / OUTPUT_CHANNELS) {
+            "Resampled frame count $outFramesLong exceeds Int.MAX_VALUE / $OUTPUT_CHANNELS"
+        }
+        val outFrames = outFramesLong.toInt()
 
         // Channel conversion is independent of rate.
         val stereo = toStereo(input, channels, srcFrames)
@@ -128,8 +157,12 @@ object OfflineAudioResampler {
         channels: Int,
         frames: Int,
     ): FloatArray {
+        require(channels > 0) { "channels must be > 0, got $channels" }
         val ch = channels.coerceAtLeast(1)
-        val frameCount = min(frames, input.size / ch)
+        val frameCount = min(frames.coerceAtLeast(0), input.size / ch)
+        require(frameCount <= Int.MAX_VALUE / OUTPUT_CHANNELS) {
+            "Stereo frame count $frameCount exceeds Int.MAX_VALUE / $OUTPUT_CHANNELS"
+        }
         val out = FloatArray(frameCount * OUTPUT_CHANNELS)
         for (frame in 0 until frameCount) {
             val base = frame * ch
@@ -388,7 +421,7 @@ object MultiClipAudioPlan {
         rangeUs: Long,
     ): List<AudioSegment> {
         val windowStart = startUs
-        val windowEnd = startUs + rangeUs.coerceAtLeast(0L)
+        val windowEnd = saturatingAdd(startUs, rangeUs.coerceAtLeast(0L))
         if (windowEnd <= windowStart) return emptyList()
 
         val segments = ArrayList<AudioSegment>()
@@ -399,7 +432,7 @@ object MultiClipAudioPlan {
             // Original-source resolution: reject proxy paths for audio.
             ProxyDecisionPolicy.assertNotProxyPath(clip.sourcePath, "audio")
 
-            val clipLenUs = clip.timelineOutUs - clip.timelineInUs
+            val clipLenUs = saturatingSub(clip.timelineOutUs, clip.timelineInUs)
             if (clipLenUs <= 0L) continue
 
             val overlapStart = max(clip.timelineInUs, windowStart)
@@ -410,19 +443,19 @@ object MultiClipAudioPlan {
                 if (clip.sourceOutUs > clip.sourceInUs) {
                     clip.sourceOutUs
                 } else {
-                    clip.sourceInUs + clipLenUs
+                    saturatingAdd(clip.sourceInUs, clipLenUs)
                 }
 
-            val offsetIn = overlapStart - clip.timelineInUs
-            val offsetOut = overlapEnd - clip.timelineInUs
+            val offsetIn = saturatingSub(overlapStart, clip.timelineInUs)
+            val offsetOut = saturatingSub(overlapEnd, clip.timelineInUs)
             val sourceStart: Long
             val sourceEnd: Long
             if (clip.reversed) {
-                sourceStart = (effectiveSourceOut - offsetOut).coerceAtLeast(clip.sourceInUs)
-                sourceEnd = (effectiveSourceOut - offsetIn).coerceAtMost(effectiveSourceOut)
+                sourceStart = saturatingSub(effectiveSourceOut, offsetOut).coerceAtLeast(clip.sourceInUs)
+                sourceEnd = saturatingSub(effectiveSourceOut, offsetIn).coerceAtMost(effectiveSourceOut)
             } else {
-                sourceStart = (clip.sourceInUs + offsetIn).coerceAtMost(effectiveSourceOut)
-                sourceEnd = (clip.sourceInUs + offsetOut).coerceAtMost(effectiveSourceOut)
+                sourceStart = saturatingAdd(clip.sourceInUs, offsetIn).coerceAtMost(effectiveSourceOut)
+                sourceEnd = saturatingAdd(clip.sourceInUs, offsetOut).coerceAtMost(effectiveSourceOut)
             }
 
             segments.add(
@@ -431,8 +464,8 @@ object MultiClipAudioPlan {
                     sourcePath = clip.sourcePath,
                     timelineStartUs = overlapStart,
                     timelineEndUs = overlapEnd,
-                    outputStartUs = overlapStart - windowStart,
-                    outputEndUs = overlapEnd - windowStart,
+                    outputStartUs = saturatingSub(overlapStart, windowStart),
+                    outputEndUs = saturatingSub(overlapEnd, windowStart),
                     sourceStartUs = sourceStart,
                     sourceEndUs = sourceEnd,
                     gain = clip.gain,

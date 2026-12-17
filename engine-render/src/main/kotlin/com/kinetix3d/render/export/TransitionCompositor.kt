@@ -67,12 +67,18 @@ fun resolveCompositeCall(params: TransitionFrameParams): TransitionCompositeCall
         }
     if (params.kind == TransitionKind.FLASH_BLOOM) {
         return TransitionCompositeCall(
-            params.progress >= 0.5f,
+            sanitize(params.progress) >= 0.5f,
             sanitize(params.flashBoost).coerceIn(0f, 1f),
             BlendModeMapper.MODE_ADD,
         )
     }
-    return TransitionCompositeCall(false, params.mixAlpha, params.blendShaderMode, transitionMode, transitionParam)
+    return TransitionCompositeCall(
+        false,
+        sanitize(params.mixAlpha).coerceIn(0f, 1f),
+        params.blendShaderMode,
+        transitionMode,
+        transitionParam,
+    )
 }
 
 /** Clamps a raw transition parameter before it reaches the shader uniforms. */
@@ -110,27 +116,37 @@ object TransitionPlanEvaluator {
         overlap: TransitionOverlap,
         outputUs: Long,
     ): TransitionFrameParams {
-        val fullOverlapStartUs = overlap.cutUs - (overlap.durationUs.toDouble() * overlap.alignment).toLong()
-        val absUs = overlap.timelineStartUs + (outputUs - overlap.outputStartUs)
+        val safeAlign = if (overlap.alignment.isFinite()) overlap.alignment.coerceIn(0f, 1f) else 0.5f
+        val safeDuration = overlap.durationUs.coerceAtLeast(1L)
+        val fullOverlapStartDouble = overlap.cutUs.toDouble() - safeDuration.toDouble() * safeAlign
+        val absUsDouble = overlap.timelineStartUs.toDouble() + (outputUs.toDouble() - overlap.outputStartUs.toDouble())
         val rawT =
-            ((absUs - fullOverlapStartUs).toDouble() / overlap.durationUs.coerceAtLeast(1L).toDouble())
+            ((absUsDouble - fullOverlapStartDouble) / safeDuration.toDouble())
                 .coerceIn(0.0, 1.0)
                 .toFloat()
+        val safeRawT = if (rawT.isFinite()) rawT.coerceIn(0f, 1f) else 0f
         val progress =
             if (overlap.progressCurve.keyframes.size >= 2) {
                 val minT = overlap.progressCurve.startTimeUs
                 val maxT = overlap.progressCurve.endTimeUs
-                val evalT = minT + (rawT * (maxT - minT)).toLong()
-                KeyframeEvaluator.evaluateFloat(overlap.progressCurve, evalT).coerceIn(0f, 1f)
+                val loT = minOf(minT, maxT)
+                val hiT = maxOf(minT, maxT)
+                val evalT =
+                    (minT.toDouble() + safeRawT.toDouble() * (maxT.toDouble() - minT.toDouble()))
+                        .toLong()
+                        .coerceIn(loT, hiT)
+                val rawProgress = KeyframeEvaluator.evaluateFloat(overlap.progressCurve, evalT)
+                if (rawProgress.isFinite()) rawProgress.coerceIn(0f, 1f) else safeRawT
             } else {
-                rawT
+                safeRawT
             }
         val kind = classify(overlap.nodeGraph)
-        val midPeak = sin(PI * progress).toFloat().coerceIn(0f, 1f)
+        val rawMidPeak = sin(PI * progress).toFloat()
+        val midPeak = if (rawMidPeak.isFinite()) rawMidPeak.coerceIn(0f, 1f) else 0f
         // EXP-03: mixAlpha must be monotonic 0 -> 1; midPeak alone reverts to
         // the outgoing clip at the end of peak-style transitions. midPeak stays
         // strictly for effectIntensity / flashBoost / splitOffset.
-        val p = progress.coerceIn(0f, 1f)
+        val p = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
         val smoothMix = p * p * (3f - 2f * p)
         val mixAlpha =
             when (kind) {
@@ -196,7 +212,7 @@ class TransitionCompositor(
             outputFramebuffer = targetFramebuffer,
             width = width,
             height = height,
-            opacity = call.opacity.coerceIn(0f, 1f),
+            opacity = sanitize(call.opacity).coerceIn(0f, 1f),
             overlayExternal = false,
             overlayMatrix = matrix,
             blendMode = call.blendMode,
@@ -209,7 +225,7 @@ class TransitionCompositor(
     fun release() = compositeKernel.release()
 
     private fun matrixFor(params: TransitionFrameParams): FloatArray? {
-        val intensity = params.effectIntensity.coerceIn(0f, 1f)
+        val intensity = sanitize(params.effectIntensity).coerceIn(0f, 1f)
         return when (params.kind) {
             TransitionKind.WHIP_PAN_BLUR -> uvTranslation(x = -0.25f * intensity, y = 0f)
             TransitionKind.ZOOM_SPIN -> uvScale(1f + 0.2f * intensity)
