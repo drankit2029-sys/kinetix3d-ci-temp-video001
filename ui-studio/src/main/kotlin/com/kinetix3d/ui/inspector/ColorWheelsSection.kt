@@ -78,6 +78,11 @@ internal object ColorWheelDefaults {
     val gain = ColorWheelSpec("gain", "Gain", default = ColorWheelRgb(1f, 1f, 1f), range = 1.2f)
 }
 
+private fun safeFinite(
+    v: Float,
+    fallback: Float,
+): Float = if (v.isFinite()) v else fallback
+
 /** Maps a normalized wheel puck position (0f..1f) to a balanced RGB offset. */
 internal fun colorWheelRgbFor(
     fx: Float,
@@ -85,14 +90,16 @@ internal fun colorWheelRgbFor(
     default: ColorWheelRgb,
     range: Float,
 ): ColorWheelRgb {
-    val safeRange = range.coerceAtLeast(0.01f)
-    val dx = (fx.coerceIn(0f, 1f) - 0.5f) * safeRange
-    val dy = (fy.coerceIn(0f, 1f) - 0.5f) * safeRange
+    val safeRange = safeFinite(range, 0.8f).coerceAtLeast(0.01f)
+    val safeFx = safeFinite(fx, 0.5f).coerceIn(0f, 1f)
+    val safeFy = safeFinite(fy, 0.5f).coerceIn(0f, 1f)
+    val dx = (safeFx - 0.5f) * safeRange
+    val dy = (safeFy - 0.5f) * safeRange
     return ColorWheelRgb(
-        r = (default.r + dx).coerceIn(0f, 2f),
-        g = (default.g - (dx + dy) * 0.5f).coerceIn(0f, 2f),
-        b = (default.b + dy).coerceIn(0f, 2f),
-        a = default.a,
+        r = (safeFinite(default.r, 0f) + dx).coerceIn(0f, 2f),
+        g = (safeFinite(default.g, 0f) - (dx + dy) * 0.5f).coerceIn(0f, 2f),
+        b = (safeFinite(default.b, 0f) + dy).coerceIn(0f, 2f),
+        a = safeFinite(default.a, 1f).coerceIn(0f, 1f),
     )
 }
 
@@ -102,9 +109,9 @@ internal fun colorWheelPuckFor(
     default: ColorWheelRgb,
     range: Float,
 ): Pair<Float, Float> {
-    val safeRange = range.coerceAtLeast(0.01f)
-    val fx = ((value.r - default.r) / safeRange + 0.5f).coerceIn(0f, 1f)
-    val fy = ((value.b - default.b) / safeRange + 0.5f).coerceIn(0f, 1f)
+    val safeRange = safeFinite(range, 0.8f).coerceAtLeast(0.01f)
+    val fx = ((safeFinite(value.r, 0.5f) - safeFinite(default.r, 0.5f)) / safeRange + 0.5f).coerceIn(0f, 1f)
+    val fy = ((safeFinite(value.b, 0.5f) - safeFinite(default.b, 0.5f)) / safeRange + 0.5f).coerceIn(0f, 1f)
     return fx to fy
 }
 
@@ -134,9 +141,21 @@ internal fun ColorWheelsSection(
     var wheelIndex by remember(nodeId) { mutableIntStateOf(initialWheelIndex.coerceIn(0, wheels.lastIndex)) }
     val safeIndex = wheelIndex.coerceIn(0, wheels.lastIndex)
     val wheel = wheels[safeIndex]
-    val defaults = wheel.default
-    val range = wheel.range.coerceAtLeast(0.01f)
-    val current = wheel.value
+    val defaults =
+        ColorWheelRgb(
+            safeFinite(wheel.default.r, 0f),
+            safeFinite(wheel.default.g, 0f),
+            safeFinite(wheel.default.b, 0f),
+            safeFinite(wheel.default.a, 1f).coerceIn(0f, 1f),
+        )
+    val range = safeFinite(wheel.range, 0.8f).coerceAtLeast(0.01f)
+    val current =
+        ColorWheelRgb(
+            safeFinite(wheel.value.r, defaults.r).coerceIn(0f, 2f),
+            safeFinite(wheel.value.g, defaults.g).coerceIn(0f, 2f),
+            safeFinite(wheel.value.b, defaults.b).coerceIn(0f, 2f),
+            safeFinite(wheel.value.a, defaults.a).coerceIn(0f, 1f),
+        )
     var dragFx by remember(nodeId, wheel.key) { mutableFloatStateOf(Float.NaN) }
     var dragFy by remember(nodeId, wheel.key) { mutableFloatStateOf(Float.NaN) }
     val dragging = !dragFx.isNaN() && !dragFy.isNaN()
@@ -307,6 +326,8 @@ private fun ColorWheelCanvas(
     onLockedAttempt: () -> Unit,
 ) {
     val colors = LocalKinetixColors.current
+    val safeFx = safeFinite(puckFx, 0.5f).coerceIn(0f, 1f)
+    val safeFy = safeFinite(puckFy, 0.5f).coerceIn(0f, 1f)
     val dragState by rememberUpdatedState(onDrag)
     val dragEndState by rememberUpdatedState(onDragEnd)
     val dragCancelState by rememberUpdatedState(onDragCancel)
@@ -319,10 +340,10 @@ private fun ColorWheelCanvas(
                 .semantics(mergeDescendants = true) {
                     contentDescription = "${wheelKey.replaceFirstChar { it.uppercase() }} color wheel"
                     stateDescription =
-                        if (!enabled) "Locked" else "X ${(puckFx * 100).toInt()}%, Y ${(puckFy * 100).toInt()}%"
+                        if (!enabled) "Locked" else "X ${(safeFx * 100).toInt()}%, Y ${(safeFy * 100).toInt()}%"
                     val nudge = { dx: Float, dy: Float ->
                         if (enabled) {
-                            dragState((puckFx + dx).coerceIn(0f, 1f), (puckFy + dy).coerceIn(0f, 1f))
+                            dragState((safeFx + dx).coerceIn(0f, 1f), (safeFy + dy).coerceIn(0f, 1f))
                             dragEndState()
                         } else {
                             lockedState()
@@ -406,7 +427,7 @@ private fun ColorWheelCanvas(
                 end = Offset(size.width, center.y),
                 strokeWidth = 1f,
             )
-            val puck = Offset(puckFx * size.width, puckFy * size.height)
+            val puck = Offset(safeFx * size.width, safeFy * size.height)
             drawCircle(color = colors.accentPrimary, radius = 3.5.dp.toPx(), center = puck)
             drawCircle(color = colors.onAccent, radius = 1.5.dp.toPx(), center = puck)
         }

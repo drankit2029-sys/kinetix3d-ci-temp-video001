@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
@@ -130,6 +131,7 @@ internal fun TimelineTransportBar(
                     if (muted) StudioIcons.VolumeOff else StudioIcons.VolumeUp,
                     if (muted) "Unmute timeline playback" else "Mute timeline playback",
                     active = muted,
+                    isToggle = true,
                     tint = if (muted) colors.semanticWarn else null,
                 ) { onMutedChange(!muted) }
                 if (onToggleRippleMode != null) {
@@ -145,11 +147,25 @@ internal fun TimelineTransportBar(
                 TransportIconButton(StudioIcons.MarkerFlag, "Add marker", onClick = onAddMarker)
                 if (onToggleSnap != null) {
                     val snapDesc = if (snapEnabled) "Magnetic snap on" else "Magnetic snap off"
-                    TransportIconButton(snapIcon, snapDesc, active = snapEnabled, onClick = onToggleSnap)
+                    TransportIconButton(
+                        snapIcon,
+                        snapDesc,
+                        active = snapEnabled,
+                        isToggle = true,
+                        onClickLabel = "Toggle magnetic snap",
+                        onClick = onToggleSnap,
+                    )
                 }
                 if (onToggleLoop != null) {
                     val loopDesc = if (loopEnabled) "Loop in/out on" else "Loop in/out off"
-                    TransportIconButton(loopIcon, loopDesc, active = loopEnabled, onClick = onToggleLoop)
+                    TransportIconButton(
+                        loopIcon,
+                        loopDesc,
+                        active = loopEnabled,
+                        isToggle = true,
+                        onClickLabel = "Toggle loop in/out",
+                        onClick = onToggleLoop,
+                    )
                 }
                 if (onAddTrack != null) TransportAddTrackMenu(onAddTrack = onAddTrack)
             }
@@ -173,7 +189,10 @@ private fun TransportPlayButton(isPlaying: Boolean, onPlayingChange: (Boolean) -
         modifier =
             Modifier.defaultMinSize(44.dp, 44.dp).size(44.dp).clip(CircleShape)
                 .background(if (isPlaying) colors.accentPrimary else colors.surfaceControl)
-                .clickable(role = Role.Button) { onPlayingChange(!isPlaying) },
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = if (isPlaying) "Pause playback" else "Start playback",
+                ) { onPlayingChange(!isPlaying) },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -192,6 +211,8 @@ private fun TransportIconButton(
     modifier: Modifier = Modifier,
     active: Boolean = false,
     tint: Color? = null,
+    isToggle: Boolean = false,
+    onClickLabel: String = description,
     onClick: () -> Unit,
 ) {
     val colors = LocalKinetixColors.current
@@ -199,7 +220,10 @@ private fun TransportIconButton(
         modifier =
             modifier.defaultMinSize(44.dp, 44.dp).clip(RoundedCornerShape(10.dp))
                 .background(if (active) colors.accentSoft else Color.Transparent)
-                .semantics { contentDescription = description }.clickable(role = Role.Button) { onClick() },
+                .semantics {
+                    contentDescription = description
+                    if (isToggle) selected = active
+                }.clickable(role = Role.Button, onClickLabel = onClickLabel) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         val iconTint = tint ?: if (active) colors.accentPrimary else colors.inkSecondary
@@ -214,8 +238,11 @@ private fun TransportTextToggle(label: String, active: Boolean, descriptionPrefi
         modifier =
             Modifier.defaultMinSize(44.dp, 44.dp).clip(RoundedCornerShape(10.dp))
                 .background(if (active) colors.accentSoft else Color.Transparent)
-                .semantics { contentDescription = "$descriptionPrefix ${if (active) "on" else "off"}" }
-                .clickable(role = Role.Button) { onClick() }
+                .semantics {
+                    contentDescription = "$descriptionPrefix ${if (active) "on" else "off"}"
+                    selected = active
+                }
+                .clickable(role = Role.Button, onClickLabel = "Toggle $descriptionPrefix") { onClick() }
                 .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -285,7 +312,7 @@ private fun TransportTimecodeBadge(
         modifier =
             Modifier.then(if (compact) Modifier.height(36.dp) else Modifier.defaultMinSize(minHeight = 44.dp))
                 .clip(RoundedCornerShape(6.dp)).background(colors.surfaceElevated)
-                .clickable(role = Role.Button) { showFrames = !showFrames }
+                .clickable(role = Role.Button, onClickLabel = "Toggle frames timecode") { showFrames = !showFrames }
                 .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 2.dp else 5.dp)
                 .semantics(mergeDescendants = true) {}.testTag("timeline_timecode_badge"),
         contentAlignment = Alignment.Center,
