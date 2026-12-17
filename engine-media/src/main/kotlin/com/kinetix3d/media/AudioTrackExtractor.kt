@@ -19,6 +19,7 @@ import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -55,6 +56,27 @@ object AudioSourceRoutingPolicy {
         val salt = UUID.randomUUID().toString().take(8)
         return "$safeClipId-$nowMs-$seq-$salt.wav"
     }
+}
+
+/** Bounded input-slot policy for the audio extractor (TASK-039 §3.1); pure Kotlin, no android.* init. */
+object AudioTrackExtractorInputPolicy {
+    const val MAX_NULL_INPUT_BUFFERS: Int = 64
+
+    enum class InputBufferAction { QUEUE_SAMPLE, QUEUE_EOS, RECLAIM_EMPTY, QUEUE_EOS_ABORT }
+
+    fun decideInputBufferAction(
+        hasBuffer: Boolean,
+        sampleSize: Int,
+        consecutiveNullBuffers: Int = 0,
+    ): InputBufferAction =
+        when {
+            !hasBuffer && consecutiveNullBuffers >= MAX_NULL_INPUT_BUFFERS -> InputBufferAction.QUEUE_EOS_ABORT
+            !hasBuffer -> InputBufferAction.RECLAIM_EMPTY
+            sampleSize < 0 -> InputBufferAction.QUEUE_EOS
+            else -> InputBufferAction.QUEUE_SAMPLE
+        }
+
+    fun sanitizePtsUs(rawPtsUs: Long): Long = rawPtsUs.coerceAtLeast(0L)
 }
 
 sealed interface ExtractAudioResult {
@@ -176,11 +198,14 @@ object AudioTrackExtractor {
                 // ---- 5. decoder loop ----
                 var writtenFrames = 0L
                 var inputDone = false
+                var inputAborted = false
+                var consecutiveNullInputBuffers = 0
                 var consecutiveTryAgain = 0
                 val startedWallMs = System.currentTimeMillis()
                 var pcmChunk = ByteArray(0)
                 val info = MediaCodec.BufferInfo()
-                loop@ while (true) {
+                val eosFlags = MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                loop@ while (!Thread.currentThread().isInterrupted) {
                     currentCoroutineContext().ensureActive()
                     if (System.currentTimeMillis() - startedWallMs > MAX_EXTRACT_WALL_MS) {
                         writer?.cancel()
@@ -193,18 +218,44 @@ object AudioTrackExtractor {
                         if (inIdx >= 0) {
                             val inBuf = decoder.getInputBuffer(inIdx)
                             val sampleSize = if (inBuf != null) extractor.readSampleData(inBuf, 0) else 0
-                            val ptsUs = extractor.sampleTime.coerceAtLeast(0L)
-                            val action = StreamingMixerInputPolicy.decideInputBufferAction(inBuf != null, sampleSize)
-                            if (action == StreamingMixerInputPolicy.InputBufferAction.RECLAIM_EMPTY) {
-                                decoder.queueInputBuffer(inIdx, 0, 0, 0L, 0)
-                            } else if (action == StreamingMixerInputPolicy.InputBufferAction.QUEUE_EOS) {
-                                decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            val nextNullCount = if (inBuf == null) consecutiveNullInputBuffers + 1 else 0
+                            val action =
+                                AudioTrackExtractorInputPolicy.decideInputBufferAction(
+                                    inBuf != null,
+                                    sampleSize,
+                                    nextNullCount,
+                                )
+                            consecutiveNullInputBuffers = nextNullCount
+                            val ptsUs = AudioTrackExtractorInputPolicy.sanitizePtsUs(extractor.sampleTime)
+                            if (action == AudioTrackExtractorInputPolicy.InputBufferAction.RECLAIM_EMPTY) {
+                                if (runCatching { decoder.queueInputBuffer(inIdx, 0, 0, ptsUs, 0) }.isFailure) {
+                                    inputDone = true
+                                    inputAborted = true
+                                    break@loop
+                                }
+                                delay(1L)
+                            } else if (action == AudioTrackExtractorInputPolicy.InputBufferAction.QUEUE_EOS_ABORT) {
+                                inputAborted = true
+                                runCatching { decoder.queueInputBuffer(inIdx, 0, 0, 0L, eosFlags) }
+                                inputDone = true
+                                break@loop
+                            } else if (action == AudioTrackExtractorInputPolicy.InputBufferAction.QUEUE_EOS) {
+                                if (runCatching { decoder.queueInputBuffer(inIdx, 0, 0, 0L, eosFlags) }.isFailure) {
+                                    inputAborted = true
+                                    inputDone = true
+                                    break@loop
+                                }
                                 inputDone = true
                             } else if (endUs != Long.MAX_VALUE && ptsUs > feedCutoffUs) {
-                                decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                runCatching { decoder.queueInputBuffer(inIdx, 0, 0, 0L, eosFlags) }
                                 inputDone = true
                             } else {
-                                decoder.queueInputBuffer(inIdx, 0, sampleSize, ptsUs, 0)
+                                val queued = runCatching { decoder.queueInputBuffer(inIdx, 0, sampleSize, ptsUs, 0) }
+                                if (queued.isFailure) {
+                                    inputDone = true
+                                    inputAborted = true
+                                    break@loop
+                                }
                                 extractor.advance()
                             }
                         }
@@ -343,6 +394,15 @@ object AudioTrackExtractor {
                             }
                         }
                     }
+                }
+
+                if (Thread.currentThread().isInterrupted) {
+                    writer?.cancel()
+                    throw CancellationException("Audio extraction interrupted")
+                }
+                if (inputAborted) {
+                    writer?.cancel()
+                    return@withContext ExtractAudioResult.Failure("Audio decoder input aborted before EOS")
                 }
 
                 // ---- 6. target path & output result ----

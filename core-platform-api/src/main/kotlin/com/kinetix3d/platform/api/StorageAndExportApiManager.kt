@@ -17,10 +17,14 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 
 interface StorageAndExportApiManager {
     suspend fun publishExportAtomically(
@@ -33,6 +37,28 @@ interface StorageAndExportApiManager {
         uri: Uri,
         tempFile: File,
     ): Boolean
+}
+
+/**
+ * Atomic OTG publish with coroutine cancellation propagation (TASK-039 §3.2):
+ * a cancelled export must surface [CancellationException], never `false`.
+ */
+object OtgPublishPolicy {
+    suspend fun writeAtomically(
+        openStream: () -> OutputStream?,
+        copyTo: (OutputStream) -> Unit,
+    ): Boolean =
+        try {
+            currentCoroutineContext().ensureActive()
+            openStream()?.use { stream ->
+                copyTo(stream)
+                true
+            } ?: false
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            false
+        }
 }
 
 class AndroidStorageAndExportApiManager(
@@ -63,15 +89,10 @@ class AndroidStorageAndExportApiManager(
         tempFile: File,
     ): Boolean =
         withContext(Dispatchers.IO) {
-            try {
-                val output = resolver.openOutputStream(uri, "wt") ?: return@withContext false
-                output.use { stream ->
-                    tempFile.inputStream().use { input -> input.copyTo(stream) }
-                }
-                true
-            } catch (error: Exception) {
-                false
-            }
+            OtgPublishPolicy.writeAtomically(
+                openStream = { resolver.openOutputStream(uri, "wt") },
+                copyTo = { stream -> tempFile.inputStream().use { input -> input.copyTo(stream) } },
+            )
         }
 
     private enum class ExportKind(
