@@ -31,7 +31,40 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+
+/** Atomic .kmat publication: unique temp file, fsync, then ATOMIC_MOVE onto the destination. */
+object MattePublishPolicy {
+    fun writeMatteAtomically(
+        destFile: File,
+        encoded: ByteArray,
+    ): String {
+        val dir = destFile.absoluteFile.parentFile ?: File(".")
+        dir.mkdirs()
+        val tmpFile = Files.createTempFile(dir.toPath(), "kinetix-${destFile.name}.", ".tmp").toFile()
+        try {
+            FileOutputStream(tmpFile).use { out ->
+                out.write(encoded)
+                out.flush()
+                out.fd.sync()
+            }
+            val source = tmpFile.toPath()
+            val destination = destFile.toPath()
+            try {
+                Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(source, destination, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            runCatching { if (tmpFile.exists()) tmpFile.delete() }
+        }
+        return destFile.absolutePath
+    }
+}
 
 /** Resolves the source media path for [clipId] (asset URI, else the active import path). */
 internal fun aiSourcePathForClip(
@@ -270,16 +303,8 @@ internal fun launchAutoCutoutJob(
                                 .take(8)
                         val safeClipId = targetClipId.replace(Regex("[^A-Za-z0-9_-]"), "_")
                         val dir = File(context.applicationContext.filesDir, "mattes")
-                        dir.mkdirs()
                         val destFile = File(dir, "${safeClipId}_$sha8.kmat")
-                        val tmpFile = File(dir, "${safeClipId}_$sha8.kmat.tmp")
-                        tmpFile.writeBytes(encoded)
-                        if (destFile.isFile) destFile.delete()
-                        if (!tmpFile.renameTo(destFile)) {
-                            tmpFile.copyTo(destFile, overwrite = true)
-                            tmpFile.delete()
-                        }
-                        destFile.absolutePath
+                        MattePublishPolicy.writeMatteAtomically(destFile, encoded)
                     }
                 withContext(Dispatchers.Main) {
                     if (holder.matteGenJob !== currentJob) return@withContext

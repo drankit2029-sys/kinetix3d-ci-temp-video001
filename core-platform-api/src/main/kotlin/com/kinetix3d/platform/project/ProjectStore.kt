@@ -213,17 +213,7 @@ class ProjectStore(
     ) {
         // Preserve corrupt bytes by renaming; never silently destroy `source`.
         // If a previous `<name>.kproj.corrupt` exists, keep it aside, not clobbered.
-        if (backup.exists()) {
-            val preserved = File(backup.absolutePath + "." + System.currentTimeMillis())
-            runCatching { Files.move(backup.toPath(), preserved.toPath(), StandardCopyOption.REPLACE_EXISTING) }
-        }
-        runCatching {
-            try {
-                Files.move(source.toPath(), backup.toPath())
-            } catch (_: Throwable) {
-                check(source.renameTo(backup)) { "Failed to rename corrupt project file" }
-            }
-        }
+        runCatching { ProjectStoreAtomicPolicy.renameCorruptAside(source, backup) }
     }
 
     private fun publish(
@@ -262,25 +252,55 @@ class ProjectStore(
 }
 
 /**
- * Non-atomic publish fallback: swap [target] aside to `.bak`, rename [source]
- * into place, and restore `.bak` when the rename fails so the previous snapshot
- * is never lost.
+ * Non-atomic publish fallback: delegates to
+ * [ProjectStoreAtomicPolicy.replaceWithBackup], which swaps [target] aside to
+ * `.bak`, moves [source] into place, and restores `.bak` on failure so the
+ * previous snapshot is never lost.
  */
 internal fun replaceWithBackup(
     source: File,
     target: File,
-) {
-    val backup = File(target.path + ".bak")
-    if (target.exists()) {
-        Files.move(target.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING)
-    }
-    if (!source.renameTo(target)) {
-        if (backup.exists()) {
-            runCatching { Files.move(backup.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+) = ProjectStoreAtomicPolicy.replaceWithBackup(source, target)
+
+/**
+ * Atomic publication helpers shared by [ProjectStore]: the destination is
+ * never deleted before a successful move, and a failed publish restores the
+ * previous snapshot instead of losing it. Pure JVM (no Android).
+ */
+object ProjectStoreAtomicPolicy {
+    fun replaceWithBackup(
+        source: File,
+        target: File,
+    ) {
+        val backup = File(target.path + ".bak")
+        var movedToBackup = false
+        try {
+            if (target.exists()) {
+                Files.move(target.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                movedToBackup = true
+            }
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (t: Throwable) {
+            // Only restore a backup this call actually created, so a stale
+            // .bak can never resurrect data over a target that did not exist.
+            if (movedToBackup && backup.exists()) {
+                runCatching { Files.move(backup.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+            }
+            throw IllegalStateException("Failed to publish ${target.name}", t)
         }
-        error("Failed to publish ${target.name}")
+        runCatching { backup.delete() }
     }
-    runCatching { backup.delete() }
+
+    fun renameCorruptAside(
+        source: File,
+        backup: File,
+    ) {
+        if (backup.exists()) {
+            val preserved = File(backup.absolutePath + "." + System.currentTimeMillis())
+            runCatching { Files.move(backup.toPath(), preserved.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+        }
+        Files.move(source.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
 }
 
 /** Best-effort parent-directory fsync so a completed rename survives power loss. */
