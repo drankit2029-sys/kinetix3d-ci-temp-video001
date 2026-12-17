@@ -6,6 +6,8 @@ import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sqrt
 
+private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
+
 /** Sidechain ducking role for a clip in a multi-track mix. */
 enum class AudioDuckingRole {
     /** Standard clip: neither triggers nor receives ducking. */
@@ -58,17 +60,22 @@ object AudioFadeMath {
         if (outUs > 0L && remaining < outUs) {
             gain = minOf(gain, shape(remaining.toFloat() / outUs.toFloat(), curve))
         }
-        return gain.coerceIn(0f, 1f)
+        return gain.finiteOr(1f).coerceIn(0f, 1f)
     }
 
     private fun shape(
         t: Float,
         curve: FadeCurveType,
     ): Float {
-        val x = t.coerceIn(0f, 1f)
+        val x = t.finiteOr(0f).coerceIn(0f, 1f)
         return when (curve) {
-            FadeCurveType.LINEAR -> x
-            FadeCurveType.RAISED_COSINE -> (0.5f * (1f - cos(PI * x.toDouble()).toFloat()))
+            FadeCurveType.LINEAR -> {
+                x
+            }
+
+            FadeCurveType.RAISED_COSINE -> {
+                (0.5f * (1f - cos(PI * x.toDouble()).toFloat())).finiteOr(0f).coerceIn(0f, 1f)
+            }
         }
     }
 
@@ -89,7 +96,10 @@ class AudioDuckingEnvelope(
     private val releaseSeconds: Float = 0.250f,
 ) {
     private val safeSampleRate: Int = sampleRate.coerceAtLeast(1)
-    private val targetDuckLinear: Float = AudioFadeMath.dbToLinear(duckGainDb.coerceIn(-36f, 0f))
+    private val safeThresholdLinear: Float = thresholdLinear.finiteOr(0.04f).coerceAtLeast(0f)
+    private val safeAttackSeconds: Float = attackSeconds.finiteOr(0.015f).coerceAtLeast(0.001f)
+    private val safeReleaseSeconds: Float = releaseSeconds.finiteOr(0.250f).coerceAtLeast(0.005f)
+    private val targetDuckLinear: Float = AudioFadeMath.dbToLinear(duckGainDb.finiteOr(-12f).coerceIn(-36f, 0f))
     private var currentGain: Float = 1f
 
     fun currentGain(): Float = currentGain
@@ -119,12 +129,12 @@ class AudioDuckingEnvelope(
             if (s.isFinite()) sumSq += (s * s).toDouble()
         }
         val rms = sqrt(sumSq / triggerCount.coerceAtLeast(1)).toFloat()
-        val target = if (rms >= thresholdLinear) targetDuckLinear else 1f
+        val target = if (rms >= safeThresholdLinear) targetDuckLinear else 1f
         val coeff =
             if (target < currentGain) {
-                exp(-1.0 / (attackSeconds.coerceAtLeast(0.001f) * safeSampleRate)).toFloat()
+                exp(-1.0 / (safeAttackSeconds * safeSampleRate)).toFloat()
             } else {
-                exp(-1.0 / (releaseSeconds.coerceAtLeast(0.005f) * safeSampleRate)).toFloat()
+                exp(-1.0 / (safeReleaseSeconds * safeSampleRate)).toFloat()
             }
 
         var g = currentGain
@@ -135,7 +145,7 @@ class AudioDuckingEnvelope(
                 duckedBlock[base + c] *= g
             }
         }
-        currentGain = g
-        return g
+        currentGain = g.finiteOr(1f).coerceIn(0f, 1f)
+        return currentGain
     }
 }
