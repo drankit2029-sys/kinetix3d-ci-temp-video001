@@ -131,17 +131,19 @@ object PtsIndexCodec {
     }
 
     /**
-     * Write [index] atomically to [file]: creates parent dirs, writes `<file>.tmp`,
-     * fsyncs, then moves ATOMIC_MOVE + REPLACE_EXISTING with renameTo fallback;
-     * `.tmp` is deleted in `finally` on error.
+     * Write [index] atomically to [file]: creates parent dirs, writes a unique
+     * temp file, fsyncs, then moves ATOMIC_MOVE + REPLACE_EXISTING (falling back
+     * only when atomic moves are unsupported); the temp file is deleted in
+     * `finally` on error.
      */
     fun writeAtomic(
         file: File,
         index: PtsIndex,
     ): File {
-        file.parentFile?.mkdirs()
+        val parentDir = file.absoluteFile.parentFile ?: File(".")
+        parentDir.mkdirs()
         val bytes = encode(index)
-        val tmp = File(file.path + ".tmp")
+        val tmp = Files.createTempFile(parentDir.toPath(), "kinetix-${file.name}.", ".tmp").toFile()
         try {
             FileOutputStream(tmp).use { out ->
                 out.write(bytes)
@@ -155,10 +157,8 @@ object PtsIndexCodec {
                     StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING,
                 )
-            } catch (e: AtomicMoveNotSupportedException) {
-                if (!tmp.renameTo(file)) throw IOException("Could not move ${tmp.path} to ${file.path}", e)
-            } catch (e: IOException) {
-                if (!tmp.renameTo(file)) throw IOException("Could not move ${tmp.path} to ${file.path}", e)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
         } finally {
             if (tmp.exists()) runCatching { tmp.delete() }

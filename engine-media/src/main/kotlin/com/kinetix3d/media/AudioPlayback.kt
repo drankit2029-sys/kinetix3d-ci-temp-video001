@@ -325,24 +325,53 @@ class AudioPlayback(
             mediaExtractor.seekTo(startPtsUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val info = MediaCodec.BufferInfo()
             var inputDone = false
-            while (running) {
+            var consecutiveNullInputBuffers = 0
+            val inputPolicy = AudioPlaybackInputPolicy
+            while (running && !Thread.currentThread().isInterrupted) {
                 if (!inputDone) {
                     val inputIndex = decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
                     if (inputIndex >= 0) {
                         val buffer = decoder.getInputBuffer(inputIndex)
-                        val size = if (buffer != null) mediaExtractor.readSampleData(buffer, 0) else -1
-                        if (size < 0) {
-                            decoder.queueInputBuffer(
-                                inputIndex,
-                                0,
-                                0,
-                                0L,
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                            )
-                            inputDone = true
+                        if (buffer == null) {
+                            consecutiveNullInputBuffers++
+                            when (inputPolicy.decideInputBufferAction(false, -1, consecutiveNullInputBuffers)) {
+                                AudioPlaybackInputAction.QUEUE_EOS_ABORT -> {
+                                    // BUFFER_FLAG_END_OF_STREAM is never dequeued below,
+                                    // so stop the loop ourselves if the queue fails.
+                                    val eos = runCatching { decoder.queueInputBuffer(inputIndex, 0, 0, 0L, EOS_FLAG) }
+                                    inputDone = true
+                                    Log.w(TAG, "null input buffer x$consecutiveNullInputBuffers; aborting to EOS")
+                                    if (eos.isFailure) break
+                                }
+
+                                else -> {
+                                    // Transient null buffer: never EOF. Queue an empty
+                                    // non-EOS buffer at the current PTS (clamped >= 0 so a
+                                    // -1 sampleTime cannot rewind the clock) and retry.
+                                    val ptsUs = mediaExtractor.sampleTime.coerceAtLeast(0L)
+                                    val queued = runCatching { decoder.queueInputBuffer(inputIndex, 0, 0, ptsUs, 0) }
+                                    if (queued.isFailure) break
+                                    if (runCatching { Thread.sleep(1L) }.isFailure) {
+                                        Thread.currentThread().interrupt()
+                                        inputDone = true
+                                        break
+                                    }
+                                }
+                            }
                         } else {
-                            decoder.queueInputBuffer(inputIndex, 0, size, mediaExtractor.sampleTime, 0)
-                            mediaExtractor.advance()
+                            consecutiveNullInputBuffers = 0
+                            val size = mediaExtractor.readSampleData(buffer, 0)
+                            when (inputPolicy.decideInputBufferAction(true, size)) {
+                                AudioPlaybackInputAction.END_OF_STREAM -> {
+                                    decoder.queueInputBuffer(inputIndex, 0, 0, 0L, EOS_FLAG)
+                                    inputDone = true
+                                }
+
+                                else -> {
+                                    decoder.queueInputBuffer(inputIndex, 0, size, mediaExtractor.sampleTime, 0)
+                                    mediaExtractor.advance()
+                                }
+                            }
                         }
                     }
                 }
@@ -450,9 +479,7 @@ class AudioPlayback(
             }
             hasAudioTrack = false
             running = false
-            runCatching {
-                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
-            }
+            runCatching { if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop() }
         } catch (throwable: Throwable) {
             Log.w(TAG, "audio playback failed for $sourcePath", throwable)
         } finally {
@@ -497,6 +524,7 @@ class AudioPlayback(
         private const val MIN_BUFFER_BYTES = 8192
         private const val DEQUEUE_TIMEOUT_US = 10_000L
         private const val JOIN_TIMEOUT_MS = 500L
+        private const val EOS_FLAG = MediaCodec.BUFFER_FLAG_END_OF_STREAM
     }
 }
 
@@ -845,5 +873,27 @@ class TimelineAudioPlayback(
 
     companion object {
         private const val TAG = "KinetixTimelineAudio"
+    }
+}
+
+/** Input-buffer decision for [AudioPlayback]'s decode loop. */
+enum class AudioPlaybackInputAction { RETRY_EMPTY_BUFFER, END_OF_STREAM, QUEUE_SAMPLE, QUEUE_EOS_ABORT }
+
+/** Null input buffers are transient: retry up to [MAX_NULL_INPUT_BUFFERS], then abort to EOS. */
+object AudioPlaybackInputPolicy {
+    const val MAX_NULL_INPUT_BUFFERS: Int = 64
+
+    fun decideInputBufferAction(
+        hasBuffer: Boolean,
+        sampleSize: Int,
+        consecutiveNullBuffers: Int = 0,
+    ): AudioPlaybackInputAction {
+        val retry = !hasBuffer && consecutiveNullBuffers < MAX_NULL_INPUT_BUFFERS
+        return when {
+            retry -> AudioPlaybackInputAction.RETRY_EMPTY_BUFFER
+            !hasBuffer -> AudioPlaybackInputAction.QUEUE_EOS_ABORT
+            sampleSize < 0 -> AudioPlaybackInputAction.END_OF_STREAM
+            else -> AudioPlaybackInputAction.QUEUE_SAMPLE
+        }
     }
 }

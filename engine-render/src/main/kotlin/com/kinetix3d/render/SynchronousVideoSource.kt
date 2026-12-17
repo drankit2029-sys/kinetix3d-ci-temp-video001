@@ -195,24 +195,48 @@ class SynchronousVideoSource(
             val info = MediaCodec.BufferInfo()
             val deadline = System.nanoTime() + SEEK_TIMEOUT_NANOS
             var outputPts = currentPtsUs
-            while (outputPts < targetUs && System.nanoTime() < deadline) {
+            var consecutiveNullInputBuffers = 0
+            val policy = SynchronousVideoInputPolicy
+            while (!outputDone && !Thread.currentThread().isInterrupted && outputPts < targetUs &&
+                System.nanoTime() < deadline
+            ) {
                 if (!inputDone) {
                     val inputIndex = decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
                     if (inputIndex >= 0) {
                         val buffer = decoder.getInputBuffer(inputIndex)
                         val sampleSize = if (buffer != null) mediaExtractor.readSampleData(buffer, 0) else -1
-                        if (sampleSize < 0) {
-                            decoder.queueInputBuffer(
-                                inputIndex,
-                                0,
-                                0,
-                                0L,
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                            )
-                            inputDone = true
-                        } else {
-                            decoder.queueInputBuffer(inputIndex, 0, sampleSize, mediaExtractor.sampleTime, 0)
-                            mediaExtractor.advance()
+                        if (buffer == null) consecutiveNullInputBuffers++ else consecutiveNullInputBuffers = 0
+                        when (policy.decideInputBufferAction(buffer != null, sampleSize, consecutiveNullInputBuffers)) {
+                            SynchronousVideoInputAction.QUEUE_EOS_ABORT -> {
+                                val queued = runCatching { decoder.queueInputBuffer(inputIndex, 0, 0, 0L, EOS_FLAG) }
+                                inputDone = true
+                                Log.w(TAG, "no input buffer after $consecutiveNullInputBuffers tries; aborting to EOS")
+                                if (queued.isFailure) break
+                            }
+
+                            SynchronousVideoInputAction.END_OF_STREAM -> {
+                                decoder.queueInputBuffer(inputIndex, 0, 0, 0L, EOS_FLAG)
+                                inputDone = true
+                            }
+
+                            SynchronousVideoInputAction.QUEUE_SAMPLE -> {
+                                decoder.queueInputBuffer(inputIndex, 0, sampleSize, mediaExtractor.sampleTime, 0)
+                                mediaExtractor.advance()
+                            }
+
+                            else -> {
+                                // Transient null buffer: never EOF. Queue an empty non-EOS
+                                // buffer at the current PTS (clamped >= 0 so a -1 sampleTime
+                                // cannot rewind the clock), then back off briefly.
+                                val ptsUs = mediaExtractor.sampleTime.coerceAtLeast(0L)
+                                val queued = runCatching { decoder.queueInputBuffer(inputIndex, 0, 0, ptsUs, 0) }
+                                if (queued.isFailure) break
+                                if (runCatching { Thread.sleep(1L) }.isFailure) {
+                                    Thread.currentThread().interrupt()
+                                    inputDone = true
+                                    break
+                                }
+                            }
                         }
                     }
                 }
@@ -241,9 +265,7 @@ class SynchronousVideoSource(
                         } else {
                             decoder.releaseOutputBuffer(outputIndex, false)
                         }
-                        if (hasData) {
-                            outputPts = info.presentationTimeUs
-                        }
+                        if (hasData) outputPts = info.presentationTimeUs
                         if (isEos) outputDone = true
                     }
 
@@ -426,6 +448,7 @@ class SynchronousVideoSource(
         private const val DEQUEUE_TIMEOUT_US = 10_000L
         private const val SEEK_TIMEOUT_NANOS = 2_000_000_000L
         private const val FRAME_AVAILABLE_TIMEOUT_MS = 250L
+        private const val EOS_FLAG = MediaCodec.BUFFER_FLAG_END_OF_STREAM
 
         // Dedicated callback thread for OnFrameAvailable (SurfaceTexture
         // listeners require a Looper-backed Handler).
@@ -454,4 +477,26 @@ object SynchronousVideoFramePolicy {
         isEndOfStream: Boolean,
         inputDone: Boolean = false,
     ): Boolean = hasData && (presentationTimeUs >= targetUs || isEndOfStream || inputDone)
+}
+
+/** Input-buffer decision for [SynchronousVideoSource]'s decode loop. */
+enum class SynchronousVideoInputAction { RETRY_EMPTY_BUFFER, END_OF_STREAM, QUEUE_SAMPLE, QUEUE_EOS_ABORT }
+
+/** Null input buffers are transient: retry up to [MAX_NULL_INPUT_BUFFERS], then abort to EOS. */
+object SynchronousVideoInputPolicy {
+    const val MAX_NULL_INPUT_BUFFERS: Int = 64
+
+    fun decideInputBufferAction(
+        hasBuffer: Boolean,
+        sampleSize: Int,
+        consecutiveNullBuffers: Int = 0,
+    ): SynchronousVideoInputAction {
+        val retry = !hasBuffer && consecutiveNullBuffers < MAX_NULL_INPUT_BUFFERS
+        return when {
+            retry -> SynchronousVideoInputAction.RETRY_EMPTY_BUFFER
+            !hasBuffer -> SynchronousVideoInputAction.QUEUE_EOS_ABORT
+            sampleSize < 0 -> SynchronousVideoInputAction.END_OF_STREAM
+            else -> SynchronousVideoInputAction.QUEUE_SAMPLE
+        }
+    }
 }
