@@ -230,7 +230,7 @@ class Text2DKernel(
                 scaleTarget = p.charScale,
                 trackingTarget = p.tracking,
             )
-        val fontSizePx = p.fontSizeSp
+        val fontSizePx = sanitizeFontSizePx(p.fontSizeSp)
         val face = typefaceFor(source)
         val paint =
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -241,7 +241,9 @@ class Text2DKernel(
             }
         val unitX = unitScaleX(width)
         val unitY = unitScaleY(height)
-        val padPx = ceil(source.strokeWidthPx + source.shadowBlurPx * 2f).toInt() + 4
+        val strokeWidthPx = sanitizeStrokeWidthPx(source.strokeWidthPx)
+        val shadowBlurPx = sanitizeShadowBlurPx(source.shadowBlurPx)
+        val padPx = ceil(strokeWidthPx + shadowBlurPx * 2f).toInt() + 4
         val maxLineWidthPx = width * 0.86f
 
         // ---- layout: split into wrapped lines of clusters ----
@@ -298,7 +300,7 @@ class Text2DKernel(
         // ---- passes 1..3: shadow, stroke, fill (painter's order) ----
         val shadowEnabled =
             source.shadowColor.a > 0f &&
-                (source.shadowBlurPx > 0f || source.shadowOffset.x != 0f || source.shadowOffset.y != 0f)
+                (shadowBlurPx > 0f || source.shadowOffset.x != 0f || source.shadowOffset.y != 0f)
         if (shadowEnabled) {
             val shadowPaint =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -307,8 +309,8 @@ class Text2DKernel(
                     typeface = face
                     letterSpacing = 0f
                     style = Paint.Style.FILL
-                    if (source.shadowBlurPx > 0f) {
-                        maskFilter = BlurMaskFilter(source.shadowBlurPx, BlurMaskFilter.Blur.NORMAL)
+                    if (shadowBlurPx > 0f) {
+                        maskFilter = BlurMaskFilter(shadowBlurPx, BlurMaskFilter.Blur.NORMAL)
                     }
                 }
             val (shadowOffsetX, shadowOffsetY) =
@@ -320,7 +322,7 @@ class Text2DKernel(
                 padPx = padPx,
                 offsetX = shadowOffsetX,
                 offsetY = shadowOffsetY,
-                keySuffix = ":${source.shadowBlurPx}",
+                keySuffix = ":$shadowBlurPx",
                 colorR = source.shadowColor.r,
                 colorG = source.shadowColor.g,
                 colorB = source.shadowColor.b,
@@ -334,7 +336,7 @@ class Text2DKernel(
                 unitY = unitY,
             )
         }
-        if (source.strokeWidthPx > 0f && source.strokeColor.a > 0f) {
+        if (strokeWidthPx > 0f && source.strokeColor.a > 0f) {
             val strokePaint =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.WHITE
@@ -342,7 +344,7 @@ class Text2DKernel(
                     typeface = face
                     letterSpacing = 0f
                     style = Paint.Style.STROKE
-                    strokeWidth = source.strokeWidthPx
+                    strokeWidth = strokeWidthPx
                     strokeJoin = Paint.Join.ROUND
                 }
             drawLayer(
@@ -352,7 +354,7 @@ class Text2DKernel(
                 padPx = padPx,
                 offsetX = 0f,
                 offsetY = 0f,
-                keySuffix = ":${source.strokeWidthPx}",
+                keySuffix = ":$strokeWidthPx",
                 colorR = source.strokeColor.r,
                 colorG = source.strokeColor.g,
                 colorB = source.strokeColor.b,
@@ -435,10 +437,12 @@ class Text2DKernel(
             val glyph =
                 atlas.get(key) ?: run {
                     val bmp = rasterizeCluster(g.clusterText, paint, padPx)
-                    val bytes = extractAlpha(bmp)
-                    val obtained = atlas.obtain(key, bmp.width, bmp.height, bytes)
-                    bmp.recycle()
-                    obtained
+                    try {
+                        val bytes = extractAlpha(bmp)
+                        atlas.obtain(key, bmp.width, bmp.height, bytes)
+                    } finally {
+                        bmp.recycle()
+                    }
                 } ?: continue
             val bucket = buckets.getOrPut(glyph.pageTextureId) { FloatVertexBuilder() }
             val scale = g.transform.scale
@@ -548,8 +552,8 @@ class Text2DKernel(
         paint: Paint,
         padPx: Int,
     ): Bitmap {
-        val w = maxOf(1, paint.measureText(cluster).toInt() + padPx * 2 + 4)
-        val h = maxOf(1, (paint.textSize * 1.4f).toInt() + padPx * 2 + 4)
+        val w = maxOf(1, paint.measureText(cluster).toInt() + padPx * 2 + 4).coerceIn(1, 4096)
+        val h = maxOf(1, (paint.textSize * 1.4f).toInt() + padPx * 2 + 4).coerceIn(1, 4096)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         shaper.rasterize(canvas, cluster, paint, x = padPx + 2f, y = padPx + paint.textSize + 2f, isRtl = false)
@@ -623,6 +627,15 @@ class Text2DKernel(
     }
 
     companion object {
+        /** Clamp a requested font size to a finite, renderable pixel range. */
+        fun sanitizeFontSizePx(raw: Float): Float = if (raw.isFinite()) raw.coerceIn(1f, 512f) else 48f
+
+        /** Clamp a requested stroke width; non-finite input disables the stroke. */
+        fun sanitizeStrokeWidthPx(raw: Float): Float = if (raw.isFinite()) raw.coerceIn(0f, 128f) else 0f
+
+        /** Clamp a requested shadow blur; non-finite input disables the blur. */
+        fun sanitizeShadowBlurPx(raw: Float): Float = if (raw.isFinite()) raw.coerceIn(0f, 64f) else 0f
+
         /**
          * Pixel -> NDC scale for a [height]-px viewport. Retained for
          * Text2DKernelParamTest compatibility; layout uses unitScaleY.

@@ -334,7 +334,7 @@ fun PhoneLandscapeSplitLayout(
                 .fillMaxSize()
                 .background(colors.canvas),
     ) {
-        topBarSlot(Modifier.fillMaxWidth().height(44.dp))
+        topBarSlot(Modifier.fillMaxWidth().height(48.dp))
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.dividerHairline))
         BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
             val totalW = maxWidth
@@ -347,7 +347,7 @@ fun PhoneLandscapeSplitLayout(
             val clamped = splitFractionState.floatValue.coerceIn(bounds.start, bounds.endInclusive)
             val leftW = netW * clamped
             val rightW = (netW - leftW).coerceAtLeast(0.dp)
-            val subBarHeight = 44.dp
+            val subBarHeight = 48.dp
             val sashHeight = (bodyHeight - subBarHeight - 1.dp).coerceAtLeast(0.dp)
             val currentOnChange by rememberUpdatedState(onSplitFractionChange)
             val currentOnReset by rememberUpdatedState(onResetSplitFraction)
@@ -521,7 +521,7 @@ private fun LandscapeRightSubBar(
                     Box(
                         modifier =
                             Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 44.dp)
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                 .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                                 .background(colors.surfaceControl)
                                 .semantics {
@@ -572,7 +572,7 @@ private fun LandscapeRightSubBar(
             Box(
                 modifier =
                     Modifier
-                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                         .clickable(role = Role.Button) { paneMenuExpanded = true },
                 contentAlignment = Alignment.Center,
@@ -647,7 +647,7 @@ private fun LandscapeSegmentPill(
     Box(
         modifier =
             Modifier
-                .defaultMinSize(minWidth = 48.dp, minHeight = 44.dp)
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .clip(shape)
                 .drawBehind {
                     drawRoundRect(
@@ -692,7 +692,7 @@ fun CompactPortraitShell(
         topBarSlot(
             Modifier
                 .fillMaxWidth()
-                .height(if (compactPortraitChrome) 44.dp else 48.dp),
+                .height(48.dp),
         )
         HDivider()
         previewSlot(

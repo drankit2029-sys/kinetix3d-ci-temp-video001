@@ -86,7 +86,9 @@ class GifExporter(
     ): GifEncodeResult {
         require(width > 0 && height > 0) { "frame size must be positive" }
         require(frames.isNotEmpty()) { "at least one frame is required" }
-        frames.forEach { require(it.size >= width * height) { "frame shorter than width*height" } }
+        frames.forEach { frame ->
+            require(frame.size.toLong() >= width.toLong() * height.toLong()) { "frame shorter than width*height" }
+        }
 
         val (w, h) = GifLimits.clampSize(width, height)
         val clampedFrames =
@@ -151,6 +153,7 @@ class GifExporter(
             if (isCancelled()) return 0
             val index = if (sampleCount == 1) 0 else s * (frameCount - 1) / (sampleCount - 1)
             val frame = frameProvider(index) ?: continue
+            require(frame.size.toLong() >= width.toLong() * height.toLong()) { "frame shorter than width*height" }
             val clamped = if (w == width && h == height) frame else downscale(frame, width, height, w, h)
             samples.add(
                 if (sampleW == w &&
@@ -213,6 +216,7 @@ class GifExporter(
         for (index in 0 until frameCount) {
             if (isCancelled()) break
             val src = frameProvider(index) ?: break
+            require(src.size.toLong() >= width.toLong() * height.toLong()) { "frame shorter than width*height" }
             val frame =
                 when {
                     w == width && h == height -> {
