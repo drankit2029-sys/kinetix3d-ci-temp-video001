@@ -76,15 +76,29 @@ internal class HardwareAudioEncoder(
         task.drainThread =
             task.coordinator.launchWorker("kinetix-audio-drain") {
                 val info = MediaCodec.BufferInfo()
+                var consecutiveTryAgain = 0
                 try {
-                    while (!task.isCancelled()) {
+                    while (!task.isCancelled() && !Thread.currentThread().isInterrupted) {
                         val index = encoder.dequeueOutputBuffer(info, EOS_TIMEOUT_US)
                         when {
                             index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                consecutiveTryAgain = 0
                                 muxController.onTrackFormatChanged(MuxTrackKind.AUDIO, encoder.outputFormat)
                             }
 
+                            index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                                // Once input is done a live encoder must eventually emit EOS;
+                                // a capped run of empty dequeues means it is wedged.
+                                if (task.inputDone) {
+                                    consecutiveTryAgain++
+                                    if (HardwareAudioEncoderPolicy.isTryAgainExceeded(consecutiveTryAgain)) {
+                                        throw IllegalStateException("Audio encoder dequeue try-again exceeded")
+                                    }
+                                }
+                            }
+
                             index >= 0 -> {
+                                consecutiveTryAgain = 0
                                 val buffer = encoder.getOutputBuffer(index)
                                 if (buffer != null) {
                                     if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info.size = 0
@@ -116,12 +130,13 @@ internal class HardwareAudioEncoder(
                     try {
                         var fedFrames = 0L
                         val plan = mixPlan
+                        val safeStartUs = HardwareAudioEncoderPolicy.sanitizeStartUs(startUs)
                         if (plan != null) {
                             // Shared StreamingMultiTrackMixer (preview-identical math, TASK-P0D §3.2).
                             audioMixer.mixToPcmConsumer(
                                 plan = plan,
-                                startUs = startUs.coerceAtLeast(0L),
-                                endUs = startUs.coerceAtLeast(0L) + rangeUs,
+                                startUs = safeStartUs,
+                                endUs = safeStartUs + rangeUs,
                                 onBlockPcm16 = { bytes, offset, length ->
                                     if (task.isCancelled() || isCancelled()) {
                                         throw CancellationException("Export cancelled")
@@ -131,7 +146,7 @@ internal class HardwareAudioEncoder(
                                 isCancelled = { task.isCancelled() || isCancelled() },
                             )
                         } else {
-                            audioMixer.mix(audioClips, startUs.coerceAtLeast(0L), rangeUs) { block ->
+                            audioMixer.mix(audioClips, safeStartUs, rangeUs) { block ->
                                 if (task.isCancelled() || isCancelled()) throw CancellationException("Export cancelled")
                                 fedFrames += feedAudioBlock(encoder, block, fedFrames, task)
                             }
@@ -148,6 +163,10 @@ internal class HardwareAudioEncoder(
                             task.setFailure(throwable)
                             muxController.markTrackUnavailable(MuxTrackKind.AUDIO)
                         }
+                    } finally {
+                        // Always unblock the drain thread: it only treats repeated
+                        // try-again as a wedge once input is known to be finished.
+                        task.inputDone = true
                     }
                 }
             } catch (t: Throwable) {
@@ -181,6 +200,9 @@ internal class HardwareAudioEncoder(
         @Volatile var thread: Thread? = null
 
         @Volatile var drainThread: Thread? = null
+
+        /** Set once input EOS is queued (or the feed worker exits): the drain may then give up. */
+        @Volatile var inputDone: Boolean = false
 
         @Volatile private var failure: Throwable? = null
 
@@ -228,10 +250,14 @@ internal class HardwareAudioEncoder(
         val bytesPerFrame = channels * 2
         var queued = 0
         var consecutiveEmptyReclaims = 0
+        var consecutiveTryAgain = 0
         while (queued < pcm.limit()) {
-            if (task.isCancelled()) throw CancellationException("Export cancelled")
+            if (task.isCancelled() || Thread.currentThread().isInterrupted) {
+                throw CancellationException("Export cancelled")
+            }
             val index = encoder.dequeueInputBuffer(INPUT_TIMEOUT_US)
             if (index >= 0) {
+                consecutiveTryAgain = 0
                 val input = encoder.getInputBuffer(index)
                 val action = MediaCodecInputSlotPolicy.decideSlotAction(hasBuffer = input != null, sampleSize = 0)
                 if (action == MediaCodecInputSlotPolicy.InputSlotAction.RECLAIM_EMPTY) {
@@ -252,7 +278,7 @@ internal class HardwareAudioEncoder(
                 val chunkPtsUs = AacPriming.inputPtsUs(fedFrames + chunkFramesOffset, audioSampleRate)
                 val chunk = (minOf(input.remaining(), pcm.limit() - queued) / bytesPerFrame) * bytesPerFrame
                 if (chunk <= 0) {
-                    encoder.queueInputBuffer(index, 0, 0, chunkPtsUs, 0)
+                    runCatching { encoder.queueInputBuffer(index, 0, 0, chunkPtsUs, 0) }
                     break
                 }
                 val slice =
@@ -261,8 +287,14 @@ internal class HardwareAudioEncoder(
                         limit(queued + chunk)
                     }
                 input.put(slice)
-                encoder.queueInputBuffer(index, 0, chunk, chunkPtsUs, 0)
+                runCatching { encoder.queueInputBuffer(index, 0, chunk, chunkPtsUs, 0) }
+                    .getOrElse { throw IllegalStateException("Audio encoder queue failed", it) }
                 queued += chunk
+            } else {
+                consecutiveTryAgain++
+                if (HardwareAudioEncoderPolicy.isTryAgainExceeded(consecutiveTryAgain)) {
+                    throw IllegalStateException("Audio encoder input buffer unavailable x$consecutiveTryAgain")
+                }
             }
         }
         return (queued / bytesPerFrame).toLong()
@@ -288,10 +320,7 @@ internal class HardwareAudioEncoder(
                         ByteBuffer.allocateDirect(needed).order(ByteOrder.nativeOrder())
                     }
                 buf.clear()
-                for (sample in block) {
-                    val clamped = sample.coerceIn(-1f, 1f)
-                    buf.putShort((clamped * 32767f).toInt().toShort())
-                }
+                for (sample in block) buf.putShort(HardwareAudioEncoderPolicy.sanitizePcmSampleToShort(sample))
                 buf.flip()
                 buf
             }
@@ -330,10 +359,15 @@ internal class HardwareAudioEncoder(
     private fun queueAudioEos(task: AudioEncodeTask) {
         val deadline = System.nanoTime() + EOS_DRAIN_TIMEOUT_MS * 1_000_000L
         while (System.nanoTime() < deadline) {
-            if (task.isCancelled() || isCancelled()) throw CancellationException("Export cancelled")
+            if (task.isCancelled() || isCancelled() || Thread.currentThread().isInterrupted) {
+                throw CancellationException("Export cancelled")
+            }
             val index = task.encoder.dequeueInputBuffer(INPUT_TIMEOUT_US)
             if (index >= 0) {
-                task.encoder.queueInputBuffer(index, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                runCatching {
+                    task.encoder.queueInputBuffer(index, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                }
+                task.inputDone = true
                 return
             }
         }
@@ -350,4 +384,22 @@ internal class HardwareAudioEncoder(
         const val AUDIO_MAX_INPUT_SIZE = 16_384
         const val EMPTY_RECLAIM_SPIN_CAP = 64
     }
+}
+
+/**
+ * Pure-Kotlin guards for the hardware AAC path: bounded dequeue retries and
+ * non-finite PCM/start sanitization. No android.*; JVM-testable.
+ */
+object HardwareAudioEncoderPolicy {
+    const val MAX_DEQUEUE_TRY_AGAIN: Int = 512
+
+    fun isTryAgainExceeded(
+        consecutiveTryAgain: Int,
+        maxTryAgain: Int = MAX_DEQUEUE_TRY_AGAIN,
+    ): Boolean = consecutiveTryAgain >= maxTryAgain
+
+    fun sanitizePcmSampleToShort(sample: Float): Short =
+        if (!sample.isFinite()) 0 else (sample.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+
+    fun sanitizeStartUs(rawStartUs: Long): Long = rawStartUs.coerceAtLeast(0L)
 }

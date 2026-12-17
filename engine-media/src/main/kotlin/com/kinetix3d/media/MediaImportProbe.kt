@@ -12,6 +12,7 @@ import android.net.Uri
 import com.kinetix3d.model.ColorRange
 import com.kinetix3d.model.ColorStandard
 import com.kinetix3d.model.ColorTransfer
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
@@ -187,14 +188,27 @@ object MediaImportProbe {
         context: Context,
         uri: Uri,
     ): String {
-        runCatching {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                val channel = FileInputStream(pfd.fileDescriptor).channel
-                val size = if (pfd.statSize >= 0) pfd.statSize else channel.size()
-                if (size < 0 || runCatching { channel.position(0L) }.isFailure) return@use null
-                fingerprintSeekable(channel, size)
+        val seekable =
+            try {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    FileInputStream(pfd.fileDescriptor).use { stream ->
+                        val channel = stream.channel
+                        val size = if (pfd.statSize >= 0) pfd.statSize else channel.size()
+                        if (size < 0 || runCatching { channel.position(0L) }.isFailure) {
+                            null
+                        } else {
+                            fingerprintSeekable(channel, size)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Error) {
+                throw e
+            } catch (e: Exception) {
+                null
             }
-        }.getOrNull()?.let { return it }
+        if (seekable != null) return seekable
         context.contentResolver.openInputStream(uri)?.use { input -> return fingerprintStream(input) }
             ?: throw IllegalArgumentException("Unable to open media URI: $uri")
     }
@@ -218,10 +232,11 @@ object MediaImportProbe {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun fingerprintStream(input: InputStream): String {
+    internal fun fingerprintStream(input: InputStream): String {
         val head = ByteArray(64 * 1024)
         var headLen = 0
-        var tail = ByteArray(0)
+        val tailBuf = ByteArray(64 * 1024)
+        var tailPos = 0
         var total = 0L
         val chunk = ByteArray(64 * 1024)
         while (true) {
@@ -230,14 +245,24 @@ object MediaImportProbe {
             val take = minOf(read, head.size - headLen)
             System.arraycopy(chunk, 0, head, headLen, take)
             headLen += take
-            val merged = tail + chunk.copyOf(read)
-            tail = merged.copyOfRange(maxOf(0, merged.size - 64 * 1024), merged.size)
+            for (i in 0 until read) {
+                tailBuf[tailPos] = chunk[i]
+                tailPos = (tailPos + 1) % tailBuf.size
+            }
             total += read
         }
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(ByteArray(8) { i -> (total ushr (56 - 8 * i)).toByte() })
         digest.update(head, 0, headLen)
-        if (total > headLen) digest.update(tail)
+        if (total > headLen) {
+            // Circular tail: tailPos is the write cursor, hence the oldest byte once the buffer wrapped.
+            if (tailPos == 0) {
+                digest.update(tailBuf)
+            } else {
+                digest.update(tailBuf, tailPos, tailBuf.size - tailPos)
+                digest.update(tailBuf, 0, tailPos)
+            }
+        }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 

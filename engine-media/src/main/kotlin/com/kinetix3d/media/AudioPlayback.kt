@@ -206,7 +206,7 @@ class AudioPlayback(
     }
 
     fun setVolume(volume: Float) {
-        runCatching { audioTrack?.setVolume(volume.coerceIn(0f, 1f)) }
+        runCatching { audioTrack?.setVolume(AudioPlaybackSanitizer.sanitizeUnitGain(volume)) }
     }
 
     /** Three-band EQ gains in dB; 0 dB is flat. */
@@ -215,9 +215,9 @@ class AudioPlayback(
         midDb: Float,
         highDb: Float,
     ) {
-        eqLowDb = lowDb.coerceIn(-12f, 12f)
-        eqMidDb = midDb.coerceIn(-12f, 12f)
-        eqHighDb = highDb.coerceIn(-12f, 12f)
+        eqLowDb = AudioPlaybackSanitizer.sanitizeEqDb(lowDb)
+        eqMidDb = AudioPlaybackSanitizer.sanitizeEqDb(midDb)
+        eqHighDb = AudioPlaybackSanitizer.sanitizeEqDb(highDb)
     }
 
     /** Source timestamp the current playback started from. */
@@ -368,8 +368,17 @@ class AudioPlayback(
                                 }
 
                                 else -> {
-                                    decoder.queueInputBuffer(inputIndex, 0, size, mediaExtractor.sampleTime, 0)
-                                    mediaExtractor.advance()
+                                    val queued =
+                                        runCatching {
+                                            decoder.queueInputBuffer(
+                                                inputIndex,
+                                                0,
+                                                size,
+                                                AudioPlaybackSanitizer.sanitizePtsUs(mediaExtractor.sampleTime),
+                                                0,
+                                            )
+                                        }
+                                    if (queued.isSuccess) mediaExtractor.advance()
                                 }
                             }
                         }
@@ -452,7 +461,7 @@ class AudioPlayback(
                             runCatching { KinetixAudioNative.applyGainAndLimit(dspSamples, 1f, 0.98f) }
                             val pcm = ByteBuffer.allocate(dspSamples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
                             dspSamples.forEach { sample ->
-                                pcm.putShort((sample.coerceIn(-1f, 1f) * 32767f).toInt().toShort())
+                                pcm.putShort(AudioPlaybackSanitizer.sanitizePcmSampleToShort(sample))
                             }
                             track.write(pcm.array(), 0, pcm.capacity(), AudioTrack.WRITE_BLOCKING)
                         }
@@ -787,7 +796,7 @@ class TimelineAudioPlayback(
             track.setVolume(if (globalMuted) 0f else userVolume)
             track.play()
             var wasPlaying = true
-            while (lifecycle.running) {
+            while (lifecycle.running && !Thread.currentThread().isInterrupted) {
                 if (!lifecycle.playing) {
                     wasPlaying = false
                     Thread.sleep(5L)
@@ -896,4 +905,29 @@ object AudioPlaybackInputPolicy {
             else -> AudioPlaybackInputAction.QUEUE_SAMPLE
         }
     }
+}
+
+/**
+ * Pure-Kotlin guards for [AudioPlayback]: non-finite gains/EQ/PCM samples must
+ * never reach AudioTrack or the native DSP chain. JVM-testable, no android.*.
+ */
+object AudioPlaybackSanitizer {
+    /** Clamps a gain to 0..1; a non-finite value falls back (itself sanitized) to 1f. */
+    fun sanitizeUnitGain(
+        value: Float,
+        fallback: Float = 1f,
+    ): Float {
+        val safeFallback = if (fallback.isFinite()) fallback.coerceIn(0f, 1f) else 1f
+        return if (value.isFinite()) value.coerceIn(0f, 1f) else safeFallback
+    }
+
+    /** Clamps an EQ band gain to +-12 dB; non-finite means flat (0 dB). */
+    fun sanitizeEqDb(value: Float): Float = if (value.isFinite()) value.coerceIn(-12f, 12f) else 0f
+
+    /** Float sample in -1..1 to PCM16; non-finite means silence. */
+    fun sanitizePcmSampleToShort(sample: Float): Short =
+        if (!sample.isFinite()) 0 else (sample.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+
+    /** MediaCodec timestamps are unsigned-ish: a -1 sample time must never rewind the clock. */
+    fun sanitizePtsUs(rawPtsUs: Long): Long = rawPtsUs.coerceAtLeast(0L)
 }

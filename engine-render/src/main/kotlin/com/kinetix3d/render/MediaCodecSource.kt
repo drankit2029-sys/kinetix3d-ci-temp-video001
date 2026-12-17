@@ -712,7 +712,13 @@ class MediaCodecSource(
         if (inputIndex < 0) return false
         val buffer = decoder.getInputBuffer(inputIndex)
         val sampleSize = if (buffer != null) extractor.readSampleData(buffer, 0) else 0
-        val action = MediaCodecInputSlotPolicy.decideSlotAction(hasBuffer = buffer != null, sampleSize = sampleSize)
+        if (buffer == null) state.consecutiveNullInputBuffers++ else state.consecutiveNullInputBuffers = 0
+        val action =
+            MediaCodecInputSlotPolicy.decideSlotAction(
+                hasBuffer = buffer != null,
+                sampleSize = sampleSize,
+                consecutiveNullBuffers = state.consecutiveNullInputBuffers,
+            )
         when (action) {
             MediaCodecInputSlotPolicy.InputSlotAction.RECLAIM_EMPTY -> {
                 // The slot was dequeued but has no buffer: hand it back empty instead
@@ -725,9 +731,17 @@ class MediaCodecSource(
                 state.inputDone = true
             }
 
+            MediaCodecInputSlotPolicy.InputSlotAction.QUEUE_EOS_ABORT -> {
+                // Too many consecutive null buffers: give up on input and let the
+                // output drain to EOS; a failed queue must not wedge the loop.
+                runCatching { decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM) }
+                state.inputDone = true
+            }
+
             MediaCodecInputSlotPolicy.InputSlotAction.QUEUE_SAMPLE -> {
-                decoder.queueInputBuffer(inputIndex, 0, sampleSize, extractor.sampleTime, 0)
-                extractor.advance()
+                val ptsUs = MediaCodecInputSlotPolicy.sanitizePtsUs(extractor.sampleTime)
+                val queued = runCatching { decoder.queueInputBuffer(inputIndex, 0, sampleSize, ptsUs, 0) }
+                if (queued.isSuccess) extractor.advance()
             }
         }
         return true
@@ -773,11 +787,13 @@ class MediaCodecSource(
         var inputDone: Boolean = false,
         var outputDone: Boolean = false,
         var currentPtsUs: Long = -1L,
+        var consecutiveNullInputBuffers: Int = 0,
     ) {
         fun reset() {
             inputDone = false
             outputDone = false
             currentPtsUs = -1L
+            consecutiveNullInputBuffers = 0
         }
     }
 
@@ -926,15 +942,21 @@ internal object DecoderFallbackPolicy {
  * a null buffer is a reclaim, never a premature end-of-stream.
  */
 object MediaCodecInputSlotPolicy {
-    enum class InputSlotAction { QUEUE_SAMPLE, QUEUE_EOS, RECLAIM_EMPTY }
+    const val MAX_NULL_INPUT_BUFFERS: Int = 64
+
+    enum class InputSlotAction { QUEUE_SAMPLE, QUEUE_EOS, QUEUE_EOS_ABORT, RECLAIM_EMPTY }
 
     fun decideSlotAction(
         hasBuffer: Boolean,
         sampleSize: Int,
+        consecutiveNullBuffers: Int = 0,
     ): InputSlotAction =
         when {
+            !hasBuffer && consecutiveNullBuffers >= MAX_NULL_INPUT_BUFFERS -> InputSlotAction.QUEUE_EOS_ABORT
             !hasBuffer -> InputSlotAction.RECLAIM_EMPTY
             sampleSize < 0 -> InputSlotAction.QUEUE_EOS
             else -> InputSlotAction.QUEUE_SAMPLE
         }
+
+    fun sanitizePtsUs(rawPtsUs: Long): Long = rawPtsUs.coerceAtLeast(0L)
 }
