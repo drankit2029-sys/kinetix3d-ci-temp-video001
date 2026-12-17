@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.UnitType
@@ -151,6 +152,7 @@ internal fun InspectorParamSlider(
     defaultValue: Float? = null,
     showReset: Boolean = false,
     showPrecisionInput: Boolean = false,
+    minTouchTarget: Dp = 44.dp,
     formatValue: (Float) -> String = { formatInspectorValue(it, isInt) },
     onCancel: () -> Unit = {},
     keyframeSlot: (@Composable () -> Unit)? = null,
@@ -203,7 +205,7 @@ internal fun InspectorParamSlider(
             PrecisionValuePill(
                 label = label,
                 valueText = displayText,
-                minTouchTarget = 44.dp,
+                minTouchTarget = minTouchTarget,
                 showLabel = false,
                 onTextInputOrModalActiveChange = liveActiveChange,
                 onCommit = { text ->
@@ -218,7 +220,7 @@ internal fun InspectorParamSlider(
                 icon = StudioIcons.Reset,
                 contentDescription = "Reset $label",
                 onClick = { liveReset() },
-                minTouchTarget = 44.dp,
+                minTouchTarget = minTouchTarget,
                 enabled = enabled && !dragging,
                 tint = colors.inkSecondary,
                 modifier = Modifier.testTag("inspector_reset_$tagKey"),
@@ -237,7 +239,7 @@ internal fun InspectorParamSlider(
                 icon = StudioIcons.KeyframeDiamond,
                 contentDescription = "Toggle keyframe for $label",
                 onClick = onToggleKeyframe,
-                minTouchTarget = 44.dp,
+                minTouchTarget = minTouchTarget,
                 enabled = enabled,
                 tint = tint,
             )
@@ -262,6 +264,7 @@ internal fun VecComponentSlider(
     isInt: Boolean = false,
     enabled: Boolean = true,
     defaultValue: Float? = null,
+    minTouchTarget: Dp = 44.dp,
     onPreview: (Float) -> Unit = {},
     onCommit: (Float) -> Unit = {},
     onReset: () -> Unit = {},
@@ -279,6 +282,7 @@ internal fun VecComponentSlider(
         isInt = isInt,
         enabled = enabled,
         defaultValue = defaultValue,
+        minTouchTarget = minTouchTarget,
         onPreview = onPreview,
         onCommit = onCommit,
         onReset = onReset,

@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.theme.LocalKinetixColors
@@ -120,6 +121,7 @@ internal fun ColorWheelsSection(
     nodeId: String,
     wheels: List<ColorWheelSpec>,
     modifier: Modifier = Modifier,
+    minTouchTarget: Dp = 44.dp,
     initialWheelIndex: Int = 1,
     isLocked: Boolean = false,
     onPreview: (wheelKey: String, value: ColorWheelRgb) -> Unit = { _, _ -> },
@@ -170,7 +172,7 @@ internal fun ColorWheelsSection(
                 dragFx = Float.NaN
                 dragFy = Float.NaN
             },
-            minTouchTarget = 44.dp,
+            minTouchTarget = minTouchTarget,
             modifier = Modifier.fillMaxWidth(),
         )
         ColorWheelCanvas(
@@ -221,6 +223,7 @@ internal fun ColorWheelsSection(
             enabled = !isLocked,
             defaultValue = defaults.g,
             showReset = true,
+            minTouchTarget = minTouchTarget,
             onPreview = { value ->
                 masterDragging = true
                 val delta = value - masterStart.second
