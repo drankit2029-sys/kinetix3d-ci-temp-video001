@@ -69,8 +69,22 @@ data class Particles3DPhysicsState(
 )
 
 /** Steady-state live particle estimate for [state]. */
-fun estimatedLiveParticles(state: Particles3DPhysicsState): Int =
-    (state.emitterRate * state.lifetimeSec).roundToInt().coerceAtLeast(0)
+fun estimatedLiveParticles(state: Particles3DPhysicsState): Int {
+    val rate = if (state.emitterRate.isFinite()) state.emitterRate.coerceAtLeast(0f) else 0f
+    val life = if (state.lifetimeSec.isFinite()) state.lifetimeSec.coerceAtLeast(0f) else 0f
+    val product = rate.toDouble() * life.toDouble()
+    return if (product.isFinite() && product <= Int.MAX_VALUE.toDouble()) {
+        product.roundToInt().coerceAtLeast(0)
+    } else {
+        0
+    }
+}
+
+/** Returns [value] when finite, otherwise the slider default [fallback]. */
+private fun finiteOrDefault(
+    value: Float,
+    fallback: Float,
+): Float = if (value.isFinite()) value else fallback
 
 /**
  * Obsidian particle & physics inspector. Self-contained state initialized from
@@ -127,6 +141,13 @@ fun Particles3DPhysicsPanel(
     val exportCap = particleExportCap(isTier3)
     val liveParticles = estimatedLiveParticles(state)
     val overPreviewCap = liveParticles > previewCap
+    // Non-finite slider fields fall back to their state defaults before formatting or
+    // reaching ProgressBarRangeInfo, so neither text nor semantics can carry NaN/Infinity.
+    val safeRate = finiteOrDefault(state.emitterRate, 120f)
+    val safeVelocity = finiteOrDefault(state.velocity, 1.5f)
+    val safeLifetime = finiteOrDefault(state.lifetimeSec, 2.5f)
+    val safeGravity = finiteOrDefault(state.gravity, -9.8f)
+    val safeTurbulence = finiteOrDefault(state.turbulence, 0.25f)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -183,8 +204,8 @@ fun Particles3DPhysicsPanel(
             }
             ParticleSliderRow(
                 label = "Rate",
-                valueText = "${state.emitterRate.roundToInt()}/s",
-                value = state.emitterRate,
+                valueText = "${safeRate.roundToInt()}/s",
+                value = safeRate,
                 valueRange = 10f..1_000f,
                 onValueChange = { update(state.copy(emitterRate = it)) },
                 onValueChangeFinished = onSliderFinished,
@@ -192,8 +213,8 @@ fun Particles3DPhysicsPanel(
             )
             ParticleSliderRow(
                 label = "Velocity",
-                valueText = String.format(java.util.Locale.US, "%.2f", state.velocity),
-                value = state.velocity,
+                valueText = String.format(java.util.Locale.US, "%.2f", safeVelocity),
+                value = safeVelocity,
                 valueRange = 0f..10f,
                 onValueChange = { update(state.copy(velocity = it)) },
                 onValueChangeFinished = onSliderFinished,
@@ -201,8 +222,8 @@ fun Particles3DPhysicsPanel(
             )
             ParticleSliderRow(
                 label = "Lifetime",
-                valueText = String.format(java.util.Locale.US, "%.1fs", state.lifetimeSec),
-                value = state.lifetimeSec,
+                valueText = String.format(java.util.Locale.US, "%.1fs", safeLifetime),
+                value = safeLifetime,
                 valueRange = 0.25f..10f,
                 onValueChange = { update(state.copy(lifetimeSec = it)) },
                 onValueChangeFinished = onSliderFinished,
@@ -214,8 +235,8 @@ fun Particles3DPhysicsPanel(
             ParticleSectionLabel("FORCES")
             ParticleSliderRow(
                 label = "Gravity",
-                valueText = String.format(java.util.Locale.US, "%.1f", state.gravity),
-                value = state.gravity,
+                valueText = String.format(java.util.Locale.US, "%.1f", safeGravity),
+                value = safeGravity,
                 valueRange = -20f..10f,
                 onValueChange = { update(state.copy(gravity = it)) },
                 onValueChangeFinished = onSliderFinished,
@@ -223,8 +244,8 @@ fun Particles3DPhysicsPanel(
             )
             ParticleSliderRow(
                 label = "Turbulence",
-                valueText = String.format(java.util.Locale.US, "%.2f", state.turbulence),
-                value = state.turbulence,
+                valueText = String.format(java.util.Locale.US, "%.2f", safeTurbulence),
+                value = safeTurbulence,
                 valueRange = 0f..2f,
                 onValueChange = { update(state.copy(turbulence = it)) },
                 onValueChangeFinished = onSliderFinished,
