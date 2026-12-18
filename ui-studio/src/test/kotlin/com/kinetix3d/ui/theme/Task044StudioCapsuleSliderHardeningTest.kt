@@ -14,8 +14,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-420dpi")
 class Task044StudioCapsuleSliderHardeningTest {
     @get:Rule
     val composeRule = createComposeRule()

@@ -8,7 +8,6 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.kinetix3d.ui.theme.KinetixTheme
@@ -17,8 +16,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-420dpi")
 class Task044LiveGlslEditorStateTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -32,7 +33,7 @@ class Task044LiveGlslEditorStateTest {
                     listOf(
                         GlslParamUi(
                             name = "gain",
-                            type = "float",
+                            glslType = "float",
                             min = 1f,
                             max = 0f,
                             defaultValue = listOf(Float.NaN),
@@ -52,6 +53,8 @@ class Task044LiveGlslEditorStateTest {
             KinetixTheme {
                 LiveGlslEditorSheet(
                     source = source,
+                    onSourceChange = {},
+                    onTextInputOrModalActiveChange = {},
                     onApply = {},
                     onDismiss = {},
                     onReset = {},
@@ -73,6 +76,8 @@ class Task044LiveGlslEditorStateTest {
             KinetixTheme {
                 LiveGlslEditorSheet(
                     source = src,
+                    onSourceChange = {},
+                    onTextInputOrModalActiveChange = {},
                     onApply = {},
                     onDismiss = {},
                     onReset = {},
@@ -99,6 +104,8 @@ class Task044LiveGlslEditorStateTest {
             KinetixTheme {
                 LiveGlslEditorSheet(
                     source = source,
+                    onSourceChange = {},
+                    onTextInputOrModalActiveChange = {},
                     onApply = {},
                     onDismiss = {},
                     onReset = {},
@@ -121,6 +128,8 @@ class Task044LiveGlslEditorStateTest {
             KinetixTheme {
                 LiveGlslEditorSheet(
                     source = source,
+                    onSourceChange = {},
+                    onTextInputOrModalActiveChange = {},
                     onApply = {},
                     onDismiss = {},
                     onReset = { reset = true },
@@ -129,7 +138,7 @@ class Task044LiveGlslEditorStateTest {
                 )
             }
         }
-        composeRule.onNodeWithText("Reset").performScrollTo().performClick()
+        composeRule.onNodeWithText("Reset").performClick()
         composeRule.waitForIdle()
         assertTrue(reset)
     }

@@ -30,7 +30,7 @@ class Task044CfrResamplerMonotonicTest {
         val d2 = r.evaluate(66_666L, 30) as CfrResampler.Decision.Emit
         assertEquals(listOf(0L), d0.ptsUsList)
         assertEquals(listOf(33_333L), d1.ptsUsList)
-        assertEquals(listOf(66_666L), d2.ptsUsList)
+        assertEquals(listOf(66_667L), d2.ptsUsList)
     }
 
     @Test

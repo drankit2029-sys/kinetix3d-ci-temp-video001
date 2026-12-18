@@ -91,7 +91,9 @@ class Task043InspectorParamControlsNaNTest {
                 .onNodeWithTag("inspector_slider_bounds")
                 .fetchSemanticsNode()
                 .config[SemanticsProperties.ProgressBarRangeInfo]
-        assertEquals(0f..0f, info.range)
+        // TASK-044 B003-07: a degenerate range is widened to nextUp so ProgressBarRangeInfo never
+        // receives an empty range (see RESULT-WAVE-044.md).
+        assertEquals(0f..Math.nextUp(0f), info.range)
         composeRule.onNodeWithTag("inspector_reset_bounds").assertDoesNotExist()
     }
 }

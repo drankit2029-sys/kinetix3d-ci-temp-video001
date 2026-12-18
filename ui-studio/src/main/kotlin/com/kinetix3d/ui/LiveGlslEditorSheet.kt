@@ -425,7 +425,7 @@ fun LiveGlslEditorSheet(
                             val hi =
                                 when {
                                     maxBound > lo -> maxBound
-                                    lo < Float.MAX_VALUE -> kotlin.math.nextUp(lo)
+                                    lo < Float.MAX_VALUE -> java.lang.Math.nextUp(lo)
                                     else -> lo
                                 }
                             val rawVal = values.getOrElse(ci) { lo }

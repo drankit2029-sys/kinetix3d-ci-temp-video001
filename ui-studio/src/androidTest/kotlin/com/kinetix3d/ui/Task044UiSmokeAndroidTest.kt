@@ -13,9 +13,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kinetix3d.ui.theme.KinetixTheme
@@ -125,6 +127,8 @@ class Task044UiSmokeAndroidTest {
             KinetixTheme {
                 LiveGlslEditorSheet(
                     source = source,
+                    onSourceChange = {},
+                    onTextInputOrModalActiveChange = {},
                     onApply = {},
                     onDismiss = {},
                     onReset = {},
@@ -137,7 +141,7 @@ class Task044UiSmokeAndroidTest {
                                     listOf(
                                         GlslParamUi(
                                             name = "gain",
-                                            type = "float",
+                                            glslType = "float",
                                             min = 1f,
                                             max = 0f,
                                             defaultValue = listOf(Float.NaN),
@@ -169,6 +173,10 @@ class Task044UiSmokeAndroidTest {
         restoration.setContent {
             KinetixTheme {
                 OperatorDeepSearchSheet(
+                    searchIndex =
+                        com.kinetix3d.model.OperatorSearchIndex(
+                            com.kinetix3d.model.KinetixPluginRegistry.default,
+                        ),
                     onInsertOperator = { _, _ -> },
                     onDismiss = {},
                     onTextInputOrModalActiveChange = {},
@@ -176,14 +184,14 @@ class Task044UiSmokeAndroidTest {
                 )
             }
         }
-        composeRule.onNodeWithText("Search operators...").performClick()
-        composeRule.onNodeWithText("Search operators...").performTextInput("blur")
-        composeRule.onNodeWithText("Shader").performClick()
+        composeRule.onNodeWithContentDescription("Operator search field").performClick()
+        composeRule.onNodeWithContentDescription("Operator search field").performTextInput("blur")
+        composeRule.onNodeWithText("Filter").performClick()
         composeRule.waitForIdle()
         restoration.emulateSavedInstanceStateRestore()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("blur").assertExists()
-        composeRule.onNodeWithText("Shader").assertExists()
+        composeRule.onNodeWithText("Filter").assertExists()
         verifiedChecks += "operator_deep_search_preserves_query_and_category"
     }
 

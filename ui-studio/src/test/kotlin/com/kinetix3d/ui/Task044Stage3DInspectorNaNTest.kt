@@ -7,14 +7,15 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import com.kinetix3d.ui.theme.KinetixTheme
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-420dpi")
 class Task044Stage3DInspectorNaNTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -48,10 +49,10 @@ class Task044Stage3DInspectorNaNTest {
                 Stage3DInspectorPanel(initial = bad, onStateChange = {}, onStateCommit = {})
             }
         }
-        composeRule.onNodeWithText("CAMERA").performScrollTo().performClick()
-        composeRule.onNodeWithText("45°").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("PBR LIGHT RIG").performScrollTo().performClick()
-        composeRule.onNodeWithText("100%").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("CAMERA").performClick()
+        composeRule.onNodeWithText("45°").assertIsDisplayed()
+        composeRule.onNodeWithText("PBR LIGHT RIG").performClick()
+        composeRule.onNodeWithText("100%").assertIsDisplayed()
     }
 
     @Test
@@ -75,10 +76,10 @@ class Task044Stage3DInspectorNaNTest {
                 Stage3DInspectorPanel(initial = initial, onStateChange = {}, onStateCommit = {})
             }
         }
-        composeRule.onNodeWithText("CAMERA").performScrollTo().performClick()
-        composeRule.onNodeWithText("45°").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("CAMERA").performClick()
+        composeRule.onNodeWithText("45°").assertIsDisplayed()
         initial = Stage3DInspectorState(fovDeg = 60f)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("60°").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("60°").assertIsDisplayed()
     }
 }

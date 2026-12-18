@@ -72,7 +72,7 @@ class Task044HardwareSmokeAndroidTest {
 
     @Test
     fun streamingBeatAccumulatorNanSensitivitySafe() {
-        val acc = StreamingBeatAccumulator(sampleRate = 48_000, hopSize = 512)
+        val acc = StreamingBeatAccumulator(sampleRate = 48_000)
         val scratch = FloatArray(2)
         for (p in 0 until 8) {
             for (i in 0 until 2_000) {

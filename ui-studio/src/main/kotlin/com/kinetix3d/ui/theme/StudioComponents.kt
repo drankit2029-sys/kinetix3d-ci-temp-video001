@@ -248,9 +248,9 @@ internal fun sanitizeSliderRange(valueRange: ClosedFloatingPointRange<Float>): C
     return if (hi > lo) {
         lo..hi
     } else if (lo < Float.MAX_VALUE) {
-        lo..kotlin.math.nextUp(lo)
+        lo..java.lang.Math.nextUp(lo)
     } else {
-        kotlin.math.nextDown(lo)..lo
+        java.lang.Math.nextDown(lo)..lo
     }
 }
 

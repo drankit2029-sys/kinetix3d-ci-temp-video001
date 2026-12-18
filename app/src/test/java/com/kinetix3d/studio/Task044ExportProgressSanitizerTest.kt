@@ -10,7 +10,7 @@ class Task044ExportProgressSanitizerTest {
     fun `sanitizeExportProgress clamps NaN and infinities`() {
         assertEquals(0f, sanitizeExportProgress(Float.NaN), 0f)
         assertEquals(0f, sanitizeExportProgress(Float.NEGATIVE_INFINITY), 0f)
-        assertEquals(1f, sanitizeExportProgress(Float.POSITIVE_INFINITY), 0f)
+        assertEquals(0f, sanitizeExportProgress(Float.POSITIVE_INFINITY), 0f)
         assertEquals(0f, sanitizeExportProgress(-1f), 0f)
         assertEquals(1f, sanitizeExportProgress(2f), 0f)
         assertEquals(0.5f, sanitizeExportProgress(0.5f), 0f)

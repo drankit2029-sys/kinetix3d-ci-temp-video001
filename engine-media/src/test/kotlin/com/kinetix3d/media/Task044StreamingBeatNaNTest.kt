@@ -27,20 +27,20 @@ class Task044StreamingBeatNaNTest {
 
     @Test
     fun `streaming beat accumulator detects beats when sensitivity is NaN`() {
-        val acc = StreamingBeatAccumulator(sampleRate = 48_000, hopSize = 512)
+        val acc = StreamingBeatAccumulator(sampleRate = 48_000)
         feedPulsedSignal(acc, pulses = 8, gapSamples = 12_000)
         val result = acc.finish(sensitivity = Float.NaN, minSpacingMs = 150)
         assertTrue("expected beats with NaN sensitivity", result.beatPtsUs.isNotEmpty())
         assertTrue(result.bpm.isFinite())
-        assertTrue(result.envelope.rms.isNotEmpty())
+        assertTrue(result.envelope.values.isNotEmpty())
     }
 
     @Test
     fun `streaming beat accumulator clamps infinite sensitivity safely`() {
-        val accPos = StreamingBeatAccumulator(sampleRate = 48_000, hopSize = 512)
+        val accPos = StreamingBeatAccumulator(sampleRate = 48_000)
         feedPulsedSignal(accPos, pulses = 8, gapSamples = 12_000)
         val pos = accPos.finish(sensitivity = Float.POSITIVE_INFINITY, minSpacingMs = 150)
-        val accNeg = StreamingBeatAccumulator(sampleRate = 48_000, hopSize = 512)
+        val accNeg = StreamingBeatAccumulator(sampleRate = 48_000)
         feedPulsedSignal(accNeg, pulses = 8, gapSamples = 12_000)
         val neg = accNeg.finish(sensitivity = Float.NEGATIVE_INFINITY, minSpacingMs = 150)
         assertTrue(pos.beatPtsUs.isNotEmpty())
@@ -50,13 +50,13 @@ class Task044StreamingBeatNaNTest {
 
     @Test
     fun `finite bpm and envelopes remain valid for normal signal`() {
-        val acc = StreamingBeatAccumulator(sampleRate = 48_000, hopSize = 512)
+        val acc = StreamingBeatAccumulator(sampleRate = 48_000)
         feedPulsedSignal(acc, pulses = 10, gapSamples = 12_000)
         val result = acc.finish(sensitivity = 0.5f, minSpacingMs = 150)
         assertTrue(result.beatPtsUs.isNotEmpty())
         assertTrue(result.bpm > 0f)
-        assertEquals(result.envelope.rms.size, result.threeBand.bass.rms.size)
-        assertTrue(result.envelope.rms.all { it.isFinite() && it >= 0f })
+        assertEquals(result.envelope.values.size, result.threeBand.bass.values.size)
+        assertTrue(result.envelope.values.all { it.isFinite() && it >= 0f })
     }
 
     private fun feedPulsedSignal(
