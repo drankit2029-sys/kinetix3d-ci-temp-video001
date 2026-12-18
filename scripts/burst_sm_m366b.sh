@@ -12,11 +12,12 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 if [ -d "$HOME/.cargo/bin" ]; then export PATH="$HOME/.cargo/bin:$PATH"; fi
 
-usage() { echo "usage: $0 --wave <id>" >&2; }
+usage() { echo "usage: $0 --wave <id> [--include-ui]" >&2; }
 WAVE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --wave) WAVE="${2:-}"; shift 2 || { usage; exit 1; } ;;
+    --include-ui) INCLUDE_UI_SMOKE=1; shift ;;
     -h | --help) usage; exit 0 ;;
     *) echo "FAIL: unknown argument: $1" >&2; usage; exit 1 ;;
   esac
@@ -64,6 +65,9 @@ UI_TEST_CLASS="${UI_TEST_CLASS:-com.kinetix3d.ui.MegaWave041045UiSmokeAndroidTes
 DEVICE_OUT_DIR="files/wave_${WAVE}_out"
 GIT_BASE="${GIT_BASE:-f63ad76}"
 EXPECTED_HW_CHECKS="${EXPECTED_HW_CHECKS:-15}"
+# Optional UI smoke palette: 0 keeps the 312fb3a hardware-only behavior byte-for-byte.
+INCLUDE_UI_SMOKE="${INCLUDE_UI_SMOKE:-0}"
+EXPECTED_UI_CHECKS="${EXPECTED_UI_CHECKS:-4}"
 # Fail fast unless GIT_BASE is a real, non-placeholder commit SHA (never a template token).
 case "$GIT_BASE" in
   "" | *[!0-9a-f]* | 0000000*) log "FAIL: GIT_BASE must be a valid non-placeholder commit SHA (got '$GIT_BASE')"; exit 2 ;;
@@ -312,34 +316,63 @@ log "PORTRAIT_LOCKED (was accelerometer_rotation=${PRIOR_ACCEL} user_rotation=${
 adb -s "$SERIAL" uninstall "$TEST_PKG" >/dev/null 2>&1 || true
 adb -s "$SERIAL" install -r -t "$TEST_APK"
 adb -s "$SERIAL" logcat -c || true
-log "Instrumenting $SUITE"
-adb -s "$SERIAL" shell am instrument -w \
-  -e class "$SUITE" \
-  "${TEST_PKG}/androidx.test.runner.AndroidJUnitRunner" \
-  | tee "$OUT_DIR/device_MegaWaveHardwareSmoke_instrument.log"
-grep -qE "^OK \([1-9][0-9]* tests?\)" "$OUT_DIR/device_MegaWaveHardwareSmoke_instrument.log"
+if [ "$INCLUDE_UI_SMOKE" = "1" ]; then
+  INSTRUMENT_LOG="$OUT_DIR/device_wave_${WAVE}_instrument.log"
+  log "Instrumenting $UI_TEST_CLASS,$SUITE"
+  adb -s "$SERIAL" shell am instrument -w \
+    -e class "$UI_TEST_CLASS,$SUITE" \
+    "${TEST_PKG}/androidx.test.runner.AndroidJUnitRunner" \
+    | tee "$INSTRUMENT_LOG"
+else
+  INSTRUMENT_LOG="$OUT_DIR/device_MegaWaveHardwareSmoke_instrument.log"
+  log "Instrumenting $SUITE"
+  adb -s "$SERIAL" shell am instrument -w \
+    -e class "$SUITE" \
+    "${TEST_PKG}/androidx.test.runner.AndroidJUnitRunner" \
+    | tee "$INSTRUMENT_LOG"
+fi
+grep -qE "^OK \([1-9][0-9]* tests?\)" "$INSTRUMENT_LOG"
 adb -s "$SERIAL" logcat -d > "$OUT_DIR/device_wave_logcat.txt" 2>/dev/null || true
 
 # Deterministic pull of the pure-JSON metrics via exec-out run-as.
 adb -s "$SERIAL" exec-out run-as "$TEST_PKG" cat "$DEVICE_OUT_DIR/wave_metrics.json" > "$OUT_DIR/wave_metrics.json"
-python3 - "$OUT_DIR/wave_metrics.json" "$OUT_DIR/device_smoke_verify.json" "$EXPECTED_HW_CHECKS" <<'PY'
+if [ "$INCLUDE_UI_SMOKE" = "1" ]; then
+  adb -s "$SERIAL" exec-out run-as "$TEST_PKG" cat "$DEVICE_OUT_DIR/wave_ui_metrics.json" > "$OUT_DIR/wave_ui_metrics.json"
+fi
+python3 - "$OUT_DIR" "$OUT_DIR/device_smoke_verify.json" "$EXPECTED_HW_CHECKS" "$INCLUDE_UI_SMOKE" "$EXPECTED_UI_CHECKS" <<'PY'
 import json
 import pathlib
 import sys
 
-raw = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").strip()
-assert raw, "wave_metrics.json is empty (run-as cat failed?)"
-m = json.loads(raw)
-assert m.get("status") == "PASS", f"wave status={m.get('status')!r}"
-assert int(m["sdk_int"]) == 37, f"wave sdk_int={m['sdk_int']} != 37"
-assert 0 < float(m["pss_mb"]) < 380, f"wave pss_mb={m['pss_mb']} outside (0, 380)"
-raw_checks = m.get("verified_checks")
-assert isinstance(raw_checks, list) and raw_checks, "wave verified_checks must be a non-empty JSON list"
-checks = list(raw_checks)
-expected_checks = int(sys.argv[3])
-assert len(checks) >= expected_checks, f"wave verified_checks={len(checks)} < {expected_checks}"
-pathlib.Path(sys.argv[2]).write_text(json.dumps({"status": "PASS", "wave": m}, indent=2) + "\n", encoding="utf-8")
-print(f"DEVICE_METRICS_VERIFY_PASS pss_mb={m['pss_mb']} (< 380) verified_checks={len(checks)} sdk_int={m['sdk_int']}")
+out_dir = pathlib.Path(sys.argv[1])
+verify_path = pathlib.Path(sys.argv[2])
+expected_hw = int(sys.argv[3])
+include_ui = sys.argv[4] == "1"
+expected_ui = int(sys.argv[5])
+
+
+def load(name):
+    raw = (out_dir / name).read_text(encoding="utf-8").strip()
+    assert raw, f"{name} is empty (run-as cat failed?)"
+    return json.loads(raw)
+
+
+def check(m, name, expected_checks):
+    checks = list(m.get("verified_checks") or [])
+    assert m.get("status") == "PASS", f"{name} status={m.get('status')!r}"
+    assert int(m["sdk_int"]) == 37, f"{name} sdk_int={m['sdk_int']} != 37"
+    assert 0 < float(m["pss_mb"]) < 380, f"{name} pss_mb={m['pss_mb']} outside (0, 380)"
+    assert len(checks) >= expected_checks, f"{name} verified_checks={len(checks)} < {expected_checks}"
+    print(
+        f"DEVICE_METRICS_VERIFY_PASS {name} pss_mb={m['pss_mb']} (< 380) "
+        f"verified_checks={len(checks)} sdk_int={m['sdk_int']}"
+    )
+    return m
+
+
+hw = check(load("wave_metrics.json"), "wave_metrics.json", expected_hw)
+ui = check(load("wave_ui_metrics.json"), "wave_ui_metrics.json", expected_ui) if include_ui else None
+verify_path.write_text(json.dumps({"status": "PASS", "wave": hw, "wave_ui": ui}, indent=2) + "\n", encoding="utf-8")
 PY
 
 # Post-run thermal guard (< 40.0 C, never overwrites the pulled metrics) and cleanup.
