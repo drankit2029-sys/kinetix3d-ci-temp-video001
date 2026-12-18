@@ -111,6 +111,14 @@ class KinetixApplication : Application() {
                     .penaltyLog()
                     .build(),
             )
+            StrictMode.setVmPolicy(
+                StrictMode.VmPolicy
+                    .Builder()
+                    .detectLeakedClosableObjects()
+                    .detectActivityLeaks()
+                    .penaltyLog()
+                    .build(),
+            )
         }
         // Context-dependent state is created here: Application property
         // initializers run before attachBaseContext.

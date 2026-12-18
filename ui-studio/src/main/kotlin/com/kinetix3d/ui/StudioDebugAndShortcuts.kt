@@ -125,6 +125,7 @@ import com.kinetix3d.model.TransientOverrideMap
 import com.kinetix3d.model.VideoClipPayload
 import com.kinetix3d.model.displayName
 import com.kinetix3d.platform.api.PlatformApi
+import com.kinetix3d.platform.project.PortableProjectArchive
 import com.kinetix3d.platform.project.ProjectSummary
 import com.kinetix3d.render.BlendModeMapper
 import com.kinetix3d.render.KinetixRenderView
@@ -148,6 +149,7 @@ import com.kinetix3d.ui.workspace.WorkspacePaneType
 import com.kinetix3d.ui.workspace.classifyWorkspaceFormFactor
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -155,6 +157,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -390,9 +393,41 @@ internal fun StudioDebugAutomationEffect(
         val cfg = debugAutomation ?: return@LaunchedEffect
         if (cfg.importUri != null && debugImportCompletedNonce != cfg.nonce) return@LaunchedEffect
         if (cfg.openProjects || cfg.openSettings || cfg.openExportSheet ||
-            cfg.simulateThermalLevel != null
+            cfg.simulateThermalLevel != null || cfg.importArchivePath != null ||
+            cfg.openNodeStudio || cfg.openGraphEditor || cfg.openStage3D || cfg.openFxSheet
         ) {
             dismissAllModals(holder)
+        }
+        // TASK-046: archive import runs first so later hooks see the imported project.
+        cfg.importArchivePath?.let { archivePath ->
+            withContext(Dispatchers.IO) {
+                val targetDir = File(dbgAutomationContext.filesDir, "projects/debug-imported-${System.nanoTime()}")
+                targetDir.mkdirs()
+                try {
+                    val result =
+                        FileInputStream(File(archivePath)).use { stream ->
+                            PortableProjectArchive.importArchiveFromStream(
+                                inputStream = stream,
+                                targetProjectDir = targetDir,
+                            )
+                        }
+                    timeline.applyEdit(result.projectState)
+                    timeline.clipDuckingByClipIdState.value = emptyMap()
+                    holder.postStatusBanner("Archive imported")
+                    runCatching {
+                        Log.i(
+                            "KinetixDebug",
+                            "archive_import_result status=ok projectId=${result.projectState.projectId}",
+                        )
+                    }
+                } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
+                    targetDir.deleteRecursively()
+                    // Non-blocking banner only: Phase 4 fuzzes archives, a dialog would wedge the soak.
+                    holder.postStatusBanner("Archive rejected")
+                    runCatching { Log.i("KinetixDebug", "archive_import_result status=rejected reason=${t.message}") }
+                }
+            }
         }
         cfg.simulateThermalLevel?.let { holder.thermalOverrideForDebugState.value = it }
         cfg.sidePanelTab?.let { holder.sidePanelTabState.intValue = it.coerceIn(0, STAGE_3D_GLSL_TAB) }
@@ -473,6 +508,11 @@ internal fun StudioDebugAutomationEffect(
             }
             holder.sidePanelTabState.intValue = CURVE_TAB
             holder.lowerDeckTabState.intValue = LOWER_DECK_CURVE
+            // TASK-046: CURVE_TAB is coerced to FX inside StudioBottomSheetHost
+            // (showDeckTabs=false), so mount the curve editor in the lower BSP pane.
+            holder.showPortraitSheetState.value = false
+            holder.showLandscapeFxDrawerState.value = false
+            holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.CURVE_EDITOR)
         }
         if (cfg.enableOnionSkin) {
             holder.onionSkinEnabledState.value = true
@@ -484,7 +524,12 @@ internal fun StudioDebugAutomationEffect(
         }
         // Phase 5D Node Studio workspace (clock stays hoisted across the swap)
         if (cfg.openNodeStudio) {
+            holder.showPortraitSheetState.value = false
+            holder.showLandscapeFxDrawerState.value = false
             holder.workspaceModeState.value = StudioWorkspaceMode.NODE_STUDIO
+            // TASK-046: also swap the lower BSP pane so the canvas mounts even
+            // after a prior CUJ swapped it to CURVE_EDITOR.
+            holder.bspController.focusOrSwapWorkspacePane(WorkspacePaneType.NODE_STUDIO)
         }
         // Phase 5D operator deep search sheet
         if (cfg.openOperatorSearch) {
@@ -600,6 +645,13 @@ internal fun StudioDebugAutomationEffect(
                 nodeGraph.nodeStudioGraphState.value = g.copy(nodes = nodes)
             }
             holder.viewportOverlayModeState.value = ViewportOverlayMode.STAGE_3D_CAMERA
+            // TASK-046: STAGE_3D_GLSL_TAB (8) survives showDeckTabs=false, so the
+            // portrait sheet mounts Stage3DInspectorPanel (stage3d_reset_camera).
+            if (dbgLayoutMode == StudioLayoutMode.COMPACT_PORTRAIT) {
+                holder.sidePanelTabState.intValue = STAGE_3D_GLSL_TAB
+                holder.showPortraitSheetState.value = true
+                holder.showLandscapeFxDrawerState.value = false
+            }
         }
         // Phase 6D: live GLSL editor (export sheet closes first).
         if (cfg.openGlslEditor) {
@@ -665,6 +717,38 @@ internal fun StudioDebugAutomationEffect(
                     nodeGraph.selectedEffectsState.value = requestedEffects
                 }
             }
+        }
+        // TASK-046 E2E hooks: strictly after seek/debugFx (FX lands on V1) and before export.
+        if (cfg.splitAtPlayhead) {
+            val playheadUs = holder.playheadUsState.longValue
+            val comp = holder.timeline.demoState.activeComposition()
+            val targetId =
+                holder.timeline.selectedClipIdState.value
+                    ?: comp.clips.values
+                        .firstOrNull { playheadUs in (it.timelineInUs + 1L)..(it.timelineOutUs - 1L) }
+                        ?.clipId
+            when (targetId) {
+                null -> holder.timeline.splitAll(playheadUs)
+                else -> holder.timeline.splitClip(targetId, playheadUs)
+            }
+            runCatching { Log.i("KinetixDebug", "split_done playheadUs=$playheadUs targetId=$targetId") }
+        }
+        cfg.trimEndUs?.let { newOutUs ->
+            val comp = holder.timeline.demoState.activeComposition()
+            val targetId =
+                holder.timeline.selectedClipIdState.value
+                    ?: comp.clips.values
+                        .firstOrNull { it.payload !is AudioClipPayload }
+                        ?.clipId
+            val clip = targetId?.let { comp.clips[it] }
+            if (clip != null && newOutUs > clip.timelineInUs) {
+                holder.timeline.commitTrim(clip.clipId, clip.timelineInUs, newOutUs)
+                runCatching { Log.i("KinetixDebug", "trim_done clipId=${clip.clipId} newOutUs=$newOutUs") }
+            }
+        }
+        cfg.addText2d?.let { text ->
+            TextClipFactory.appendTextClip(holder, holder.playheadUsState.longValue, text.ifBlank { "Title" })
+            runCatching { Log.i("KinetixDebug", "text2d_added clipId=${holder.timeline.selectedClipIdState.value}") }
         }
         if (cfg.exportInUs >= 0L && cfg.exportOutUs > cfg.exportInUs) {
             holder.inPointUsState.longValue = cfg.exportInUs
