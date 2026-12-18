@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -200,6 +201,11 @@ fun studioPaletteFor(id: StudioThemeId): StudioThemePalette =
 
 val LocalKinetixColors = staticCompositionLocalOf { ObsidianProPalette }
 val LocalReduceMotion = compositionLocalOf { false }
+val LocalLargeTouchTargets = staticCompositionLocalOf { false }
+
+/** TASK-045 §3.3: compact 32.dp controls by default; 48.dp only when Accessibility opts in. */
+@Composable
+fun studioTouchTarget(compactDp: Dp = 32.dp): Dp = if (LocalLargeTouchTargets.current) 48.dp else compactDp
 
 object StudioShapeTokens {
     val radiusSm = 6.dp
@@ -369,6 +375,7 @@ private fun StudioThemePalette.toMaterialColorScheme() =
 fun KinetixTheme(
     themeId: StudioThemeId = StudioThemeId.OBSIDIAN_PRO,
     reduceMotionOverride: Boolean? = null,
+    largeTouchTargets: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val palette = remember(themeId) { studioPaletteFor(themeId) }
@@ -406,6 +413,7 @@ fun KinetixTheme(
     CompositionLocalProvider(
         LocalKinetixColors provides palette,
         LocalReduceMotion provides effectiveReduceMotion,
+        LocalLargeTouchTargets provides largeTouchTargets,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

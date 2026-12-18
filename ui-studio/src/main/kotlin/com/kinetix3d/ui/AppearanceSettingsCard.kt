@@ -34,11 +34,7 @@ import com.kinetix3d.ui.theme.StudioThemeId
 import com.kinetix3d.ui.theme.readAnimatorDurationScaleZero
 import com.kinetix3d.ui.theme.studioPaletteFor
 
-/**
- * TASK-012C Settings -> Appearance: 3 tactile theme swatch cards (Obsidian Pro, Graphite Mono,
- * Cinema Tungsten) + Reduce Motion toggle. Extracted from StudioDialogs.kt so the dialog host
- * stays well under the 1,500 L god-file cap.
- */
+/** TASK-012C Settings -> Appearance: theme swatches, Reduce Motion and Accessibility toggles. */
 @Composable
 fun AppearanceSettingsCard(
     themeId: StudioThemeId,
@@ -46,6 +42,8 @@ fun AppearanceSettingsCard(
     reduceMotionOverride: Boolean?,
     onSetReduceMotionOverride: (Boolean?) -> Unit,
     modifier: Modifier = Modifier,
+    largeTouchTargets: Boolean = false,
+    onSetLargeTouchTargets: (Boolean) -> Unit = {},
 ) {
     val colors = LocalKinetixColors.current
     val context = LocalContext.current
@@ -137,6 +135,41 @@ fun AppearanceSettingsCard(
             StudioSwitch(
                 checked = reduceMotionOverride == true,
                 onCheckedChange = { onSetReduceMotionOverride(if (it) true else null) },
+            )
+        }
+        Text(
+            text = "Accessibility",
+            color = colors.inkSecondary,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Large touch targets (48dp)",
+                    color = colors.inkPrimary,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text =
+                        if (largeTouchTargets) {
+                            "48dp minimum targets (Accessibility)"
+                        } else {
+                            "Compact studio controls (Default)"
+                        },
+                    color = colors.inkSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            StudioSwitch(
+                checked = largeTouchTargets,
+                onCheckedChange = { onSetLargeTouchTargets(it) },
             )
         }
     }

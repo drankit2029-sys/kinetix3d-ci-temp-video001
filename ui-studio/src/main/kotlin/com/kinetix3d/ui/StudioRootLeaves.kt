@@ -35,8 +35,8 @@ import com.kinetix3d.ui.state.StatusBannerEvent
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.workspace.WorkspacePaneType
-import com.kinetix3d.ui.workspace.allLeaves
-import com.kinetix3d.ui.workspace.findViewportPaneIds
+import com.kinetix3d.ui.workspace.BspSplitAxis
+import com.kinetix3d.ui.workspace.WorkspaceBspNode
 import kotlinx.coroutines.delay
 
 /**
@@ -93,24 +93,20 @@ internal fun BspBackHandlerLeaf(holder: StudioStateHolder) {
     BackHandler(enabled = holder.selectedClipIdState.value != null) {
         holder.selectedClipIdState.value = null
     }
+    val rootSplit = controller.rootState.value as? WorkspaceBspNode.Split
+    val lowerPane =
+        if (rootSplit?.axis == BspSplitAxis.VERTICAL) {
+            rootSplit.second as? WorkspaceBspNode.Leaf
+        } else {
+            null
+        }
     BackHandler(
         enabled =
-            controller.rootState.value
-                .findViewportPaneIds()
-                .isNotEmpty() ||
-                controller.rootState.value
-                    .allLeaves()
-                    .size > 1,
+            lowerPane != null &&
+                lowerPane.type != WorkspacePaneType.VIEWPORT &&
+                lowerPane.type != WorkspacePaneType.TIMELINE,
     ) {
-        val root = controller.rootState.value
-        val lower =
-            (root as? com.kinetix3d.ui.workspace.WorkspaceBspNode.Split)
-                ?.second
-                ?.allLeaves()
-                ?.firstOrNull { it.type != WorkspacePaneType.VIEWPORT }
-        if (lower != null && lower.type != WorkspacePaneType.TIMELINE) {
-            controller.togglePortraitBottomPane(WorkspacePaneType.TIMELINE)
-        }
+        controller.togglePortraitBottomPane(WorkspacePaneType.TIMELINE)
     }
     BackHandler(enabled = controller.maximizedPaneIdState.value != null) {
         controller.maximizedPaneIdState.value = null

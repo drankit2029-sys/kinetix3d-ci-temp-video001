@@ -119,6 +119,7 @@ import com.kinetix3d.ui.theme.StudioDialog
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioMotion
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import com.kinetix3d.ui.theme.studioTouchTarget
 import com.kinetix3d.ui.theme.sanitizeTelemetryDisplayName
 import com.kinetix3d.ui.theme.studioMotionSpec
 import com.kinetix3d.ui.theme.studioSurfaceClickable
@@ -402,7 +403,7 @@ internal fun StudioViewportContainer(
                         Box(
                             modifier =
                                 Modifier
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .defaultMinSize(minWidth = studioTouchTarget(36.dp), minHeight = studioTouchTarget(36.dp))
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(colors.accentPrimary, RoundedCornerShape(999.dp))
                                     .clickable(role = Role.Button) { onRelinkMedia() }
@@ -420,7 +421,7 @@ internal fun StudioViewportContainer(
                         Box(
                             modifier =
                                 Modifier
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .defaultMinSize(minWidth = studioTouchTarget(36.dp), minHeight = studioTouchTarget(36.dp))
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(colors.surfaceControl, RoundedCornerShape(999.dp))
                                     .clickable(role = Role.Button) { onClearBrokenSource() }
@@ -466,7 +467,7 @@ internal fun StudioViewportContainer(
                         Box(
                             modifier =
                                 Modifier
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .defaultMinSize(minWidth = studioTouchTarget(36.dp), minHeight = studioTouchTarget(36.dp))
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(colors.accentPrimary, RoundedCornerShape(999.dp))
                                     .semantics(mergeDescendants = true) { contentDescription = "Import Media" }
@@ -1131,7 +1132,7 @@ internal fun StudioTopBar(
         // Always present: workspace presets / reset / split mode stay reachable on every form factor.
         val showOverflow = true
         // Never below the 36.dp compact floor; 320.dp rows stay tappable.
-        val iconTouchTarget = if (ultraCompact) 48.dp else minTouchTarget.coerceAtLeast(36.dp)
+        val iconTouchTarget = if (ultraCompact) studioTouchTarget(36.dp) else minTouchTarget.coerceAtLeast(36.dp)
         val rowSpacing =
             when {
                 ultraCompact -> 2.dp
@@ -1228,7 +1229,7 @@ internal fun StudioTopBar(
                                 containerColor = colors.semanticWarn.copy(alpha = 0.20f),
                                 borderWidth = 1.dp,
                                 borderColor = colors.semanticWarn,
-                                minTouchW = 48.dp,
+                                minTouchW = studioTouchTarget(36.dp),
                                 minTouchH = iconTouchTarget.coerceAtMost(topBarMaxHeight),
                                 role = Role.Button,
                                 innerH = 8.dp,
@@ -1345,7 +1346,7 @@ internal fun StudioTopBar(
                                         icon = StudioIcons.Delete,
                                         contentDescription = "Delete workspace preset ${preset.name}",
                                         onClick = { holder.bspController.deleteCustomPreset(preset.id) },
-                                        minTouchTarget = 48.dp,
+                                        minTouchTarget = studioTouchTarget(36.dp),
                                         tint = colors.inkSecondary,
                                     )
                                 }
@@ -1716,8 +1717,8 @@ private fun FloatingViewportHud(
                 }
                 holder.playback.isPlayingState.value = willPlay
             },
-            minTouchWidth = 48.dp,
-            minTouchHeight = 48.dp,
+            minTouchWidth = studioTouchTarget(36.dp),
+            minTouchHeight = studioTouchTarget(36.dp),
             visualHeight = 30.dp,
         ) {
             Icon(
@@ -1739,8 +1740,8 @@ private fun FloatingViewportHud(
                 onClick = { toggleABMode(holder) },
                 borderWidth = if (abActive) 1.dp else 0.dp,
                 borderColor = colors.accentPrimary,
-                minTouchWidth = 48.dp,
-                minTouchHeight = 48.dp,
+                minTouchWidth = studioTouchTarget(36.dp),
+                minTouchHeight = studioTouchTarget(36.dp),
                 visualHeight = 30.dp,
                 visualMinWidth = 40.dp,
                 selected = abActive,
@@ -1762,8 +1763,8 @@ private fun FloatingViewportHud(
                 onClick = { toggleMaskViewport(holder, layoutMode) },
                 borderWidth = if (maskActive) 1.dp else 0.dp,
                 borderColor = colors.accentPrimary,
-                minTouchWidth = 48.dp,
-                minTouchHeight = 48.dp,
+                minTouchWidth = studioTouchTarget(36.dp),
+                minTouchHeight = studioTouchTarget(36.dp),
                 visualHeight = 30.dp,
                 visualMinWidth = 40.dp,
                 selected = maskActive,
@@ -1786,7 +1787,7 @@ private fun FloatingViewportHud(
                     contentDescription = "Tools",
                     onClick = { toolsOpen = true },
                     minTouchWidth = 36.dp,
-                    minTouchHeight = 48.dp,
+                    minTouchHeight = studioTouchTarget(36.dp),
                     visualHeight = 30.dp,
                     visualMinWidth = 36.dp,
                 ) {
@@ -1838,8 +1839,8 @@ private fun ViewportOptionsMenuButton(holder: StudioStateHolder) {
             onClick = { menuOpen = true },
             borderWidth = 0.5.dp,
             borderColor = colors.glassBorder,
-            minTouchWidth = 48.dp,
-            minTouchHeight = 48.dp,
+            minTouchWidth = studioTouchTarget(36.dp),
+            minTouchHeight = studioTouchTarget(36.dp),
             visualHeight = 30.dp,
         ) {
             Icon(

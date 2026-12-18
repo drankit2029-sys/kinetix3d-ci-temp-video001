@@ -206,7 +206,7 @@ fun TextInspectorPanel(
             max = 240f,
             valueText = OperatorInspectorModel.formatParamValue(source.fontSizeSp, null),
             onCommit = { v -> commit { it.copy(fontSizeSp = v) } },
-            onPreview = { v -> previewTextOverride(holder, clipId, "fontSize", v) },
+            onPreview = { v -> previewTextOverride(holder, clipId, "fontSizeSp", v) },
             onReset = { commit { it.copy(fontSizeSp = DEFAULT_TEXT_FONT_SIZE_SP) } },
         )
         TextSlider(

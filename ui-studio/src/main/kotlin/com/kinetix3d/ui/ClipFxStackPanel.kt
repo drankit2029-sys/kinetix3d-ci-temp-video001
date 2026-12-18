@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.media.ScheduledClip
 import com.kinetix3d.model.AudioClipPayload
@@ -62,6 +63,7 @@ import com.kinetix3d.ui.theme.StudioCollapsibleSection
 import com.kinetix3d.ui.theme.StudioDensityTokens
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import com.kinetix3d.ui.theme.studioTouchTarget
 import com.kinetix3d.ui.theme.studioSurfaceClickable
 
 /**
@@ -71,6 +73,12 @@ import com.kinetix3d.ui.theme.studioSurfaceClickable
 internal val ClipFxStackTitleStartPadding = 6.dp
 
 @OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun fxIconTarget(): Dp = studioTouchTarget(32.dp)
+
+@Composable
+private fun fxChipTarget(): Dp = studioTouchTarget(36.dp)
+
 @Composable
 fun ClipFxStackPanel(
     holder: StudioStateHolder,
@@ -180,7 +188,7 @@ fun ClipFxStackPanel(
                     holder.viewportOverlayModeState.value =
                         if (splitEnabled) ViewportOverlayMode.NONE else ViewportOverlayMode.VIEWER_SPLIT
                 },
-                minTouchTarget = 48.dp,
+                minTouchTarget = fxIconTarget(),
                 tint = if (splitEnabled) colors.accentPrimary else colors.inkSecondary,
             )
         }
@@ -194,11 +202,11 @@ fun ClipFxStackPanel(
                 modifier =
                     Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = fxChipTarget())
                         .studioSurfaceClickable(
                             shape = RoundedCornerShape(StudioShapeTokens.radiusSm),
                             containerColor = colors.accentPrimary,
-                            minTouchH = 48.dp,
+                            minTouchH = fxChipTarget(),
                             role = Role.Button,
                             innerH = 10.dp,
                         ) {
@@ -226,13 +234,13 @@ fun ClipFxStackPanel(
                 icon = StudioIcons.Copy,
                 contentDescription = "Copy FX",
                 onClick = { copyFx() },
-                minTouchTarget = 48.dp,
+                minTouchTarget = fxIconTarget(),
             )
             ObsidianIconButton(
                 icon = StudioIcons.Paste,
                 contentDescription = "Paste FX",
                 onClick = { pasteFx() },
-                minTouchTarget = 48.dp,
+                minTouchTarget = fxIconTarget(),
             )
         }
 
@@ -292,7 +300,7 @@ fun ClipFxStackPanel(
                                 if (after !== before && after != before) persistUpdatedGraph("FX updated")
                             }
                         },
-                        minTouchTarget = 48.dp,
+                        minTouchTarget = fxIconTarget(),
                         tint = if (node.enabled) colors.accentPrimary else colors.inkSecondary,
                     )
                     Box {
@@ -300,7 +308,7 @@ fun ClipFxStackPanel(
                             icon = StudioIcons.MoreVert,
                             contentDescription = "More actions",
                             onClick = { moreMenuNodeId = node.nodeId },
-                            minTouchTarget = 48.dp,
+                            minTouchTarget = fxIconTarget(),
                         )
                         DropdownMenu(
                             expanded = moreMenuNodeId == node.nodeId,
@@ -548,8 +556,8 @@ private fun BlendModeChip(
                 .studioSurfaceClickable(
                     shape = shape,
                     containerColor = if (selected) colors.accentPrimary else colors.surfaceControl,
-                    minTouchW = 48.dp,
-                    minTouchH = 48.dp,
+                    minTouchW = fxChipTarget(),
+                    minTouchH = fxChipTarget(),
                     role = Role.Button,
                     innerH = 10.dp,
                     innerV = 8.dp,
@@ -594,11 +602,11 @@ private fun FxTextAction(
     Box(
         modifier =
             Modifier
-                .defaultMinSize(minHeight = 48.dp)
+                .defaultMinSize(minHeight = fxChipTarget())
                 .studioSurfaceClickable(
                     shape = RoundedCornerShape(StudioShapeTokens.radiusSm),
                     containerColor = colors.surfaceControl,
-                    minTouchH = 48.dp,
+                    minTouchH = fxChipTarget(),
                     role = Role.Button,
                     innerH = 10.dp,
                     onClick = onClick,

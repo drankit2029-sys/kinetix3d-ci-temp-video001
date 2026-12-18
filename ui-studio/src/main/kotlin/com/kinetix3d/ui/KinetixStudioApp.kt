@@ -148,6 +148,7 @@ import com.kinetix3d.ui.state.StudioPreferencesStore
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.state.resolvePlaybackStartUs
 import com.kinetix3d.ui.theme.KinetixTheme
+import com.kinetix3d.ui.theme.studioTouchTarget
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioIcons
@@ -497,6 +498,8 @@ fun KinetixStudioApp(
     var themeExplicitlySet by remember { mutableStateOf(false) }
     var reduceMotionOverride by remember { mutableStateOf<Boolean?>(null) }
     var reduceMotionExplicitlySet by remember { mutableStateOf(false) }
+    var largeTouchTargets by remember { mutableStateOf(false) }
+    var largeTouchTargetsExplicitlySet by remember { mutableStateOf(false) }
     var prefsStore by remember { mutableStateOf<StudioPreferencesStore?>(null) }
     LaunchedEffect(context) {
         val store =
@@ -508,8 +511,10 @@ fun KinetixStudioApp(
         prefsStore = store
         val loadedTheme = store.loadThemeId()
         val loadedReduceMotion = store.loadReduceMotionOverride()
+        val loadedLargeTouchTargets = store.loadLargeTouchTargets()
         if (!themeExplicitlySet) themeId = loadedTheme
         if (!reduceMotionExplicitlySet) reduceMotionOverride = loadedReduceMotion
+        if (!largeTouchTargetsExplicitlySet) largeTouchTargets = loadedLargeTouchTargets
     }
 
     /**
@@ -705,7 +710,7 @@ fun KinetixStudioApp(
         if (lowRamDirectExportActive) media.evictFilmstripForLowRamExport()
     }
     if (lowRamDirectExportActive) {
-        KinetixTheme(themeId = themeId, reduceMotionOverride = reduceMotionOverride) {
+        KinetixTheme(themeId = themeId, reduceMotionOverride = reduceMotionOverride, largeTouchTargets = largeTouchTargets) {
             LowRamExportProgressScreen(
                 exportStateFlow = exportStateFlow,
                 onCancel = {
@@ -1460,7 +1465,7 @@ fun KinetixStudioApp(
         },
     )
 
-    KinetixTheme(themeId = themeId, reduceMotionOverride = reduceMotionOverride) {
+    KinetixTheme(themeId = themeId, reduceMotionOverride = reduceMotionOverride, largeTouchTargets = largeTouchTargets) {
         Scaffold(
             modifier =
                 Modifier
@@ -1546,7 +1551,7 @@ fun KinetixStudioApp(
                     }
                     val studioMetrics = studioLayoutMetrics(studioLayoutMode, safeHeightDp)
                     val compactChrome = studioMetrics.compactChrome
-                    val minTouchTarget = studioFormFactor.minTouchTargetDp
+                    val minTouchTarget = studioTouchTarget(36.dp)
 
                     val onToggleFocusMode = {
                         focusMode =
@@ -1775,7 +1780,7 @@ fun KinetixStudioApp(
                                                                 icon = com.kinetix3d.ui.theme.StudioIcons.Close,
                                                                 contentDescription = "Close inspector",
                                                                 onClick = { selectedNodeStudioId = null },
-                                                                minTouchTarget = 44.dp,
+                                                                minTouchTarget = studioTouchTarget(32.dp),
                                                             )
                                                         }
                                                         Column(
@@ -2162,7 +2167,7 @@ fun KinetixStudioApp(
                     effectiveNodeGraph = effectiveNodeGraph,
                     activeClipProvider = activeClipProvider,
                     layoutMode = studioLayoutModeState.value,
-                    minTouchTarget = studioFormFactorState.value.minTouchTargetDp.coerceAtLeast(44.dp),
+                    minTouchTarget = studioTouchTarget(36.dp),
                     isTier3 = deviceProfile?.tier == HardwareTier.TIER_3,
                     beatDetectionScope = scope,
                     platformApi = platformApi,
@@ -2213,6 +2218,12 @@ fun KinetixStudioApp(
                         reduceMotionExplicitlySet = true
                         reduceMotionOverride = override
                         scope.launch(Dispatchers.IO) { prefsStore?.setReduceMotionOverride(override) }
+                    },
+                    largeTouchTargets = largeTouchTargets,
+                    onSetLargeTouchTargets = { enabled ->
+                        largeTouchTargetsExplicitlySet = true
+                        largeTouchTargets = enabled
+                        scope.launch(Dispatchers.IO) { prefsStore?.setLargeTouchTargets(enabled) }
                     },
                 )
 

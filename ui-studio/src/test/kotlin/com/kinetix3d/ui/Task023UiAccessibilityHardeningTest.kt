@@ -268,10 +268,13 @@ class Task023UiAccessibilityHardeningTest {
         chip.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
     }
 
-    private fun landscapeShell(width: Dp) {
+    private fun landscapeShell(
+        width: Dp,
+        largeTouchTargets: Boolean = false,
+    ) {
         val fraction = mutableFloatStateOf(0.6f)
         composeRule.setContent {
-            KinetixTheme {
+            KinetixTheme(largeTouchTargets = largeTouchTargets) {
                 Box(Modifier.requiredSize(width, 412.dp)) {
                     PhoneLandscapeSplitLayout(
                         splitFractionState = fraction,
@@ -296,11 +299,12 @@ class Task023UiAccessibilityHardeningTest {
         LandscapeRightSegment.entries.forEach { segment ->
             val pill = composeRule.onNodeWithContentDescription(segment.fullLabel)
             pill.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
-            pill.assertMinTouchTarget(minWidth = 48.dp, minHeight = 44.dp)
+            // TASK-045 §3.3: compact 32.dp default; 48.dp only via Accessibility opt-in.
+            pill.assertMinTouchTarget(minWidth = 32.dp, minHeight = 32.dp)
         }
         val more = composeRule.onNodeWithContentDescription("Pane menu")
         more.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
-        more.assertMinTouchTarget(minWidth = 44.dp, minHeight = 44.dp)
+        more.assertMinTouchTarget(minWidth = 32.dp, minHeight = 32.dp)
     }
 
     @Test
@@ -308,8 +312,26 @@ class Task023UiAccessibilityHardeningTest {
         landscapeShell(width = 420.dp)
         val trigger = composeRule.onNodeWithContentDescription("Active pane: FX & Color")
         trigger.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        trigger.assertMinTouchTarget(minWidth = 32.dp, minHeight = 32.dp)
+        composeRule.onNodeWithContentDescription("Pane menu").assertMinTouchTarget(32.dp, 32.dp)
+    }
+
+    @Test
+    fun landscapeSubBarFullTabsKeeps48dpWhenLargeTouchTargetsOptedIn() {
+        landscapeShell(width = 1000.dp, largeTouchTargets = true)
+        LandscapeRightSegment.entries.forEach { segment ->
+            val pill = composeRule.onNodeWithContentDescription(segment.fullLabel)
+            pill.assertMinTouchTarget(minWidth = 48.dp, minHeight = 44.dp)
+        }
+        composeRule.onNodeWithContentDescription("Pane menu").assertMinTouchTarget(48.dp, 44.dp)
+    }
+
+    @Test
+    fun landscapeSubBarDropdownKeeps48dpWhenLargeTouchTargetsOptedIn() {
+        landscapeShell(width = 420.dp, largeTouchTargets = true)
+        val trigger = composeRule.onNodeWithContentDescription("Active pane: FX & Color")
         trigger.assertMinTouchTarget(minWidth = 48.dp, minHeight = 44.dp)
-        composeRule.onNodeWithContentDescription("Pane menu").assertMinTouchTarget(44.dp, 44.dp)
+        composeRule.onNodeWithContentDescription("Pane menu").assertMinTouchTarget(48.dp, 44.dp)
     }
 
     // ------------------------------------------------------------------
