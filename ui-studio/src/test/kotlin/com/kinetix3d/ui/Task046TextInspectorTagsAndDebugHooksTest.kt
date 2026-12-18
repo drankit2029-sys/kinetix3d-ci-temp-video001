@@ -1,6 +1,10 @@
 package com.kinetix3d.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -192,12 +196,15 @@ class Task046TextInspectorTagsAndDebugHooksTest {
         val holder = StudioStateHolder(initialProject = project)
         composeRule.setContent {
             KinetixTheme {
-                val clip =
-                    holder.timeline.demoState
-                        .activeComposition()
-                        .clips
-                        .getValue(clipId)
-                TextInspectorPanel(holder, clipId, (clip.payload as TextClipPayload).textSource)
+                // Vertical scroll harness so the off-screen background card is reachable.
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    val clip =
+                        holder.timeline.demoState
+                            .activeComposition()
+                            .clips
+                            .getValue(clipId)
+                    TextInspectorPanel(holder, clipId, (clip.payload as TextClipPayload).textSource)
+                }
             }
         }
         assertNull(textSourceOf(holder, clipId).backgroundColor)

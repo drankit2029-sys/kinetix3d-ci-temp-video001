@@ -266,7 +266,8 @@ adb -s "$SERIAL" push "$CORPUS_DIR/fuzz/." "$DEVICE_FUZZ/" >/dev/null
 adb -s "$SERIAL" logcat -c || true
 
 check_part_a_log() {
-  local label="$1" expect_reject="$2" log="$OUT_DIR/logcat_partA_${label}.txt"
+  local label="$1" expect_reject="$2"
+  local log="$OUT_DIR/logcat_partA_${label}.txt"
   adb -s "$SERIAL" logcat -d >"$log" 2>/dev/null || true
   python3 - "$log" "$expect_reject" "$label" <<'PY'
 import re
@@ -278,13 +279,30 @@ expect_reject = sys.argv[2] == "1"
 label = sys.argv[3]
 fatal = sum(1 for line in lines if "FATAL EXCEPTION" in line)
 anr = sum(1 for line in lines if re.search(r"ANR in com\.kinetix3d\.", line))
-strict = 0
-for index, line in enumerate(lines):
-    if "StrictMode" not in line:
-        continue
-    window = "\n".join(lines[index : index + 12])
-    if "com.kinetix3d" in window:
-        strict += 1
+blocks = []
+current = []
+for line in lines:
+    if "StrictMode" in line:
+        current.append(line)
+    elif current:
+        blocks.append(current)
+        current = []
+if current:
+    blocks.append(current)
+
+
+def _app_scoped(block):
+    # Only the violation stack itself counts: frames after the "# via Binder call"
+    # marker belong to system_server (OneUI/SDK 37), not to the app.
+    stack = []
+    for line in block:
+        if "# via Binder call" in line:
+            break
+        stack.append(line)
+    return any("com.kinetix3d" in line for line in stack)
+
+
+strict = sum(1 for block in blocks if _app_scoped(block))
 assert fatal == 0, f"{label}: {fatal} FATAL EXCEPTION"
 assert anr == 0, f"{label}: {anr} ANR"
 assert strict == 0, f"{label}: {strict} app-scoped StrictMode violations"
@@ -422,13 +440,30 @@ import sys
 lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
 fatal = sum(1 for line in lines if "FATAL EXCEPTION" in line)
 anr = sum(1 for line in lines if re.search(r"ANR in com\.kinetix3d\.", line))
-strict = 0
-for index, line in enumerate(lines):
-    if "StrictMode" not in line:
-        continue
-    window = "\n".join(lines[index : index + 12])
-    if "com.kinetix3d" in window:
-        strict += 1
+blocks = []
+current = []
+for line in lines:
+    if "StrictMode" in line:
+        current.append(line)
+    elif current:
+        blocks.append(current)
+        current = []
+if current:
+    blocks.append(current)
+
+
+def _app_scoped(block):
+    # Only the violation stack itself counts: frames after the "# via Binder call"
+    # marker belong to system_server (OneUI/SDK 37), not to the app.
+    stack = []
+    for line in block:
+        if "# via Binder call" in line:
+            break
+        stack.append(line)
+    return any("com.kinetix3d" in line for line in stack)
+
+
+strict = sum(1 for block in blocks if _app_scoped(block))
 assert fatal == 0, f"{fatal} FATAL EXCEPTION"
 assert anr == 0, f"{anr} ANR"
 assert strict == 0, f"{strict} app-scoped StrictMode violations"

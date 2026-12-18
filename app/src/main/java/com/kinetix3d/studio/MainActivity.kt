@@ -657,7 +657,7 @@ internal fun parseDebugAutomationFromMap(
     val openProjects = extras["kinetix_open_projects"] == true
     val openSettings = extras["kinetix_open_settings"] == true
     val detectBeats = extras["kinetix_detect_beats"] == true
-    val simulateThermalLevel = extras["kinetix_simulate_thermal"]
+    val simulateThermalLevel = extras["kinetix_simulate_thermal"] as? String
     val sidePanelTab = (extras["kinetix_side_panel_tab"] as? Int)?.takeIf { it >= 0 }
     val importGlbPath = extras["kinetix_import_glb"] as? String
     val applyAudioReactivePreset = extras["kinetix_audio_preset"] as? String
