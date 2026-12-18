@@ -59,7 +59,11 @@ class Task046UiSmokeAndroidTest {
         val holder = StudioStateHolder(initialProject = project)
         rule.setContent {
             KinetixTheme {
-                val clip = holder.timeline.demoState.activeComposition().clips.getValue(clipId)
+                val clip =
+                    holder.timeline.demoState
+                        .activeComposition()
+                        .clips
+                        .getValue(clipId)
                 TextInspectorPanel(holder, clipId, (clip.payload as TextClipPayload).textSource)
             }
         }
@@ -81,7 +85,11 @@ class Task046UiSmokeAndroidTest {
         val holder = StudioStateHolder(initialProject = project)
         rule.setContent {
             KinetixTheme {
-                val clip = holder.timeline.demoState.activeComposition().clips.getValue(clipId)
+                val clip =
+                    holder.timeline.demoState
+                        .activeComposition()
+                        .clips
+                        .getValue(clipId)
                 TextInspectorPanel(holder, clipId, (clip.payload as TextClipPayload).textSource)
             }
         }
@@ -89,7 +97,13 @@ class Task046UiSmokeAndroidTest {
         rule.onNodeWithTag("text_chip_italic").performScrollTo().performClick()
         rule.waitForIdle()
         val source =
-            (holder.timeline.demoState.activeComposition().clips.getValue(clipId).payload as TextClipPayload).textSource
+            (
+                holder.timeline.demoState
+                    .activeComposition()
+                    .clips
+                    .getValue(clipId)
+                    .payload as TextClipPayload
+            ).textSource
         assertTrue(source.bold)
         assertTrue(source.italic)
         verifiedChecks += "text_inspector_bold_italic_toggle"

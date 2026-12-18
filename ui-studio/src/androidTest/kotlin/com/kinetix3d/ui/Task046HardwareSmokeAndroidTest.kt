@@ -61,7 +61,11 @@ class Task046HardwareSmokeAndroidTest {
         zipBytes: ByteArray,
         name: String,
     ) {
-        val target = ctx.cacheDir.resolve("wave046_$name").apply { deleteRecursively(); mkdirs() }
+        val target =
+            ctx.cacheDir.resolve("wave046_$name").apply {
+                deleteRecursively()
+                mkdirs()
+            }
         try {
             PortableProjectArchive.importArchiveFromStream(
                 inputStream = ByteArrayInputStream(zipBytes),
@@ -73,7 +77,10 @@ class Task046HardwareSmokeAndroidTest {
             if (e is AssertionError) throw e
             assertNotNull(e.message)
         }
-        assertTrue("$name: target dir leaked files: ${target.listFiles()?.toList()}", target.listFiles().isNullOrEmpty())
+        assertTrue(
+            "$name: target dir leaked files: ${target.listFiles()?.toList()}",
+            target.listFiles().isNullOrEmpty(),
+        )
     }
 
     @Test
@@ -108,7 +115,11 @@ class Task046HardwareSmokeAndroidTest {
     @Test
     fun portable_archive_rejects_over_256_entries() {
         val entries = (0..256).associate { "entry_%03d.txt".format(it) to "x".toByteArray() }
-        val target = ctx.cacheDir.resolve("wave046_too_many").apply { deleteRecursively(); mkdirs() }
+        val target =
+            ctx.cacheDir.resolve("wave046_too_many").apply {
+                deleteRecursively()
+                mkdirs()
+            }
         var rejected = false
         try {
             PortableProjectArchive.importArchiveFromStream(

@@ -57,7 +57,12 @@ class Task046TextInspectorTagsAndDebugHooksTest {
     @Test
     fun openGraphEditorAndNodeStudioSwapBspPanes() {
         val holder = StudioStateHolder(demoProjectState())
-        val graph = demoProjectState().activeComposition().clips.values.first().nodeGraph
+        val graph =
+            demoProjectState()
+                .activeComposition()
+                .clips.values
+                .first()
+                .nodeGraph
         val cfg = mutableStateOf<DebugAutomationConfig?>(null)
         composeRule.setContent {
             KinetixTheme {
@@ -77,7 +82,9 @@ class Task046TextInspectorTagsAndDebugHooksTest {
         }
         composeRule.waitForIdle()
         assertTrue(
-            holder.bspController.rootState.value.allLeaves().any { it.type == WorkspacePaneType.CURVE_EDITOR },
+            holder.bspController.rootState.value
+                .allLeaves()
+                .any { it.type == WorkspacePaneType.CURVE_EDITOR },
         )
         assertFalse(holder.showPortraitSheetState.value)
         assertFalse(holder.showLandscapeFxDrawerState.value)
@@ -85,7 +92,9 @@ class Task046TextInspectorTagsAndDebugHooksTest {
         composeRule.waitForIdle()
         assertEquals(StudioWorkspaceMode.NODE_STUDIO, holder.workspaceModeState.value)
         assertTrue(
-            holder.bspController.rootState.value.allLeaves().any { it.type == WorkspacePaneType.NODE_STUDIO },
+            holder.bspController.rootState.value
+                .allLeaves()
+                .any { it.type == WorkspacePaneType.NODE_STUDIO },
         )
         assertFalse(holder.showPortraitSheetState.value)
         assertFalse(holder.showLandscapeFxDrawerState.value)
@@ -94,8 +103,16 @@ class Task046TextInspectorTagsAndDebugHooksTest {
     @Test
     fun splitAndTrimHooksMutateTimelineDeterministically() {
         val holder = StudioStateHolder(demoProjectState())
-        val graph = demoProjectState().activeComposition().clips.values.first().nodeGraph
-        val beforeCount = holder.timeline.demoState.activeComposition().clips.size
+        val graph =
+            demoProjectState()
+                .activeComposition()
+                .clips.values
+                .first()
+                .nodeGraph
+        val beforeCount =
+            holder.timeline.demoState
+                .activeComposition()
+                .clips.size
         val cfg = mutableStateOf<DebugAutomationConfig?>(null)
         composeRule.setContent {
             KinetixTheme {
@@ -127,7 +144,11 @@ class Task046TextInspectorTagsAndDebugHooksTest {
         val holder = StudioStateHolder(initialProject = project)
         composeRule.setContent {
             KinetixTheme {
-                val clip = holder.timeline.demoState.activeComposition().clips.getValue(clipId)
+                val clip =
+                    holder.timeline.demoState
+                        .activeComposition()
+                        .clips
+                        .getValue(clipId)
                 TextInspectorPanel(holder, clipId, (clip.payload as TextClipPayload).textSource)
             }
         }
@@ -149,7 +170,11 @@ class Task046TextInspectorTagsAndDebugHooksTest {
         val holder = StudioStateHolder(initialProject = project)
         composeRule.setContent {
             KinetixTheme {
-                val clip = holder.timeline.demoState.activeComposition().clips.getValue(clipId)
+                val clip =
+                    holder.timeline.demoState
+                        .activeComposition()
+                        .clips
+                        .getValue(clipId)
                 TextInspectorPanel(holder, clipId, (clip.payload as TextClipPayload).textSource)
             }
         }
@@ -167,7 +192,11 @@ class Task046TextInspectorTagsAndDebugHooksTest {
         val holder = StudioStateHolder(initialProject = project)
         composeRule.setContent {
             KinetixTheme {
-                val clip = holder.timeline.demoState.activeComposition().clips.getValue(clipId)
+                val clip =
+                    holder.timeline.demoState
+                        .activeComposition()
+                        .clips
+                        .getValue(clipId)
                 TextInspectorPanel(holder, clipId, (clip.payload as TextClipPayload).textSource)
             }
         }
@@ -180,8 +209,9 @@ class Task046TextInspectorTagsAndDebugHooksTest {
 
     @Test
     fun ktlintPassesOnTask046KotlinFiles() {
-        val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
-            .firstOrNull { File(it, "settings.gradle.kts").isFile }
+        val root =
+            generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+                .firstOrNull { File(it, "settings.gradle.kts").isFile }
         Assume.assumeTrue("repo root not found", root != null)
         val home = System.getProperty("user.home")
         val candidates =
@@ -201,7 +231,10 @@ class Task046TextInspectorTagsAndDebugHooksTest {
                 "ui-studio/src/main/kotlin/com/kinetix3d/ui/TextInspectorPanel.kt",
                 "ui-studio/src/test/kotlin/com/kinetix3d/ui/Task046TextInspectorTagsAndDebugHooksTest.kt",
             ).filter { File(root!!, it).isFile }
-        val process = ProcessBuilder(listOf(ktlint!!.absolutePath) + files).directory(root).redirectErrorStream(true).start()
+        val process =
+            ProcessBuilder(
+                listOf(ktlint!!.absolutePath) + files,
+            ).directory(root).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
         assertEquals("ktlint violations:\n$output", 0, process.waitFor())
     }
@@ -209,5 +242,11 @@ class Task046TextInspectorTagsAndDebugHooksTest {
     private fun textSourceOf(
         holder: StudioStateHolder,
         clipId: String,
-    ) = (holder.timeline.demoState.activeComposition().clips.getValue(clipId).payload as TextClipPayload).textSource
+    ) = (
+        holder.timeline.demoState
+            .activeComposition()
+            .clips
+            .getValue(clipId)
+            .payload as TextClipPayload
+    ).textSource
 }

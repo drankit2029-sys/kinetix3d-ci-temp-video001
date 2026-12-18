@@ -406,12 +406,20 @@ internal fun StudioDebugAutomationEffect(
                 try {
                     val result =
                         FileInputStream(File(archivePath)).use { stream ->
-                            PortableProjectArchive.importArchiveFromStream(inputStream = stream, targetProjectDir = targetDir)
+                            PortableProjectArchive.importArchiveFromStream(
+                                inputStream = stream,
+                                targetProjectDir = targetDir,
+                            )
                         }
                     timeline.applyEdit(result.projectState)
                     timeline.clipDuckingByClipIdState.value = emptyMap()
                     holder.postStatusBanner("Archive imported")
-                    runCatching { Log.i("KinetixDebug", "archive_import_result status=ok projectId=${result.projectState.projectId}") }
+                    runCatching {
+                        Log.i(
+                            "KinetixDebug",
+                            "archive_import_result status=ok projectId=${result.projectState.projectId}",
+                        )
+                    }
                 } catch (t: Throwable) {
                     if (t is CancellationException) throw t
                     targetDir.deleteRecursively()
@@ -716,15 +724,22 @@ internal fun StudioDebugAutomationEffect(
             val comp = holder.timeline.demoState.activeComposition()
             val targetId =
                 holder.timeline.selectedClipIdState.value
-                    ?: comp.clips.values.firstOrNull { playheadUs in (it.timelineInUs + 1L)..(it.timelineOutUs - 1L) }?.clipId
-            if (targetId != null) holder.timeline.splitClip(targetId, playheadUs) else holder.timeline.splitAll(playheadUs)
+                    ?: comp.clips.values
+                        .firstOrNull { playheadUs in (it.timelineInUs + 1L)..(it.timelineOutUs - 1L) }
+                        ?.clipId
+            when (targetId) {
+                null -> holder.timeline.splitAll(playheadUs)
+                else -> holder.timeline.splitClip(targetId, playheadUs)
+            }
             runCatching { Log.i("KinetixDebug", "split_done playheadUs=$playheadUs targetId=$targetId") }
         }
         cfg.trimEndUs?.let { newOutUs ->
             val comp = holder.timeline.demoState.activeComposition()
             val targetId =
                 holder.timeline.selectedClipIdState.value
-                    ?: comp.clips.values.firstOrNull { it.payload !is AudioClipPayload }?.clipId
+                    ?: comp.clips.values
+                        .firstOrNull { it.payload !is AudioClipPayload }
+                        ?.clipId
             val clip = targetId?.let { comp.clips[it] }
             if (clip != null && newOutUs > clip.timelineInUs) {
                 holder.timeline.commitTrim(clip.clipId, clip.timelineInUs, newOutUs)
