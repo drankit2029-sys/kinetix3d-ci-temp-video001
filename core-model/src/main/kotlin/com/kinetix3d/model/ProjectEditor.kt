@@ -89,6 +89,8 @@ object ProjectEditor {
     ): ProjectState {
         val composition = state.activeComposition()
         val clip = composition.clips[clipId] ?: return state
+        val group = linkedGroup(composition, clip)
+        if (group.any { isTrackLocked(composition, it.trackId) }) return state
         if (atUs <= clip.timelineInUs + MIN_CLIP_DURATION_US) return state
         if (atUs >= clip.timelineOutUs - MIN_CLIP_DURATION_US) return state
         val primaryLeftSourceOut = computeSplitSourceOutUs(clip, atUs) ?: return state
@@ -231,6 +233,7 @@ object ProjectEditor {
         val composition = state.activeComposition()
         val ids =
             composition.clips.values
+                .filter { !isTrackLocked(composition, it.trackId) }
                 .filter { atUs > it.timelineInUs + MIN_CLIP_DURATION_US }
                 .filter { atUs < it.timelineOutUs - MIN_CLIP_DURATION_US }
                 .map { it.clipId }
@@ -542,6 +545,7 @@ object ProjectEditor {
     ): ProjectState {
         val composition = state.activeComposition()
         val clip = composition.clips[clipId] ?: return state
+        if (linkedGroup(composition, clip).any { isTrackLocked(composition, it.trackId) }) return state
         if (clip.payload !is VideoClipPayload) return state
         if (clip.linkGroupId != null) return state
         val audioTrackId = nextAudioTrackId(composition)
@@ -927,6 +931,7 @@ object ProjectEditor {
     ): ProjectState {
         val composition = state.activeComposition()
         val clip = composition.clips[clipId] ?: return state
+        if (linkedGroup(composition, clip).any { isTrackLocked(composition, it.trackId) }) return state
         if (deltaUs == 0L) return state
         val minDelta = -clip.sourceInUs
         val maxDelta = finiteMediaDurationUs(state, clip)?.let { it - clip.sourceOutUs } ?: Long.MAX_VALUE
@@ -1075,6 +1080,7 @@ object ProjectEditor {
         val composition = state.activeComposition()
         val clip = composition.clips[clipId] ?: return state
         val group = linkedGroup(composition, clip)
+        if (group.any { isTrackLocked(composition, it.trackId) }) return state
         val groupIds = group.map { it.clipId }.toSet()
         val minTimelineDelta = -group.minOf { it.timelineInUs }
         val rawDelta = (newStartUs - clip.timelineInUs).coerceAtLeast(minTimelineDelta)
@@ -1173,6 +1179,8 @@ object ProjectEditor {
         val targetTrack = composition.trackById(targetTrackId) ?: return state
         val sourceTrack = composition.trackById(clip.trackId) ?: return state
         if (sourceTrack.type != targetTrack.type) return state
+        if (targetTrack.isLocked) return state
+        if (linkedGroup(composition, clip).any { isTrackLocked(composition, it.trackId) }) return state
         val group = linkedGroup(composition, clip)
         val groupIds = group.map { it.clipId }.toSet()
         val minTimelineDelta = -group.minOf { it.timelineInUs }
@@ -1404,6 +1412,7 @@ object ProjectEditor {
     ): ProjectState {
         val composition = state.activeComposition()
         val clip = composition.clips[clipId] ?: return state
+        if (isTrackLocked(composition, clip.trackId)) return state
         val updatedTransform =
             try {
                 transform(clip.transform)
@@ -1426,6 +1435,7 @@ object ProjectEditor {
         if (!keyframe.value.isFinite() || keyframe.timeUs < 0L) return state
         val composition = state.activeComposition()
         val clip = composition.clips[clipId] ?: return state
+        if (isTrackLocked(composition, clip.trackId)) return state
         val node = clip.nodeGraph.nodes[nodeId] ?: return state
         val existing = node.params[paramKey] ?: ParamChannel.constant(0f)
         val curve = existing.curve ?: KeyframeCurve()

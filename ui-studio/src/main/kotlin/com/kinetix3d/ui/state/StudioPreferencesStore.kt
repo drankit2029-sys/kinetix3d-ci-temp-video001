@@ -75,6 +75,7 @@ class StudioPreferencesStore internal constructor(
     companion object {
         const val KEY_THEME_ID = "studio_theme_id"
         const val KEY_REDUCE_MOTION = "reduce_motion_override"
+        const val KEY_LARGE_TOUCH_TARGETS = "large_touch_targets"
 
         /** Production entry point with the Android SharedPreferences backend. */
         fun create(prefs: SharedPreferences): StudioPreferencesStore =
@@ -86,6 +87,9 @@ class StudioPreferencesStore internal constructor(
 
     /** Synchronous parse of the persisted override (null = follow OS; IO-context / test use). */
     internal fun readReduceMotionOverride(): Boolean? = backend.getBooleanOrNull(KEY_REDUCE_MOTION)
+
+    /** Synchronous parse of the persisted accessibility opt-in (default false). */
+    internal fun readLargeTouchTargets(): Boolean = backend.getBooleanOrNull(KEY_LARGE_TOUCH_TARGETS) ?: false
 
     suspend fun loadThemeId(): StudioThemeId = withContext(ioDispatcher) { readThemeId() }
 
@@ -103,5 +107,12 @@ class StudioPreferencesStore internal constructor(
             } else {
                 backend.putBoolean(KEY_REDUCE_MOTION, override)
             }
+        }
+
+    suspend fun loadLargeTouchTargets(): Boolean = withContext(ioDispatcher) { readLargeTouchTargets() }
+
+    suspend fun setLargeTouchTargets(enabled: Boolean) =
+        withContext(ioDispatcher) {
+            backend.putBoolean(KEY_LARGE_TOUCH_TARGETS, enabled)
         }
 }

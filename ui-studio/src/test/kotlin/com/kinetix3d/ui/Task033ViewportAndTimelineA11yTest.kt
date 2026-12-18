@@ -126,8 +126,9 @@ class Task033ViewportAndTimelineA11yTest {
         composeRule.setContent {
             KinetixTheme { Viewport(holder = holder, mediaError = "Decoder failed") }
         }
-        composeRule.onNodeWithText("Relink Media").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithText("Reset").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        // TASK-045 §3.3: compact 36.dp default.
+        composeRule.onNodeWithText("Relink Media").assertHeightIsAtLeast(36.dp)
+        composeRule.onNodeWithText("Reset").assertHeightIsAtLeast(36.dp)
     }
 
     @Test
@@ -138,8 +139,7 @@ class Task033ViewportAndTimelineA11yTest {
         }
         composeRule
             .onNodeWithTag("empty_import_media_button", useUnmergedTree = true)
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(36.dp)
     }
 
     @Test

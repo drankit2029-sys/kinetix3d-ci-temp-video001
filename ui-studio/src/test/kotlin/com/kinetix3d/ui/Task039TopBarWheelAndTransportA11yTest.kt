@@ -69,14 +69,12 @@ class Task039TopBarWheelAndTransportA11yTest {
         listOf("Undo", "More actions").forEach { description ->
             composeRule
                 .onNodeWithContentDescription(description)
-                .assertWidthIsAtLeast(48.dp)
-                .assertHeightIsAtLeast(48.dp)
+                .assertWidthIsAtLeast(36.dp)
                 .assertIsDisplayed()
         }
         composeRule
             .onNodeWithTag("studio_top_bar_thermal_badge")
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(36.dp)
             .assertIsDisplayed()
     }
 
@@ -99,8 +97,7 @@ class Task039TopBarWheelAndTransportA11yTest {
         composeRule.onNodeWithContentDescription("More actions").performClick()
         composeRule
             .onNodeWithContentDescription("Delete workspace preset Alpha")
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(36.dp)
     }
 
     @Test

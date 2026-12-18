@@ -46,7 +46,13 @@ internal fun commitTextSource(
     val updated = TextClipHelper.updateTextSource(holder.timeline.demoState, clipId, transform)
     holder.timeline.applyEdit(updated)
     holder.timeline.onPersist(updated, status)
-    syncNodeGraphFromClip(holder.nodeGraph, updated.activeComposition().clips[clipId]?.nodeGraph)
+    val updatedGraph = updated.activeComposition().clips[clipId]?.nodeGraph
+    syncNodeGraphFromClip(holder.nodeGraph, updatedGraph)
+    val textNode = updatedGraph?.nodes?.values?.firstOrNull { it.schemaId == TextClipHelper.TEXT2D_SCHEMA_ID }
+    if (textNode != null) holder.nodeGraph.transientMutationManager.clearTarget(textNode.nodeId)
+    holder.renderViewState.value?.setTransientOverrides(
+        holder.nodeGraph.transientMutationManager.snapshot(),
+    )
 }
 
 /** Commits param channels on [clipId]'s kinetix.text2d node (1 Undo step). */
