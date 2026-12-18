@@ -18,7 +18,7 @@ class Task047ReleaseHygieneTest {
             .firstOrNull { File(it, "settings.gradle.kts").isFile && File(it, "app").isDirectory }
             ?: error("repository root not found from ${System.getProperty("user.dir")}")
 
-    private fun read(relative: String): String = File(repoRoot, relative).readText(encoding = "utf-8")
+    private fun read(relative: String): String = File(repoRoot, relative).readText()
 
     private val notificationStringKeys =
         listOf(
@@ -147,7 +147,7 @@ class Task047ReleaseHygieneTest {
         val strings = stringResources()
         notificationStringKeys.forEach { key ->
             val value = strings[key]
-            assertNotNull("missing string resource $key", value)
+            assertNotNull(value, "missing string resource $key")
             assertTrue("string resource $key is empty", !value.isNullOrBlank())
         }
         assertTrue(strings.getValue("export_notification_title").contains("Kinetix3D Studio"))

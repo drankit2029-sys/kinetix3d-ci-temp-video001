@@ -7,8 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.test.assertDoesNotExist
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
@@ -116,7 +114,7 @@ class Task047StudioCopyAndStateTest {
         composeRule.onNodeWithText("Permissions").assertExists()
         val source =
             File(repoRoot, "ui-studio/src/main/kotlin/com/kinetix3d/ui/PermissionHubComponents.kt")
-                .readText(encoding = "utf-8")
+                .readText()
         assertTrue(source.contains("System File Picker"))
         assertFalse(source.contains("Photo Picker & SAF"))
         assertTrue(source.contains("Kinetix3D Studio is backgrounded"))
