@@ -398,39 +398,26 @@ internal fun StudioDebugAutomationEffect(
         ) {
             dismissAllModals(holder)
         }
-        // TASK-046: archive import runs first so later hooks (seek/FX/text/export) see
-        // the imported project; a rejected archive must never crash or open a dialog.
+        // TASK-046: archive import runs first so later hooks see the imported project.
         cfg.importArchivePath?.let { archivePath ->
             withContext(Dispatchers.IO) {
-                val targetDir =
-                    File(dbgAutomationContext.filesDir, "projects/debug-imported-${System.nanoTime()}")
-                        .apply { mkdirs() }
+                val targetDir = File(dbgAutomationContext.filesDir, "projects/debug-imported-${System.nanoTime()}")
+                targetDir.mkdirs()
                 try {
                     val result =
                         FileInputStream(File(archivePath)).use { stream ->
-                            PortableProjectArchive.importArchiveFromStream(
-                                inputStream = stream,
-                                targetProjectDir = targetDir,
-                            )
+                            PortableProjectArchive.importArchiveFromStream(inputStream = stream, targetProjectDir = targetDir)
                         }
                     timeline.applyEdit(result.projectState)
                     timeline.clipDuckingByClipIdState.value = emptyMap()
                     holder.postStatusBanner("Archive imported")
-                    runCatching {
-                        Log.i(
-                            "KinetixDebug",
-                            "archive_import_result status=ok projectId=${result.projectState.projectId}",
-                        )
-                    }
+                    runCatching { Log.i("KinetixDebug", "archive_import_result status=ok projectId=${result.projectState.projectId}") }
                 } catch (t: Throwable) {
                     if (t is CancellationException) throw t
                     targetDir.deleteRecursively()
-                    // Non-blocking banner only: Phase 4 fuzzes malformed archives, so a
-                    // blocking dialog_archive_error would wedge the soak.
+                    // Non-blocking banner only: Phase 4 fuzzes archives, a dialog would wedge the soak.
                     holder.postStatusBanner("Archive rejected")
-                    runCatching {
-                        Log.i("KinetixDebug", "archive_import_result status=rejected reason=${t.message}")
-                    }
+                    runCatching { Log.i("KinetixDebug", "archive_import_result status=rejected reason=${t.message}") }
                 }
             }
         }
@@ -723,40 +710,22 @@ internal fun StudioDebugAutomationEffect(
                 }
             }
         }
-        // TASK-046 E2E hooks: strictly after seek/debugFx (so FX lands on V1, not the new
-        // TextClip) and strictly before the export block.
+        // TASK-046 E2E hooks: strictly after seek/debugFx (FX lands on V1) and before export.
         if (cfg.splitAtPlayhead) {
             val playheadUs = holder.playheadUsState.longValue
+            val comp = holder.timeline.demoState.activeComposition()
             val targetId =
                 holder.timeline.selectedClipIdState.value
-                    ?: holder.timeline.demoState
-                        .activeComposition()
-                        .clips
-                        .values
-                        .firstOrNull { playheadUs in (it.timelineInUs + 1L)..(it.timelineOutUs - 1L) }
-                        ?.clipId
-            if (targetId != null) {
-                holder.timeline.splitClip(targetId, playheadUs)
-            } else {
-                holder.timeline.splitAll(playheadUs)
-            }
+                    ?: comp.clips.values.firstOrNull { playheadUs in (it.timelineInUs + 1L)..(it.timelineOutUs - 1L) }?.clipId
+            if (targetId != null) holder.timeline.splitClip(targetId, playheadUs) else holder.timeline.splitAll(playheadUs)
             runCatching { Log.i("KinetixDebug", "split_done playheadUs=$playheadUs targetId=$targetId") }
         }
         cfg.trimEndUs?.let { newOutUs ->
+            val comp = holder.timeline.demoState.activeComposition()
             val targetId =
                 holder.timeline.selectedClipIdState.value
-                    ?: holder.timeline.demoState
-                        .activeComposition()
-                        .clips
-                        .values
-                        .firstOrNull { it.payload !is AudioClipPayload }
-                        ?.clipId
-            val clip =
-                targetId?.let {
-                    holder.timeline.demoState
-                        .activeComposition()
-                        .clips[it]
-                }
+                    ?: comp.clips.values.firstOrNull { it.payload !is AudioClipPayload }?.clipId
+            val clip = targetId?.let { comp.clips[it] }
             if (clip != null && newOutUs > clip.timelineInUs) {
                 holder.timeline.commitTrim(clip.clipId, clip.timelineInUs, newOutUs)
                 runCatching { Log.i("KinetixDebug", "trim_done clipId=${clip.clipId} newOutUs=$newOutUs") }
@@ -764,9 +733,7 @@ internal fun StudioDebugAutomationEffect(
         }
         cfg.addText2d?.let { text ->
             TextClipFactory.appendTextClip(holder, holder.playheadUsState.longValue, text.ifBlank { "Title" })
-            runCatching {
-                Log.i("KinetixDebug", "text2d_added clipId=${holder.timeline.selectedClipIdState.value}")
-            }
+            runCatching { Log.i("KinetixDebug", "text2d_added clipId=${holder.timeline.selectedClipIdState.value}") }
         }
         if (cfg.exportInUs >= 0L && cfg.exportOutUs > cfg.exportInUs) {
             holder.inPointUsState.longValue = cfg.exportInUs
