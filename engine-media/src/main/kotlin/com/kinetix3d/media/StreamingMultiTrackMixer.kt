@@ -1867,12 +1867,14 @@ fun decodeRangeToStereo48k(
 ): FloatArray? {
     val file = File(sourcePath)
     if (sourcePath.endsWith(".wav", ignoreCase = true) && file.isFile) {
-        return WavFileReader.readRange(file, startUs, durationUs)
+        WavFileReader.readRange(file, startUs, durationUs)?.let { return it }
     }
-    val extractor = android.media.MediaExtractor()
+    var extractorRef: android.media.MediaExtractor? = null
     var decoder: android.media.MediaCodec? = null
     var afd: android.content.res.AssetFileDescriptor? = null
     return try {
+        val extractor = android.media.MediaExtractor()
+        extractorRef = extractor
         afd = setExtractorDataSourceSaf(extractor, sourcePath, context)
         var trackIdx = -1
         var format: android.media.MediaFormat? = null
@@ -1984,12 +1986,12 @@ fun decodeRangeToStereo48k(
     } finally {
         runCatching { decoder?.stop() }
         runCatching { decoder?.release() }
-        runCatching { extractor.release() }
+        runCatching { extractorRef?.release() }
         runCatching { afd?.close() }
     }
 }
 
-/** Minimal 16-bit PCM WAV range reader (TASK-009A extracted stems feed A* tracks). */
+/** RIFF/WAVE subchunk-aware 16-bit PCM range reader (TASK-009A extracted stems feed A* tracks). */
 object WavFileReader {
     fun readRange(
         file: File,
@@ -1997,39 +1999,71 @@ object WavFileReader {
         durationUs: Long,
     ): FloatArray? {
         val fis = file.inputStream()
-        fis.use { input ->
-            val header = ByteArray(44)
-            if (input.read(header) < 44) return null
-            val mark = String(header, 0, 4, Charsets.US_ASCII)
-            if (mark != "RIFF") return null
-            val channels = (header[22].toInt() and 0xFF) or ((header[23].toInt() and 0xFF) shl 8)
-            val rate =
-                (header[24].toInt() and 0xFF) or ((header[25].toInt() and 0xFF) shl 8) or
-                    ((header[26].toInt() and 0xFF) shl 16) or ((header[27].toInt() and 0xFF) shl 24)
-            if (channels <= 0 || rate <= 0) return null
-            var skipFrames = (startUs * rate / 1_000_000L).coerceAtLeast(0L)
-            var toSkip = skipFrames * channels * 2L
-            while (toSkip > 0) {
-                val skipped = input.skip(toSkip)
-                if (skipped <= 0) break
-                toSkip -= skipped
+        return fis.use { input ->
+            val riff = ByteArray(12)
+            if (!readFully(input, riff, 12)) return null
+            if (ascii(riff, 0) != "RIFF" || ascii(riff, 8) != "WAVE") return null
+            var channels = 0
+            var rate = 0
+            var fmtSeen = false
+            var dataChunkSize = -1L
+            val chunkHeader = ByteArray(8)
+            while (dataChunkSize < 0L) {
+                if (!readFully(input, chunkHeader, 8)) return null
+                val chunkId = ascii(chunkHeader, 0)
+                val chunkSize = u32(chunkHeader, 4)
+                val paddedSize = chunkSize + (chunkSize and 1L)
+                when (chunkId) {
+                    "fmt " -> {
+                        if (chunkSize < 16L) return null
+                        val fmt = ByteArray(16)
+                        if (!readFully(input, fmt, 16)) return null
+                        val audioFormat = u16(fmt, 0)
+                        channels = u16(fmt, 2)
+                        val rateLong = u32(fmt, 4)
+                        val bitsPerSample = u16(fmt, 14)
+                        if (audioFormat != 1 || bitsPerSample != 16 || channels !in 1..8 || rateLong !in 1L..384_000L) {
+                            return null
+                        }
+                        rate = rateLong.toInt()
+                        if (chunkSize > 16L && !skipFully(input, paddedSize - 16L)) return null
+                        fmtSeen = true
+                    }
+                    "data" -> {
+                        if (!fmtSeen) return null
+                        dataChunkSize = chunkSize
+                    }
+                    else -> if (!skipFully(input, paddedSize)) return null
+                }
             }
+            if (!fmtSeen || dataChunkSize < 0L) return null
+            val bytesPerFrame = channels.toLong() * 2L
+            val totalDataFrames = dataChunkSize / bytesPerFrame
+            val clampedStartUs = startUs.coerceAtLeast(0L)
+            if (clampedStartUs > Long.MAX_VALUE / rate.toLong()) return FloatArray(0)
+            val skipFrames =
+                (clampedStartUs / 1_000_000L) * rate.toLong() +
+                    ((clampedStartUs % 1_000_000L) * rate.toLong()) / 1_000_000L
+            if (skipFrames >= totalDataFrames) return FloatArray(0)
+            val toSkip = skipFrames * bytesPerFrame
+            if (!skipFully(input, toSkip)) return FloatArray(0)
+            val remainingBytes = (dataChunkSize - toSkip).coerceAtLeast(0L)
+            val clampedDurationUs = durationUs.coerceAtMost(2_000_000L)
             val wantFrames =
                 if (durationUs > 0L) {
-                    (durationUs * rate.toLong() / 1_000_000L)
+                    (clampedDurationUs * rate.toLong() / 1_000_000L)
                         .coerceIn(1L, rate.toLong() * 2L)
-                        .toInt()
                 } else {
-                    rate
+                    rate.toLong()
                 }
-            val raw = ByteArray(wantFrames * channels * 2)
-            var read = 0
-            while (read < raw.size) {
-                val n = input.read(raw, read, raw.size - read)
-                if (n < 0) break
-                read += n
-            }
-            if (read < 4) return FloatArray(0)
+            val wantBytes =
+                minOf(wantFrames * bytesPerFrame, remainingBytes)
+                    .coerceAtMost(Int.MAX_VALUE.toLong())
+                    .toInt()
+            if (wantBytes < bytesPerFrame) return FloatArray(0)
+            val raw = ByteArray(wantBytes)
+            val read = readUpTo(input, raw, wantBytes)
+            if (read < bytesPerFrame) return FloatArray(0)
             val totalShorts = read / 2
             val floats =
                 FloatArray(totalShorts) { i ->
@@ -2039,8 +2073,73 @@ object WavFileReader {
                 }
             val srcFrames = totalShorts / channels
             val stereo = OfflineAudioResampler.toStereo(floats, channels, srcFrames)
-            return if (rate == 48_000) stereo else OfflineAudioResampler.resample(stereo, rate, 2, 48_000)
+            if (rate == 48_000) stereo else OfflineAudioResampler.resample(stereo, rate, 2, 48_000)
         }
+    }
+
+    private fun ascii(
+        bytes: ByteArray,
+        offset: Int,
+    ): String = String(bytes, offset, 4, Charsets.US_ASCII)
+
+    private fun u16(
+        bytes: ByteArray,
+        offset: Int,
+    ): Int = (bytes[offset].toInt() and 0xFF) or ((bytes[offset + 1].toInt() and 0xFF) shl 8)
+
+    private fun u32(
+        bytes: ByteArray,
+        offset: Int,
+    ): Long =
+        (bytes[offset].toLong() and 0xFF) or
+            ((bytes[offset + 1].toLong() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toLong() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toLong() and 0xFF) shl 24)
+
+    private fun readFully(
+        input: java.io.InputStream,
+        buffer: ByteArray,
+        length: Int,
+    ): Boolean {
+        var read = 0
+        while (read < length) {
+            val n = input.read(buffer, read, length - read)
+            if (n < 0) return false
+            read += n
+        }
+        return true
+    }
+
+    private fun readUpTo(
+        input: java.io.InputStream,
+        buffer: ByteArray,
+        length: Int,
+    ): Int {
+        var read = 0
+        while (read < length) {
+            val n = input.read(buffer, read, length - read)
+            if (n < 0) break
+            read += n
+        }
+        return read
+    }
+
+    private fun skipFully(
+        input: java.io.InputStream,
+        bytes: Long,
+    ): Boolean {
+        var remaining = bytes
+        while (remaining > 0L) {
+            val skipped = input.skip(remaining)
+            if (skipped > 0L) {
+                remaining -= skipped
+            } else if (input.read() < 0) {
+                return false
+            } else {
+                remaining -= 1L
+            }
+        }
+        return true
     }
 }
 

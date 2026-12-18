@@ -162,9 +162,9 @@ object TextClipHelper {
         val v1Index = comp0.tracks.indexOfFirst { it.trackId == "V1" }
         val upperTracks =
             when {
-                v1Index > 0 -> comp0.tracks.take(v1Index).filter { it.type == TrackType.VIDEO }
+                v1Index > 0 -> comp0.tracks.take(v1Index).filter { it.type == TrackType.VIDEO && !it.isLocked }
                 v1Index == 0 -> emptyList()
-                else -> comp0.tracks.filter { it.type == TrackType.VIDEO }
+                else -> comp0.tracks.filter { it.type == TrackType.VIDEO && !it.isLocked }
             }
         val freeUpper = upperTracks.lastOrNull { !overlaps(it.trackId, comp0) }
         val withTrack =
@@ -176,8 +176,8 @@ object TextClipHelper {
         val comp = withTrack.activeComposition()
         val chosenTrackId =
             freeUpper?.trackId
-                ?: comp.tracks.firstOrNull { it.type == TrackType.VIDEO }?.trackId
-                ?: comp0.tracks.firstOrNull { it.type == TrackType.VIDEO }?.trackId
+                ?: comp.tracks.firstOrNull { it.type == TrackType.VIDEO && !it.isLocked }?.trackId
+                ?: comp0.tracks.firstOrNull { it.type == TrackType.VIDEO && !it.isLocked }?.trackId
                 ?: "V1"
         val initialSource =
             TextSource(
