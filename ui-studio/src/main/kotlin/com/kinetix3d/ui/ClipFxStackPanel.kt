@@ -63,8 +63,8 @@ import com.kinetix3d.ui.theme.StudioCollapsibleSection
 import com.kinetix3d.ui.theme.StudioDensityTokens
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
-import com.kinetix3d.ui.theme.studioTouchTarget
 import com.kinetix3d.ui.theme.studioSurfaceClickable
+import com.kinetix3d.ui.theme.studioTouchTarget
 
 /**
  * TASK-025 §3.3: start padding aligning the "FX Stack (N)" header with InspectorFxRootPanel's

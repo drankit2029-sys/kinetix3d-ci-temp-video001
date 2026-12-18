@@ -80,8 +80,8 @@ import com.kinetix3d.ui.theme.LocalReduceMotion
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioMotion
 import com.kinetix3d.ui.theme.StudioShapeTokens
-import com.kinetix3d.ui.theme.studioTouchTarget
 import com.kinetix3d.ui.theme.studioMotionSpec
+import com.kinetix3d.ui.theme.studioTouchTarget
 
 internal const val COMPACT_PORTRAIT_DOCK_ACTION_COUNT = 5
 

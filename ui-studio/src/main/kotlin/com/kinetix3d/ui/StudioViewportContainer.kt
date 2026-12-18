@@ -119,11 +119,11 @@ import com.kinetix3d.ui.theme.StudioDialog
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioMotion
 import com.kinetix3d.ui.theme.StudioShapeTokens
-import com.kinetix3d.ui.theme.studioTouchTarget
 import com.kinetix3d.ui.theme.sanitizeTelemetryDisplayName
 import com.kinetix3d.ui.theme.studioMotionSpec
 import com.kinetix3d.ui.theme.studioSurfaceClickable
 import com.kinetix3d.ui.theme.studioTactilePressScale
+import com.kinetix3d.ui.theme.studioTouchTarget
 import com.kinetix3d.ui.workspace.BSP_MAX_LEAVES
 import com.kinetix3d.ui.workspace.WorkspacePaneType
 import com.kinetix3d.ui.workspace.leafCount
@@ -403,8 +403,10 @@ internal fun StudioViewportContainer(
                         Box(
                             modifier =
                                 Modifier
-                                    .defaultMinSize(minWidth = studioTouchTarget(36.dp), minHeight = studioTouchTarget(36.dp))
-                                    .clip(RoundedCornerShape(999.dp))
+                                    .defaultMinSize(
+                                        minWidth = studioTouchTarget(36.dp),
+                                        minHeight = studioTouchTarget(36.dp),
+                                    ).clip(RoundedCornerShape(999.dp))
                                     .background(colors.accentPrimary, RoundedCornerShape(999.dp))
                                     .clickable(role = Role.Button) { onRelinkMedia() }
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -421,8 +423,10 @@ internal fun StudioViewportContainer(
                         Box(
                             modifier =
                                 Modifier
-                                    .defaultMinSize(minWidth = studioTouchTarget(36.dp), minHeight = studioTouchTarget(36.dp))
-                                    .clip(RoundedCornerShape(999.dp))
+                                    .defaultMinSize(
+                                        minWidth = studioTouchTarget(36.dp),
+                                        minHeight = studioTouchTarget(36.dp),
+                                    ).clip(RoundedCornerShape(999.dp))
                                     .background(colors.surfaceControl, RoundedCornerShape(999.dp))
                                     .clickable(role = Role.Button) { onClearBrokenSource() }
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -467,8 +471,10 @@ internal fun StudioViewportContainer(
                         Box(
                             modifier =
                                 Modifier
-                                    .defaultMinSize(minWidth = studioTouchTarget(36.dp), minHeight = studioTouchTarget(36.dp))
-                                    .clip(RoundedCornerShape(999.dp))
+                                    .defaultMinSize(
+                                        minWidth = studioTouchTarget(36.dp),
+                                        minHeight = studioTouchTarget(36.dp),
+                                    ).clip(RoundedCornerShape(999.dp))
                                     .background(colors.accentPrimary, RoundedCornerShape(999.dp))
                                     .semantics(mergeDescendants = true) { contentDescription = "Import Media" }
                                     .testTag("empty_import_media_button")

@@ -34,9 +34,9 @@ import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.state.StatusBannerEvent
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
-import com.kinetix3d.ui.workspace.WorkspacePaneType
 import com.kinetix3d.ui.workspace.BspSplitAxis
 import com.kinetix3d.ui.workspace.WorkspaceBspNode
+import com.kinetix3d.ui.workspace.WorkspacePaneType
 import kotlinx.coroutines.delay
 
 /**

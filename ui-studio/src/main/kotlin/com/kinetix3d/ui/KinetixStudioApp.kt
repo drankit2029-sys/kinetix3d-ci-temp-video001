@@ -148,11 +148,11 @@ import com.kinetix3d.ui.state.StudioPreferencesStore
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.state.resolvePlaybackStartUs
 import com.kinetix3d.ui.theme.KinetixTheme
-import com.kinetix3d.ui.theme.studioTouchTarget
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioThemeId
+import com.kinetix3d.ui.theme.studioTouchTarget
 import com.kinetix3d.ui.workspace.WorkspaceBspRenderer
 import com.kinetix3d.ui.workspace.WorkspacePaneType
 import com.kinetix3d.ui.workspace.allLeaves
@@ -710,7 +710,11 @@ fun KinetixStudioApp(
         if (lowRamDirectExportActive) media.evictFilmstripForLowRamExport()
     }
     if (lowRamDirectExportActive) {
-        KinetixTheme(themeId = themeId, reduceMotionOverride = reduceMotionOverride, largeTouchTargets = largeTouchTargets) {
+        KinetixTheme(
+            themeId = themeId,
+            reduceMotionOverride = reduceMotionOverride,
+            largeTouchTargets = largeTouchTargets,
+        ) {
             LowRamExportProgressScreen(
                 exportStateFlow = exportStateFlow,
                 onCancel = {
@@ -1465,7 +1469,11 @@ fun KinetixStudioApp(
         },
     )
 
-    KinetixTheme(themeId = themeId, reduceMotionOverride = reduceMotionOverride, largeTouchTargets = largeTouchTargets) {
+    KinetixTheme(
+        themeId = themeId,
+        reduceMotionOverride = reduceMotionOverride,
+        largeTouchTargets = largeTouchTargets,
+    ) {
         Scaffold(
             modifier =
                 Modifier
