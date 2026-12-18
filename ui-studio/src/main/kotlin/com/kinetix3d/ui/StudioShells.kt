@@ -81,6 +81,7 @@ import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioMotion
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioMotionSpec
+import com.kinetix3d.ui.theme.studioTouchTarget
 
 internal const val COMPACT_PORTRAIT_DOCK_ACTION_COUNT = 5
 
@@ -520,11 +521,12 @@ private fun LandscapeRightSubBar(
             }
 
             LandscapeSubBarTier.DROPDOWN -> {
+                val target = studioTouchTarget(32.dp)
                 Box {
                     Box(
                         modifier =
                             Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .defaultMinSize(minWidth = target, minHeight = target)
                                 .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                                 .background(colors.surfaceControl)
                                 .semantics {
@@ -571,11 +573,12 @@ private fun LandscapeRightSubBar(
             }
         }
         Spacer(Modifier.weight(1f))
+        val paneMenuTarget = studioTouchTarget(32.dp)
         Box {
             Box(
                 modifier =
                     Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .defaultMinSize(minWidth = paneMenuTarget, minHeight = paneMenuTarget)
                         .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
                         .clickable(role = Role.Button) { paneMenuExpanded = true },
                 contentAlignment = Alignment.Center,
@@ -647,10 +650,11 @@ private fun LandscapeSegmentPill(
             label = "landscape_tab_${segment.name}",
         )
     val shape = RoundedCornerShape(StudioShapeTokens.radiusSm)
+    val segmentTarget = studioTouchTarget(32.dp)
     Box(
         modifier =
             Modifier
-                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .defaultMinSize(minWidth = segmentTarget, minHeight = segmentTarget)
                 .clip(shape)
                 .drawBehind {
                     drawRoundRect(

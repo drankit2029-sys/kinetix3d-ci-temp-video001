@@ -542,6 +542,8 @@ internal fun StudioDialogHost(
     onSelectTheme: (StudioThemeId) -> Unit = {},
     reduceMotionOverride: Boolean? = null,
     onSetReduceMotionOverride: (Boolean?) -> Unit = {},
+    largeTouchTargets: Boolean = false,
+    onSetLargeTouchTargets: (Boolean) -> Unit = {},
 ) {
     val timeline = holder.timeline
     val export = holder.export
@@ -1064,6 +1066,8 @@ internal fun StudioDialogHost(
                         onSelectTheme = onSelectTheme,
                         reduceMotionOverride = reduceMotionOverride,
                         onSetReduceMotionOverride = onSetReduceMotionOverride,
+                        largeTouchTargets = largeTouchTargets,
+                        onSetLargeTouchTargets = onSetLargeTouchTargets,
                     )
                     ProxyCacheSettingsCard(holder = holder)
                     Text(

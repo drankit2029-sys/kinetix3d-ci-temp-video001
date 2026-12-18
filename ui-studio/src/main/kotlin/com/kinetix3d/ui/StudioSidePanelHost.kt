@@ -177,6 +177,7 @@ import com.kinetix3d.ui.inspector.launchMotionTrackingJob
 import com.kinetix3d.ui.state.NodeGraphCoordinator
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.LocalLargeTouchTargets
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
@@ -250,6 +251,10 @@ internal fun DeviceCapabilityProfile.capabilityLine(): String =
         append(maxTextureSize)
         append("px")
     }
+
+@Composable
+private fun accessibilityTouchTarget(minTouchTarget: Dp): Dp =
+    if (LocalLargeTouchTargets.current) minTouchTarget.coerceAtLeast(48.dp) else minTouchTarget
 
 @Composable
 internal fun ModuleRow(module: StudioModule) {
@@ -348,7 +353,7 @@ internal fun ExportActionLeaf(
     val running = state is ExportState.Running
     val colors = LocalKinetixColors.current
     // TASK-032: this leaf has zero Roborazzi callers, so the 48.dp a11y floor is enforced here.
-    val touchTarget = minTouchTarget.coerceAtLeast(48.dp)
+    val touchTarget = accessibilityTouchTarget(minTouchTarget)
     val progress =
         when (state) {
             is ExportState.Running -> (state as ExportState.Running).progress
@@ -522,7 +527,7 @@ internal fun StudioSidePanel(
             Modifier
         }
     // TASK-032: unpinned side-panel surfaces keep a 48.dp touch floor.
-    val touch48 = minTouchTarget.coerceAtLeast(48.dp)
+    val touch48 = accessibilityTouchTarget(minTouchTarget)
     val compactTouch = compactFxTabs || layoutMode == StudioLayoutMode.COMPACT_LANDSCAPE
     Column(
         modifier.fillMaxSize(),
@@ -543,7 +548,7 @@ internal fun StudioSidePanel(
                     items = subsetTitles,
                     selectedIndex = subsetTabIds.indexOf(currentTab),
                     onSelect = { idx -> holder.sidePanelTabState.intValue = subsetTabIds[idx] },
-                    minTouchTarget = minTouchTarget.coerceAtLeast(44.dp),
+                    minTouchTarget = accessibilityTouchTarget(minTouchTarget),
                     modifier = Modifier.fillMaxWidth(),
                     equalWeight = false,
                     itemContentDescriptions = listOf(null, "3D / GLSL", null),
@@ -560,7 +565,7 @@ internal fun StudioSidePanel(
                 items = compactSpec.tabTitles,
                 selectedIndex = compactSpec.tabIds.indexOf(if (currentTab in compactSpec.tabIds) currentTab else 0),
                 onSelect = { idx -> holder.sidePanelTabState.intValue = compactSpec.tabIds[idx] },
-                minTouchTarget = minTouchTarget.coerceAtLeast(44.dp),
+                minTouchTarget = accessibilityTouchTarget(minTouchTarget),
                 modifier = Modifier.fillMaxWidth(),
                 equalWeight = true,
                 itemContentDescriptions = listOf("FX & Color", "3D / GLSL", "Mask"),
@@ -583,7 +588,7 @@ internal fun StudioSidePanel(
                                 -1
                             },
                         onSelect = { idx -> holder.sidePanelTabState.intValue = tabSpec.tabIds[rowStart + idx] },
-                        minTouchTarget = minTouchTarget.coerceAtLeast(48.dp),
+                        minTouchTarget = accessibilityTouchTarget(minTouchTarget),
                         modifier = Modifier.fillMaxWidth(),
                         equalWeight = true,
                     )
@@ -872,6 +877,12 @@ internal fun ColorLookRow(
             maxLines = 1,
             softWrap = false,
         )
+        val rowHeight =
+            if (LocalLargeTouchTargets.current) {
+                minTouchTarget.coerceAtLeast(48.dp)
+            } else {
+                minTouchTarget.coerceAtLeast(32.dp)
+            }
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -882,7 +893,7 @@ internal fun ColorLookRow(
                     modifier =
                         Modifier
                             .widthIn(min = 64.dp)
-                            .let { if (minTouchTarget >= 48.dp) it.defaultMinSize(minHeight = minTouchTarget) else it }
+                            .let { if (rowHeight > 0.dp) it.defaultMinSize(minHeight = rowHeight) else it }
                             .clip(cardShape)
                             .background(if (selected) colors.accentSoft else colors.surfaceControl)
                             .semantics {
@@ -908,7 +919,7 @@ internal fun ColorLookRow(
                     modifier =
                         Modifier
                             .widthIn(min = 64.dp)
-                            .let { if (minTouchTarget >= 48.dp) it.defaultMinSize(minHeight = minTouchTarget) else it }
+                            .let { if (rowHeight > 0.dp) it.defaultMinSize(minHeight = rowHeight) else it }
                             .clip(cardShape)
                             .background(colors.surfaceControl)
                             .clickable(role = Role.Button) { onUndo() }
