@@ -56,7 +56,10 @@ class Task045ProjectEditorLockedGroupTest {
             linkGroupId = linkGroupId,
         )
 
-    private fun lockedTrack(id: String, type: TrackType = TrackType.VIDEO): TrackNode = TrackNode(id, type, isLocked = true)
+    private fun lockedTrack(
+        id: String,
+        type: TrackType = TrackType.VIDEO,
+    ): TrackNode = TrackNode(id, type, isLocked = true)
 
     @Test
     fun splitClipRejectedOnLockedPrimaryTrack() {
@@ -80,7 +83,14 @@ class Task045ProjectEditorLockedGroupTest {
                 tracks = listOf(TrackNode("V1", TrackType.VIDEO), lockedTrack("A1", TrackType.AUDIO)),
             )
         assertSame(state, ProjectEditor.splitClip(state, "v1", 1_000_000L))
-        assertEquals("g1", state.activeComposition().clips.getValue("v1").linkGroupId)
+        assertEquals(
+            "g1",
+            state
+                .activeComposition()
+                .clips
+                .getValue("v1")
+                .linkGroupId,
+        )
     }
 
     @Test

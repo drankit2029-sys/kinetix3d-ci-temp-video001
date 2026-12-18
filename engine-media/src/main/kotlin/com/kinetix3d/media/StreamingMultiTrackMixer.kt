@@ -2029,11 +2029,15 @@ object WavFileReader {
                         if (chunkSize > 16L && !skipFully(input, paddedSize - 16L)) return null
                         fmtSeen = true
                     }
+
                     "data" -> {
                         if (!fmtSeen) return null
                         dataChunkSize = chunkSize
                     }
-                    else -> if (!skipFully(input, paddedSize)) return null
+
+                    else -> {
+                        if (!skipFully(input, paddedSize)) return null
+                    }
                 }
             }
             if (!fmtSeen || dataChunkSize < 0L) return null
@@ -2051,15 +2055,12 @@ object WavFileReader {
             val clampedDurationUs = durationUs.coerceAtMost(2_000_000L)
             val wantFrames =
                 if (durationUs > 0L) {
-                    (clampedDurationUs * rate.toLong() / 1_000_000L)
-                        .coerceIn(1L, rate.toLong() * 2L)
+                    (clampedDurationUs * rate.toLong() / 1_000_000L).coerceIn(1L, rate.toLong() * 2L)
                 } else {
                     rate.toLong()
                 }
             val wantBytes =
-                minOf(wantFrames * bytesPerFrame, remainingBytes)
-                    .coerceAtMost(Int.MAX_VALUE.toLong())
-                    .toInt()
+                minOf(wantFrames * bytesPerFrame, remainingBytes).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
             if (wantBytes < bytesPerFrame) return FloatArray(0)
             val raw = ByteArray(wantBytes)
             val read = readUpTo(input, raw, wantBytes)

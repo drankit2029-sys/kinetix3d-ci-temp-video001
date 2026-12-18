@@ -112,7 +112,9 @@ class Task045WavChunkAndFallbackTest {
         val noWave = "RIFF".toByteArray() + u32(4L) + "AVI ".toByteArray()
         assertNull(WavFileReader.readRange(tempWav(noWave), 0L, 0L))
         assertNull(WavFileReader.readRange(tempWav(wav(chunk("data", ByteArray(8)))), 0L, 0L))
-        assertNull(WavFileReader.readRange(tempWav(wav(fmtChunk(1, 1, 500_000, 16), chunk("data", ByteArray(8)))), 0L, 0L))
+        assertNull(
+            WavFileReader.readRange(tempWav(wav(fmtChunk(1, 1, 500_000, 16), chunk("data", ByteArray(8)))), 0L, 0L),
+        )
         assertNull(WavFileReader.readRange(tempWav(wav(fmtChunk(1, 1, 0, 16), chunk("data", ByteArray(8)))), 0L, 0L))
     }
 

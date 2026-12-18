@@ -1,10 +1,21 @@
 package com.kinetix3d.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.ui.state.StudioPreferencesBackend
 import com.kinetix3d.ui.state.StudioPreferencesStore
+import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.KinetixTheme
 import com.kinetix3d.ui.theme.LocalLargeTouchTargets
 import com.kinetix3d.ui.theme.studioTouchTarget
@@ -107,6 +118,58 @@ class Task045CompactUiAndA11yToggleTest {
     fun appearanceCardShowsAccessibilitySubtitleWhenEnabled() {
         composeRule.setContent { KinetixTheme { appearanceCard(large = true) } }
         composeRule.onNodeWithText("48dp minimum targets (Accessibility)").assertExists()
+    }
+
+    @Test
+    fun landscapeSubBarCompactDefaultVs48() {
+        var large by mutableStateOf(false)
+        composeRule.setContent {
+            KinetixTheme(largeTouchTargets = large) {
+                Box(Modifier.requiredSize(1000.dp, 412.dp)) {
+                    PhoneLandscapeSplitLayout(
+                        splitFractionState = remember { mutableFloatStateOf(0.6f) },
+                        onSplitFractionChange = {},
+                        onResetSplitFraction = {},
+                        activeSegment = LandscapeRightSegment.FX_COLOR,
+                        onSelectSegment = {},
+                        previewSlot = { _ -> },
+                        timelineSlot = { _ -> },
+                        fxInspectorSlot = { _ -> },
+                        audioMixerSlot = { _ -> },
+                        topBarSlot = { _ -> },
+                    )
+                }
+            }
+        }
+        val menu = composeRule.onNodeWithContentDescription("Pane menu")
+        menu.assertHeightIsAtLeast(32.dp)
+        assertTrue(runCatching { menu.assertHeightIsAtLeast(48.dp) }.isFailure)
+        composeRule.runOnIdle { large = true }
+        menu.assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun clipFxIconButtonsCompactDefaultVs48() {
+        var large by mutableStateOf(false)
+        val holder = StudioStateHolder(demoProjectState())
+        val graph =
+            holder.timeline.demoState
+                .activeComposition()
+                .clips.values
+                .first()
+                .nodeGraph
+        composeRule.setContent {
+            KinetixTheme(largeTouchTargets = large) {
+                Box(Modifier.requiredSize(400.dp, 480.dp)) {
+                    ClipFxStackPanel(holder = holder, effectiveNodeGraph = graph, activeClipProvider = { null })
+                }
+            }
+        }
+        val add = composeRule.onNodeWithContentDescription("+ Add Effect")
+        add.assertHeightIsAtLeast(36.dp)
+        assertTrue(runCatching { add.assertHeightIsAtLeast(48.dp) }.isFailure)
+        composeRule.runOnIdle { large = true }
+        add.assertHeightIsAtLeast(48.dp)
     }
 
     @androidx.compose.runtime.Composable

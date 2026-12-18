@@ -1,12 +1,12 @@
 package com.kinetix3d.render
 
 import com.kinetix3d.model.DeviceCapabilityProfile
-import com.kinetix3d.model.GraphNode
 import com.kinetix3d.model.GpuCodecQuirks
+import com.kinetix3d.model.GraphNode
 import com.kinetix3d.model.NodeGraph
+import com.kinetix3d.model.NodeInput
 import com.kinetix3d.model.Stage3DAndSimSchemas
 import com.kinetix3d.model.TilingCapability
-import com.kinetix3d.model.NodeInput
 import com.kinetix3d.render.glsl.GlslError
 import com.kinetix3d.render.glsl.LiveGlslSandboxKernel
 import com.kinetix3d.render.kernels.Particles2DKernel
@@ -34,7 +34,13 @@ class Task045GlslSandboxBlankPassthroughTest {
             height: Int,
             bytes: Long,
         ): ReferenceCountedFboPool.Handle =
-            ReferenceCountedFboPool.Handle(framebufferId = 7, textureId = 8, width = width, height = height, bytes = bytes)
+            ReferenceCountedFboPool.Handle(
+                framebufferId = 7,
+                textureId = 8,
+                width = width,
+                height = height,
+                bytes = bytes,
+            )
 
         override fun createDepth(
             width: Int,
@@ -98,7 +104,10 @@ class Task045GlslSandboxBlankPassthroughTest {
                 }
             val graph =
                 NodeGraph(
-                    nodes = persistentMapOf(nodeId to GraphNode(nodeId = nodeId, schemaId = "core.glslSandbox", inputs = inputs)),
+                    nodes =
+                        persistentMapOf(
+                            nodeId to GraphNode(nodeId = nodeId, schemaId = "core.glslSandbox", inputs = inputs),
+                        ),
                 )
             return NodePassContext().apply {
                 this.graph = graph
@@ -113,7 +122,8 @@ class Task045GlslSandboxBlankPassthroughTest {
                         isBarrier = false,
                         usesUnderlyingComposite = false,
                     )
-                this.tile = TilePlan(output = DoDRect(0f, 0f, 16f, 16f), requiredRoI = DoDRect(0f, 0f, 16f, 16f), apronPx = 0)
+                this.tile =
+                    TilePlan(output = DoDRect(0f, 0f, 16f, 16f), requiredRoI = DoDRect(0f, 0f, 16f, 16f), apronPx = 0)
                 this.roiWidth = 16
                 this.roiHeight = 16
                 this.currentTexture = 42
