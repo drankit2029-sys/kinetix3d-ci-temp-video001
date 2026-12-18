@@ -162,13 +162,14 @@ class AudioTimeRemapResampler(
     companion object {
         /** 49,152 frames = 1,024 ms @ 48 kHz (384 KB interleaved stereo). */
         const val DEFAULT_CAPACITY_FRAMES: Int = 49_152
+        const val MAX_CAPACITY_FRAMES: Int = 1_048_576
         const val MIN_RATE: Double = 0.05
         const val MAX_RATE: Double = 16.0
         private const val CHANNELS = 2
         private const val RATE_EVAL_FRAMES = 64
     }
 
-    private val capacity: Int = capacityFrames.coerceAtLeast(4)
+    private val capacity: Int = capacityFrames.coerceIn(4, MAX_CAPACITY_FRAMES)
     private val buf = FloatArray(capacity * CHANNELS)
     private var headFrame = 0
     private var bufferedFrames = 0
@@ -249,7 +250,8 @@ class AudioTimeRemapResampler(
     ): Int {
         val safeRate = sanitizeRate(maxRate)
         val lookahead = if (quality == ResampleQuality.CUBIC) 3 else 2
-        return ceil(outFrames.coerceAtLeast(0) * safeRate).toInt() + lookahead
+        val needed = ceil(outFrames.coerceAtLeast(0).toDouble() * safeRate) + lookahead.toDouble()
+        return if (needed >= Int.MAX_VALUE.toDouble()) Int.MAX_VALUE else needed.toInt()
     }
 
     /**

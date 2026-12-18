@@ -94,7 +94,7 @@ class Task029AppHardeningTest {
         val pins =
             mapOf(
                 "ui-studio/src/main/kotlin/com/kinetix3d/ui/LiveGlslEditorSheet.kt" to
-                    "1ff4d9203ca2148751c4fa99ef51b0d49413ba9437ffcd6ca58ddcd103bf967d",
+                    "f52004dda354d93986a8cd1bc7a4b88b01b8b3210ec5ec3ab53b7550a92787e2",
                 "ui-studio/src/main/kotlin/com/kinetix3d/ui/OmniTrackpadDeck.kt" to
                     "0d2aa505ddfd23d00ced237247eb6f4a862d525c52eef813c76a352fc345fd26",
             )

@@ -137,22 +137,23 @@ class ExportForegroundService : Service() {
         generation: Long,
     ) {
         if (isJobCancelled() || !exportRunGate.isCurrent(generation)) return
+        val safeProgress = sanitizeExportProgress(progress)
         val totalFrames = computeTotalExportFrames(request.durationUs, request.fps)
-        val completed = (progress.coerceIn(0f, 1f) * totalFrames).toInt().coerceAtMost(totalFrames)
+        val completed = (safeProgress * totalFrames).toInt().coerceAtMost(totalFrames)
         val now = System.currentTimeMillis()
         val deltaFrames = completed - (lastProgressValue * totalFrames).toInt()
         if (deltaFrames > 0 && lastProgressEmitMs > 0L) {
             val frameMs = (now - lastProgressEmitMs).toDouble() / deltaFrames
             emaFrameMs = if (emaFrameMs == 0.0) frameMs else 0.2 * frameMs + 0.8 * emaFrameMs
         }
-        if (now - lastProgressEmitMs < 100L && progress < 1f) return
+        if (shouldThrottleExportProgress(now, lastProgressEmitMs, safeProgress)) return
         lastProgressEmitMs = now
-        lastProgressValue = progress
+        lastProgressValue = safeProgress
         val remaining = (totalFrames - completed).coerceAtLeast(0)
         val etaSeconds = if (emaFrameMs > 0.0) (remaining * emaFrameMs / 1000.0).toInt() else null
         mutableState.value =
             ExportState.Running(
-                progress = progress.coerceIn(0f, 1f),
+                progress = safeProgress,
                 completedFrames = completed,
                 totalFrames = totalFrames,
                 etaSeconds = etaSeconds,
@@ -974,22 +975,25 @@ class ExportForegroundService : Service() {
     private fun notification(
         progress: Float,
         text: String,
-    ) = NotificationCompat
-        .Builder(this, CHANNEL_ID)
-        .setSmallIcon(android.R.drawable.stat_sys_upload)
-        .setContentTitle("Kinetix3D export")
-        .setContentText(text)
-        .setProgress(100, (progress * 100f).toInt(), false)
-        .setOngoing(true)
-        .setContentIntent(
-            PendingIntent.getActivity(
-                this,
-                0,
-                Intent(this, MainActivity::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            ),
-        ).addAction(0, "Cancel", cancelPendingIntent())
-        .build()
+    ): android.app.Notification {
+        val safeProgress = sanitizeExportProgress(progress)
+        return NotificationCompat
+            .Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("Kinetix3D export")
+            .setContentText(text)
+            .setProgress(100, (safeProgress * 100f).toInt(), false)
+            .setOngoing(true)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this,
+                    0,
+                    Intent(this, MainActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                ),
+            ).addAction(0, "Cancel", cancelPendingIntent())
+            .build()
+    }
 
     private fun notifyCompletion(
         uri: String,
@@ -1223,6 +1227,16 @@ internal fun computeWavProgress(
     if (totalFrames <= 0.0) return 0f
     return (writtenFrames / totalFrames.toFloat()).coerceIn(0f, 0.99f)
 }
+
+internal fun sanitizeExportProgress(progress: Float): Float =
+    if (progress.isFinite()) progress.coerceIn(0f, 1f).let { if (it == 0f) 0f else it } else 0f
+
+internal fun shouldThrottleExportProgress(
+    nowMs: Long,
+    lastEmitMs: Long,
+    safeProgress: Float,
+    minIntervalMs: Long = 100L,
+): Boolean = (nowMs - lastEmitMs) < minIntervalMs && safeProgress < 1f
 
 /**
  * Deletes a per-run project snapshot only when it is an export snapshot file

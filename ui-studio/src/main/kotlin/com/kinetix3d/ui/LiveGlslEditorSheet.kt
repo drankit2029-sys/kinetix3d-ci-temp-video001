@@ -37,6 +37,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.mapSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,6 +102,16 @@ fun liveGlslSheetGesturesEnabled(
 /** Minimum touch target for the Reset / Apply actions. */
 val GLSL_ACTION_MIN_TARGET = 44.dp
 
+private val ParamValuesSaver =
+    mapSaver<Map<String, FloatArray>>(
+        save = { map -> map.mapValues { (_, arr) -> arr.toList() } },
+        restore = { restored ->
+            restored.mapValues { (_, v) ->
+                (v as? List<*>)?.mapNotNull { (it as? Number)?.toFloat() }?.toFloatArray() ?: FloatArray(0)
+            }
+        },
+    )
+
 /**
  * Lightweight recipe UI model. Defined inside :ui-studio so the editor sheet
  * stays DECOUPLED from :engine-render (no GlslRecipe import leaks in).
@@ -140,7 +152,10 @@ fun LiveGlslEditorSheet(
 ) {
     val touchTarget = Stage3DViewportMath.touchTarget(layoutMode, 0)
     val actionTarget = maxOf(GLSL_ACTION_MIN_TARGET, touchTarget)
-    var draftValue by remember { mutableStateOf(TextFieldValue(source)) }
+    var draftValue by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(source))
+    }
+    var lastSyncedSource by rememberSaveable { mutableStateOf(source) }
     var fieldFocused by remember { mutableStateOf(false) }
     val activeChangeState = rememberUpdatedState(onTextInputOrModalActiveChange)
     val configuration = LocalConfiguration.current
@@ -150,8 +165,11 @@ fun LiveGlslEditorSheet(
 
     // External source changes (recipe/reset/host) resync the draft.
     LaunchedEffect(source) {
-        if (draftValue.text != source) {
-            draftValue = TextFieldValue(source, selection = TextRange(source.length))
+        if (source != lastSyncedSource) {
+            lastSyncedSource = source
+            if (draftValue.text != source) {
+                draftValue = TextFieldValue(source, selection = TextRange(source.length))
+            }
         }
     }
 
@@ -171,14 +189,19 @@ fun LiveGlslEditorSheet(
     val validateState = rememberUpdatedState(validateGlsl)
     // 150 ms debounce + off-main validation: keystrokes never block the UI thread.
     var validation by remember { mutableStateOf(GlslValidationUi(null, emptyList())) }
+    var hasValidated by remember { mutableStateOf(false) }
     LaunchedEffect(draft) {
         delay(150L)
         validation = withContext(Dispatchers.Default) { validateState.value(draft) }
+        hasValidated = true
     }
     val activeError = compileError ?: validation.error
     // Preserve already-edited @param values across code edits; hydrate new params.
-    var paramValues by remember { mutableStateOf(emptyMap<String, FloatArray>()) }
-    LaunchedEffect(validation.params) {
+    var paramValues by rememberSaveable(stateSaver = ParamValuesSaver) {
+        mutableStateOf(emptyMap<String, FloatArray>())
+    }
+    LaunchedEffect(validation.params, hasValidated) {
+        if (!hasValidated) return@LaunchedEffect
         paramValues =
             validation.params.associate { param ->
                 param.name to (paramValues[param.name] ?: param.defaultValue.toFloatArray())
@@ -390,14 +413,35 @@ fun LiveGlslEditorSheet(
                         val components = maxOf(1, values.size)
                         for (ci in 0 until components) {
                             val compLabel =
-                                if (components == 1) param.name else "${param.name}.${"xyzw".getOrElse(ci) { 'x' }}"
+                                if (components == 1) {
+                                    param.name
+                                } else {
+                                    "${param.name}.${"xyzw".getOrElse(ci) { 'x' }}"
+                                }
+                            val safeMin = if (param.min.isFinite()) param.min else 0f
+                            val safeMax = if (param.max.isFinite()) param.max else safeMin + 1f
+                            val lo = minOf(safeMin, safeMax)
+                            val maxBound = maxOf(safeMin, safeMax)
+                            val hi =
+                                when {
+                                    maxBound > lo -> maxBound
+                                    lo < Float.MAX_VALUE -> java.lang.Math.nextUp(lo)
+                                    else -> lo
+                                }
+                            val rawVal = values.getOrElse(ci) { lo }
+                            val safeVal = if (rawVal.isFinite()) rawVal.coerceIn(lo, hi) else lo
                             StudioCapsuleSlider(
                                 label = compLabel,
-                                value = values.getOrElse(ci) { 0f }.coerceIn(param.min, param.max),
-                                valueRange = param.min..param.max,
-                                formattedValue = "%.3f".format(values.getOrElse(ci) { 0f }),
+                                value = safeVal,
+                                valueRange = lo..hi,
+                                formattedValue = String.format(java.util.Locale.US, "%.3f", safeVal),
                                 onValueChange = { newVal ->
-                                    val updated = values.copyOf()
+                                    val updated =
+                                        if (ci < values.size) {
+                                            values.copyOf()
+                                        } else {
+                                            FloatArray(ci + 1) { if (it < values.size) values[it] else lo }
+                                        }
                                     updated[ci] = newVal
                                     paramValues = paramValues + (param.name to updated)
                                     previewState.value(param.name, updated)

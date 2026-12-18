@@ -48,26 +48,36 @@ object AudioFormatDecodeHelper {
         offset: Int,
         size: Int,
         pcmEncoding: Int,
-    ): FloatArray =
-        when (pcmEncoding) {
-            PCM_FLOAT -> decodeFloat(buffer, offset, size)
-            PCM_24BIT_PACKED -> decode24Bit(buffer, offset, size)
-            PCM_32BIT -> decode32Bit(buffer, offset, size)
-            else -> decode16Bit(buffer, offset, size)
+    ): FloatArray {
+        val cap = buffer.capacity()
+        if (offset < 0 || size <= 0 || offset >= cap) return FloatArray(0)
+        val safeSize = minOf(size.toLong(), cap.toLong() - offset.toLong()).toInt()
+        return when (pcmEncoding) {
+            PCM_FLOAT -> decodeFloat(buffer, offset, safeSize)
+            PCM_24BIT_PACKED -> decode24Bit(buffer, offset, safeSize)
+            PCM_32BIT -> decode32Bit(buffer, offset, safeSize)
+            else -> decode16Bit(buffer, offset, safeSize)
         }
+    }
 
     private fun slice(
         buffer: ByteBuffer,
         offset: Int,
         byteCount: Int,
-    ): ByteBuffer =
-        buffer
-            .duplicate()
-            .apply {
-                position(offset)
-                limit(offset + byteCount)
-            }.slice()
-            .order(ByteOrder.nativeOrder())
+    ): ByteBuffer {
+        val dup = buffer.duplicate()
+        val cap = dup.capacity()
+        val safeOffset = offset.coerceIn(0, cap)
+        val end =
+            minOf(
+                cap.toLong(),
+                safeOffset.toLong() + byteCount.coerceAtLeast(0).toLong(),
+            ).toInt()
+        dup.clear()
+        dup.limit(end)
+        dup.position(safeOffset)
+        return dup.slice().order(ByteOrder.nativeOrder())
+    }
 
     private fun decode16Bit(
         buffer: ByteBuffer,

@@ -33,7 +33,7 @@ data class StreamingBeatResult(
 }
 
 /** RBJ biquad (direct-form-I). Pure JVM; coefficients are pre-normalized by a0. */
-private class BiquadFilter(
+internal class BiquadFilter(
     private val b0: Float,
     private val b1: Float,
     private val b2: Float,
@@ -46,9 +46,10 @@ private class BiquadFilter(
     private var y2 = 0f
 
     fun process(input: Float): Float {
-        val output = b0 * input + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        val safeInput = if (input.isFinite()) input else 0f
+        val output = b0 * safeInput + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
         x2 = x1
-        x1 = input
+        x1 = safeInput
         y2 = y1
         y1 = output
         return output
@@ -60,10 +61,14 @@ private class BiquadFilter(
         private fun safeCutoff(
             sampleRate: Int,
             cutoffHz: Float,
+            fallbackHz: Float,
         ): Float {
             val sr = sampleRate.coerceAtLeast(8_000)
-            return cutoffHz.coerceIn(20f, sr * 0.45f)
+            val finite = if (cutoffHz.isFinite()) cutoffHz else fallbackHz
+            return finite.coerceIn(20f, sr * 0.45f)
         }
+
+        private fun safeQ(q: Float): Float = if (q.isFinite() && q > 0f) q.coerceIn(0.1f, 20f) else DEFAULT_Q
 
         fun lowPass(
             sampleRate: Int,
@@ -71,10 +76,11 @@ private class BiquadFilter(
             q: Float = DEFAULT_Q,
         ): BiquadFilter {
             val sr = sampleRate.coerceAtLeast(8_000)
-            val fc = safeCutoff(sr, cutoffHz)
+            val fc = safeCutoff(sr, cutoffHz, 250f)
             val w0 = (2.0 * PI * fc / sr).toFloat()
             val cosW = cos(w0)
-            val alpha = (sin(w0) / (2.0 * q)).toFloat()
+            val safeQVal = safeQ(q)
+            val alpha = (sin(w0) / (2.0 * safeQVal)).toFloat()
             val a0 = 1f + alpha
             return BiquadFilter(
                 b0 = ((1f - cosW) / 2f) / a0,
@@ -91,10 +97,11 @@ private class BiquadFilter(
             q: Float = DEFAULT_Q,
         ): BiquadFilter {
             val sr = sampleRate.coerceAtLeast(8_000)
-            val fc = safeCutoff(sr, cutoffHz)
+            val fc = safeCutoff(sr, cutoffHz, 1_000f)
             val w0 = (2.0 * PI * fc / sr).toFloat()
             val cosW = cos(w0)
-            val alpha = (sin(w0) / (2.0 * q)).toFloat()
+            val safeQVal = safeQ(q)
+            val alpha = (sin(w0) / (2.0 * safeQVal)).toFloat()
             val a0 = 1f + alpha
             return BiquadFilter(
                 b0 = alpha / a0,
@@ -111,10 +118,11 @@ private class BiquadFilter(
             q: Float = DEFAULT_Q,
         ): BiquadFilter {
             val sr = sampleRate.coerceAtLeast(8_000)
-            val fc = safeCutoff(sr, cutoffHz)
+            val fc = safeCutoff(sr, cutoffHz, 4_000f)
             val w0 = (2.0 * PI * fc / sr).toFloat()
             val cosW = cos(w0)
-            val alpha = (sin(w0) / (2.0 * q)).toFloat()
+            val safeQVal = safeQ(q)
+            val alpha = (sin(w0) / (2.0 * safeQVal)).toFloat()
             val a0 = 1f + alpha
             return BiquadFilter(
                 b0 = ((1f + cosW) / 2f) / a0,
@@ -332,7 +340,8 @@ class StreamingBeatAccumulator(
                 0.15f * maxOf(0f, highRmsHops[i] - highRmsHops[i - 1])
         }
 
-        val multiplier = 2.4f - sensitivity.coerceIn(0f, 1f) * 1.4f
+        val safeSensitivity = if (sensitivity.isFinite()) sensitivity.coerceIn(0f, 1f) else 0.5f
+        val multiplier = 2.4f - safeSensitivity * 1.4f
         val minSpacingUs = minSpacingMs.coerceAtLeast(50).toLong() * 1_000L
         val beatPtsUs = mutableListOf<Long>()
         var lastBeatPtsUs = Long.MIN_VALUE
@@ -581,15 +590,19 @@ object StreamingBeatAnalyzer {
         acc: StreamingBeatAccumulator,
         scratch: PcmScratch,
     ) {
+        val cap = buffer.capacity()
+        if (info.offset < 0 || info.size <= 0 || info.offset >= cap) return
+        val safeSize = minOf(info.size.toLong(), cap.toLong() - info.offset.toLong()).toInt()
         val slice = buffer.duplicate()
+        slice.clear()
+        slice.limit(info.offset + safeSize)
         slice.position(info.offset)
-        slice.limit(info.offset + info.size)
         slice.order(java.nio.ByteOrder.nativeOrder())
         when (pcmEncoding) {
             AudioFormat.ENCODING_PCM_8BIT -> {
                 var offset = 0
-                while (offset < info.size) {
-                    val chunk = minOf(info.size - offset, scratch.bytes.size)
+                while (offset < safeSize) {
+                    val chunk = minOf(safeSize - offset, scratch.bytes.size)
                     slice.get(scratch.bytes, 0, chunk)
                     acc.feedInterleavedPcm8(scratch.bytes, chunk)
                     offset += chunk
