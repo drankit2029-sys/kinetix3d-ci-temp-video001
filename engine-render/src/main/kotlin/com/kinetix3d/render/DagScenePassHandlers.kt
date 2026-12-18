@@ -61,6 +61,19 @@ internal class DagScenePassHandlers(
     private val adoptOutput: (NodePassContext, ReferenceCountedFboPool.Handle) -> Unit,
     private val skip: (NodePassContext) -> Boolean,
     private val checkGl: (String) -> Unit,
+    private val passThroughRender: (Int, Int, Int, Int) -> Unit = { tex, fb, w, h ->
+        passThrough.render(
+            inputTexture = tex,
+            outputFramebuffer = fb,
+            width = w,
+            height = h,
+            tileOffsetX = 0f,
+            tileOffsetY = 0f,
+            tileScaleX = 1f,
+            tileScaleY = 1f,
+        )
+    },
+    private val releaseGlslKernel: (LiveGlslSandboxKernel) -> Unit = { it.release() },
 ) {
     private var alphaOverPassInstance: AlphaOverCompositePass? = null
     private var stage3dFrameCounter: Int = 0
@@ -68,13 +81,13 @@ internal class DagScenePassHandlers(
     private val fallbackCamera = Camera3DController()
     private var particlePositionsScratch = FloatArray(0)
     private var particleInstanceScratch = FloatArray(0)
-    private val glslAxisKeyCache = HashMap<String, Pair<String, String>>()
+    internal val glslAxisKeyCache = HashMap<String, Pair<String, String>>()
 
     /** Legacy scratch slots kept for the internal acquireGlslParamSlot(name, arity) seam. */
     private val glslParamScratch = HashMap<String, FloatArray>()
 
     /** Bounded per-node GLSL sandbox states: one compiled program per node, LRU-evicted. */
-    private val glslNodeCache =
+    internal val glslNodeCache =
         object : LinkedHashMap<String, GlslNodeState>(MAX_GLSL_NODE_CACHE, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, GlslNodeState>): Boolean {
                 if (size <= MAX_GLSL_NODE_CACHE) return false
@@ -403,16 +416,7 @@ internal class DagScenePassHandlers(
         val out = pool.acquire(ctx.roiWidth, ctx.roiHeight) ?: return false
         if (quirks.disableGlslSandbox) {
             // Kill switch: never compile user GLSL; pass the input through.
-            passThrough.render(
-                inputTexture = ctx.currentTexture,
-                outputFramebuffer = out.framebufferId,
-                width = ctx.roiWidth,
-                height = ctx.roiHeight,
-                tileOffsetX = 0f,
-                tileOffsetY = 0f,
-                tileScaleX = 1f,
-                tileScaleY = 1f,
-            )
+            passThroughRender(ctx.currentTexture, out.framebufferId, ctx.roiWidth, ctx.roiHeight)
             adoptOutput(ctx, out)
             checkGl("glsl-sandbox-disabled")
             return true
@@ -429,11 +433,18 @@ internal class DagScenePassHandlers(
             entry.paramScratch.clear()
             glslAxisKeyCache.clear()
             if (glslSource.isBlank()) {
+                if (entry.ownsKernel) releaseGlslKernel(entry.kernel)
                 onGlslErrors(emptyList())
             } else {
                 val compiled = entry.kernel.compile(glslSource)
                 onGlslErrors(if (compiled) emptyList() else entry.kernel.lastErrors)
             }
+        }
+        if (glslSource.isBlank()) {
+            passThroughRender(ctx.currentTexture, out.framebufferId, ctx.roiWidth, ctx.roiHeight)
+            adoptOutput(ctx, out)
+            checkGl("glsl-sandbox-blank")
+            return true
         }
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, out.framebufferId)
         GLES20.glViewport(0, 0, ctx.roiWidth, ctx.roiHeight)
@@ -695,7 +706,7 @@ internal class DagScenePassHandlers(
      * additional distinct node owns its own program so 2+ sandbox nodes never
      * recompile each other's shader every frame.
      */
-    private fun glslStateFor(nodeId: String): GlslNodeState {
+    internal fun glslStateFor(nodeId: String): GlslNodeState {
         glslNodeCache[nodeId]?.let { return it }
         val reuseInjected = glslNodeCache.isEmpty()
         val state =
