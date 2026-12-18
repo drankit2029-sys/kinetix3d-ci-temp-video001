@@ -201,7 +201,7 @@ class ExportForegroundService : Service() {
                 "lowRam=${request.lowRamMode} project=${request.projectId} src=${request.sourcePath}",
         )
         createChannel()
-        val prepNotification = notification(0f, "Preparing export…")
+        val prepNotification = notification(0f, getString(R.string.export_notification_preparing))
         // API 35+ requires the explicit mediaProcessing type; ServiceCompat masks it
         // off below API 35's bitmask and the platform then rejects the start with
         // type none (targetSdk 37). Call the platform directly with the right type
@@ -385,7 +385,7 @@ class ExportForegroundService : Service() {
                         if (exportRunGate.isCurrent(generation)) {
                             mutableState.value =
                                 if (timedOut) {
-                                    ExportState.Failure("Export time limit reached")
+                                    ExportState.Failure(getString(R.string.export_notification_timeout))
                                 } else {
                                     ExportState.Cancelled
                                 }
@@ -394,8 +394,14 @@ class ExportForegroundService : Service() {
                         android.util.Log.e("KinetixExport", "export failed", throwable)
                         // A failing stale run never overwrites a newer active export.
                         if (exportRunGate.isCurrent(generation)) {
-                            mutableState.value = ExportState.Failure(throwable.message ?: "Export failed")
-                            updateNotification(0f, "Export failed", isJobCancelled, generation)
+                            mutableState.value =
+                                ExportState.Failure(throwable.message ?: getString(R.string.export_notification_failed))
+                            updateNotification(
+                                0f,
+                                getString(R.string.export_notification_failed),
+                                isJobCancelled,
+                                generation,
+                            )
                         }
                     }
                 } finally {
@@ -430,7 +436,7 @@ class ExportForegroundService : Service() {
     ) {
         timedOut = true
         cancelRequested = true
-        mutableState.value = ExportState.Failure("Export time limit reached")
+        mutableState.value = ExportState.Failure(getString(R.string.export_notification_timeout))
         job?.cancel()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -486,7 +492,7 @@ class ExportForegroundService : Service() {
             try {
                 // CRITICAL pause/resume: wait (never throw) until back to <= MODERATE.
                 while (adjusted.shouldPause && !isCancelled()) {
-                    val notice = adjusted.userNotice ?: "Paused to cool down — resuming automatically"
+                    val notice = adjusted.userNotice ?: getString(R.string.export_notification_thermal_pause)
                     updateNotification(0f, notice, isCancelled, generation)
                     if (!isCancelled() && exportRunGate.isCurrent(generation)) {
                         mutableState.value =
@@ -966,9 +972,14 @@ class ExportForegroundService : Service() {
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Export", NotificationManager.IMPORTANCE_LOW),
-            )
+            val channel =
+                NotificationChannel(
+                    CHANNEL_ID,
+                    getString(R.string.export_notification_channel_name),
+                    NotificationManager.IMPORTANCE_LOW,
+                )
+            channel.description = getString(R.string.export_notification_channel_description)
+            manager.createNotificationChannel(channel)
         }
     }
 
@@ -980,7 +991,7 @@ class ExportForegroundService : Service() {
         return NotificationCompat
             .Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("Kinetix3D export")
+            .setContentTitle(getString(R.string.export_notification_title))
             .setContentText(text)
             .setProgress(100, (safeProgress * 100f).toInt(), false)
             .setOngoing(true)
@@ -991,7 +1002,7 @@ class ExportForegroundService : Service() {
                     Intent(this, MainActivity::class.java),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 ),
-            ).addAction(0, "Cancel", cancelPendingIntent())
+            ).addAction(0, getString(R.string.export_notification_cancel), cancelPendingIntent())
             .build()
     }
 
@@ -1014,8 +1025,8 @@ class ExportForegroundService : Service() {
             NotificationCompat
                 .Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("Export complete")
-                .setContentText("$frames frames")
+                .setContentTitle(getString(R.string.export_notification_complete_title))
+                .setContentText(getString(R.string.export_notification_frames_fmt, frames))
                 .apply { if (pending != null) setContentIntent(pending) }
                 .setAutoCancel(true)
                 .build()
@@ -1034,7 +1045,7 @@ class ExportForegroundService : Service() {
 
     private fun updateNotification(
         progress: Float,
-        text: String = "Exporting…",
+        text: String = getString(R.string.export_notification_exporting),
         isJobCancelled: () -> Boolean,
         generation: Long,
     ) {

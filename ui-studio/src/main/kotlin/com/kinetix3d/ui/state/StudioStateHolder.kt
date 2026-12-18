@@ -186,7 +186,7 @@ class StudioStateHolder(
     val syncLockState = mutableStateOf(false)
 
     // ---- Persistence status ----
-    val persistenceStatusState = mutableStateOf("in-memory demo")
+    val persistenceStatusState = mutableStateOf("unsaved")
 
     // ---- TASK-009A §2.2: transient user-action status banner (decoupled from
     // background persistenceStatusState) ----

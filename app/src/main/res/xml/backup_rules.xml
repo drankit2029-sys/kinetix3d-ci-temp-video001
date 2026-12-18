@@ -5,4 +5,8 @@
     <exclude domain="file" path="extracted_audio/" />
     <exclude domain="file" path="render_guard/" />
     <exclude domain="sharedpref" path="kinetix_perms.xml" />
+    <exclude domain="file" path="exports/" />
+    <exclude domain="file" path="wal/" />
+    <exclude domain="file" path="device_profile.pb" />
+    <exclude domain="file" path="device_profile.key" />
 </full-backup-content>

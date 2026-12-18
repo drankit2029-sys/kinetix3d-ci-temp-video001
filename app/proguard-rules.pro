@@ -41,3 +41,15 @@
 # ---- Media3 Extractor (1.11.1) R8 Hygiene ----
 -dontwarn androidx.media3.**
 -keep class androidx.media3.extractor.Extractor { *; }
+
+# ---- Release Log Hygiene (TASK-047) ----
+# Strip verbose/debug logs (raw media URIs/paths and per-recomposition KinetixRecomp
+# SideEffect spam) in R8 release builds while preserving Log.i/w/e for diagnostics.
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+}
+-assumevalues class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int) return false;
+}

@@ -11,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.DeviceCapabilityProfile
@@ -51,22 +54,24 @@ internal fun PermissionStatusPill(
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PermissionCompactStatusRow(snapshot: PermissionSnapshot) {
-    Row(
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             "Permissions",
             color = LocalKinetixColors.current.inkSecondary,
             fontSize = 11.sp,
-            modifier = Modifier.weight(1f),
         )
         PermissionStatusPill(
             text =
@@ -115,7 +120,10 @@ internal fun PermissionHubStatusCard(
                 .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(
                 text = title,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -171,7 +179,10 @@ internal fun PermissionHubInfoCard(
                 .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(
                 text = title,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -224,7 +235,7 @@ internal fun PermissionsHubDialog(
                         title = "Export Notifications",
                         subtitle =
                             if (PermissionFlowController.isNotificationsApplicable(sdkInt)) {
-                                "API 33+ · export progress + completion alerts"
+                                "Android 13+ · export progress + completion alerts"
                             } else {
                                 "Not required on this Android version"
                             },
@@ -236,7 +247,7 @@ internal fun PermissionsHubDialog(
                         title = "Legacy Gallery Storage",
                         subtitle =
                             if (PermissionFlowController.isLegacyStorageApplicable(sdkInt)) {
-                                "API 26–28 · save exported MP4 to Gallery"
+                                "Android 8–9 · save exported MP4 to Gallery"
                             } else {
                                 "Not required on this Android version"
                             },
@@ -245,7 +256,7 @@ internal fun PermissionsHubDialog(
                         onGrant = { onRequestPermission(PermissionKind.LEGACY_STORAGE) },
                     )
                     PermissionHubInfoCard(
-                        title = "Photo Picker & SAF",
+                        title = "System File Picker",
                         body = "Active · Zero Broad Storage Access",
                         statusText = "Active",
                         statusColor = LocalKinetixColors.current.semanticSuccess,
@@ -256,10 +267,10 @@ internal fun PermissionsHubDialog(
                         fontSize = 11.sp,
                     )
                     PermissionHubInfoCard(
-                        title = "Media processing (API 35+)",
+                        title = "Media processing (Android 15+)",
                         body =
                             if (sdkInt >= 35) {
-                                "Foreground exports use the mediaProcessing service type."
+                                "Foreground exports use Android's media processing service."
                             } else {
                                 "Not applicable below Android 15."
                             },
@@ -296,7 +307,7 @@ internal fun PermissionsHubDialog(
                         title = "OEM background restrictions",
                         body =
                             "Some vendors kill background exports. If an export stops while " +
-                                "Kinetix3D is backgrounded, allow unrestricted battery use.",
+                                "Kinetix3D Studio is backgrounded, allow unrestricted battery use.",
                         statusText = "Check",
                         statusColor = LocalKinetixColors.current.inkSecondary,
                         actionLabel = "Open App Settings",

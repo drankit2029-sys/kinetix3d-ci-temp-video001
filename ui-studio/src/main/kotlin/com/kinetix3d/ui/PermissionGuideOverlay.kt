@@ -28,11 +28,15 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -47,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -139,6 +144,7 @@ fun PermissionGuideOverlay(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .navigationBarsPadding()
                     // Active pointer consumption ONLY while visible: the parked /
                     // 2-frame pre-warm states have zero hit-testing leakage.
@@ -187,7 +193,10 @@ private fun PermissionGuideCard(
                 .widthIn(max = 360.dp)
                 .fillMaxWidth()
                 .wrapContentHeight()
+                .heightIn(max = 520.dp)
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusLg))
                 .background(scheme.surface, RoundedCornerShape(StudioShapeTokens.radiusLg))
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -210,17 +219,17 @@ private fun PermissionGuideCard(
             text =
                 when {
                     isNotifications && permanentlyDenied -> {
-                        "Notifications are turned off for Kinetix3D. Enable them in App Settings to " +
+                        "Notifications are turned off for Kinetix3D Studio. Enable them in App Settings to " +
                             "see export progress. Your export can still run without them."
                     }
 
                     !isNotifications && permanentlyDenied -> {
-                        "Storage access is turned off for Kinetix3D. Enable it in App Settings to " +
+                        "Storage access is turned off for Kinetix3D Studio. Enable it in App Settings to " +
                             "save exported MP4s to your Gallery."
                     }
 
                     isNotifications -> {
-                        "Kinetix3D shows export progress in a notification while your video " +
+                        "Kinetix3D Studio shows export progress in a notification while your video " +
                             "renders. You can export without it."
                     }
 
@@ -243,9 +252,13 @@ private fun PermissionGuideCard(
             ) {
                 listOf(
                     "1. Tap Open App Settings",
-                    "2. Tap Permissions",
-                    if (isNotifications) "3. Enable Notifications" else "3. Enable Storage",
-                    "4. Return to Kinetix3D",
+                    if (isNotifications) {
+                        "2. Tap Notifications (or Permissions → Notifications)"
+                    } else {
+                        "2. Tap Permissions"
+                    },
+                    if (isNotifications) "3. Turn on Allow notifications" else "3. Enable Storage",
+                    "4. Return to Kinetix3D Studio",
                 ).forEach { step ->
                     Text(step, color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
