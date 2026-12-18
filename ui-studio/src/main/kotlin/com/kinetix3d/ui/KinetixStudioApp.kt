@@ -232,6 +232,11 @@ data class DebugAutomationConfig(
     val toggleReverse: Boolean = false,
     val insertFreeze: Boolean = false,
     val expandTimingCard: Boolean = false,
+    // TASK-046 E2E & Fuzz automation extras (FLAG_DEBUGGABLE-gated, parsed in :app).
+    val addText2d: String? = null,
+    val splitAtPlayhead: Boolean = false,
+    val trimEndUs: Long? = null,
+    val importArchivePath: String? = null,
     val nonce: Long = System.nanoTime(),
 )
 
