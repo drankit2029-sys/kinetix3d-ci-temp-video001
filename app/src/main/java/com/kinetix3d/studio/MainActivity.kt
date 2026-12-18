@@ -564,132 +564,201 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun parseDebugAutomation(intent: Intent): DebugAutomationConfig? {
-        val importPath = intent.getStringExtra("kinetix_import_path")
-        val autoPlay = intent.getBooleanExtra("kinetix_autoplay", false)
-        val fullscreen = intent.getBooleanExtra("kinetix_fullscreen", false)
-        val exportInUs = intent.getLongExtra("kinetix_export_in_us", -1L)
-        val exportOutUs = intent.getLongExtra("kinetix_export_out_us", -1L)
-        val cancelAfterMs = intent.getLongExtra("kinetix_cancel_after_ms", -1L)
-        // strict snake-case Intent extras, strictly gated by FLAG_DEBUGGABLE (isDebuggable)
-        val openTrackpad = intent.getBooleanExtra("kinetix_open_trackpad", false)
-        val openGraphEditor = intent.getBooleanExtra("kinetix_open_graph_editor", false)
-        val enableOnionSkin = intent.getBooleanExtra("kinetix_enable_onion_skin", false)
-        val enablePolygonPen = intent.getBooleanExtra("kinetix_enable_polygon_pen", false)
-        // Phase 5D strict snake-case extras, FLAG_DEBUGGABLE-gated (zero collision with existing keys)
-        val openNodeStudio = intent.getBooleanExtra("kinetix_open_node_studio", false)
-        val openOperatorSearch = intent.getBooleanExtra("kinetix_open_operator_search", false)
-        val enableViewerSplit = intent.getBooleanExtra("kinetix_enable_viewer_split", false)
-        // Phase 6D: 4 unique FLAG_DEBUGGABLE-gated snake-case extras.
-        val openExportSheet = intent.getBooleanExtra("kinetix_open_export_sheet", false)
-        val openStage3D = intent.getBooleanExtra("kinetix_open_stage3d", false)
-        val openGlslEditor = intent.getBooleanExtra("kinetix_open_glsl_editor", false)
-        val exportFormat = intent.getStringExtra("kinetix_export_format")
-        // TASK-006F: deterministic paused-frame extras for the uncheatable FX gate.
-        val debugFx = intent.getStringExtra("kinetix_debug_fx")
-        val seekUs = intent.getLongExtra("kinetix_seek_us", -1L)
-        // TASK-008E P0-1: real SAF content:// import (exercises handleImportUri).
-        val importUri = intent.getStringExtra("kinetix_import_uri")
-        // TASK-009A §3.4: "append" imports a second V1 clip instead of rebinding.
-        val importMode = intent.getStringExtra("kinetix_import_mode")
-        val openProjects = intent.getBooleanExtra("kinetix_open_projects", false)
-        val openSettings = intent.getBooleanExtra("kinetix_open_settings", false)
-        val detectBeats = intent.getBooleanExtra("kinetix_detect_beats", false)
-        val simulateThermalLevel = intent.getStringExtra("kinetix_simulate_thermal")
-        val sidePanelTab =
-            intent
-                .takeIf { it.hasExtra("kinetix_side_panel_tab") }
-                ?.getIntExtra("kinetix_side_panel_tab", -1)
-                ?.takeIf { it >= 0 }
-        // TASK-012A: 5 isDebuggable-gated extras (glb/audio/track/matte/fx-sheet).
-        val importGlbPath = intent.getStringExtra("kinetix_import_glb")
-        val applyAudioReactivePreset = intent.getStringExtra("kinetix_audio_preset")
-        val runMotionTrack = intent.getStringExtra("kinetix_track_motion")
-        val runSubjectMatte = intent.getBooleanExtra("kinetix_auto_cutout", false)
-        val openFxSheet = intent.getBooleanExtra("kinetix_open_fx_sheet", false)
-        // TASK-012B: 5 isDebuggable-gated extras (blend/transition/reverse/freeze/timing-card).
-        val applyBlendMode = intent.getStringExtra("kinetix_apply_blend_mode")
-        val applyTransition = intent.getStringExtra("kinetix_apply_transition")
-        val toggleReverse = intent.getBooleanExtra("kinetix_toggle_reverse", false)
-        val insertFreeze = intent.getBooleanExtra("kinetix_insert_freeze", false)
-        val expandTimingCard = intent.getBooleanExtra("kinetix_expand_timing_card", false)
-        val hasAny =
-            importPath != null ||
-                autoPlay ||
-                fullscreen ||
-                exportInUs >= 0L ||
-                exportOutUs >= 0L ||
-                cancelAfterMs >= 0L ||
-                openTrackpad ||
-                openGraphEditor ||
-                enableOnionSkin ||
-                enablePolygonPen ||
-                openNodeStudio ||
-                openOperatorSearch ||
-                enableViewerSplit ||
-                openExportSheet ||
-                openStage3D ||
-                openGlslEditor ||
-                exportFormat != null ||
-                debugFx != null ||
-                seekUs >= 0L ||
-                importUri != null ||
-                importMode != null ||
-                openProjects ||
-                openSettings ||
-                detectBeats ||
-                simulateThermalLevel != null ||
-                sidePanelTab != null ||
-                importGlbPath != null ||
-                applyAudioReactivePreset != null ||
-                runMotionTrack != null ||
-                runSubjectMatte ||
-                openFxSheet ||
-                applyBlendMode != null ||
-                applyTransition != null ||
-                toggleReverse ||
-                insertFreeze ||
-                expandTimingCard
-        if (!hasAny) return null
-        return DebugAutomationConfig(
-            importPath = importPath,
-            autoPlay = autoPlay,
-            fullscreen = fullscreen,
-            exportInUs = exportInUs,
-            exportOutUs = exportOutUs,
-            cancelAfterMs = cancelAfterMs,
-            openTrackpad = openTrackpad,
-            openGraphEditor = openGraphEditor,
-            enableOnionSkin = enableOnionSkin,
-            enablePolygonPen = enablePolygonPen,
-            openNodeStudio = openNodeStudio,
-            openOperatorSearch = openOperatorSearch,
-            enableViewerSplit = enableViewerSplit,
-            openExportSheet = openExportSheet,
-            openStage3D = openStage3D,
-            openGlslEditor = openGlslEditor,
-            exportFormat = exportFormat,
-            debugFx = debugFx,
-            seekUs = seekUs,
-            importUri = importUri,
-            importMode = importMode,
-            openProjects = openProjects,
-            openSettings = openSettings,
-            detectBeats = detectBeats,
-            simulateThermalLevel = simulateThermalLevel,
-            sidePanelTab = sidePanelTab,
-            importGlbPath = importGlbPath,
-            applyAudioReactivePreset = applyAudioReactivePreset,
-            runMotionTrack = runMotionTrack,
-            runSubjectMatte = runSubjectMatte,
-            openFxSheet = openFxSheet,
-            applyBlendMode = applyBlendMode,
-            applyTransition = applyTransition,
-            toggleReverse = toggleReverse,
-            insertFreeze = insertFreeze,
-            expandTimingCard = expandTimingCard,
-            nonce = System.nanoTime(),
-        )
+        val stringKeys =
+            listOf(
+                "kinetix_import_path",
+                "kinetix_export_format",
+                "kinetix_debug_fx",
+                "kinetix_import_uri",
+                "kinetix_import_mode",
+                "kinetix_simulate_thermal",
+                "kinetix_import_glb",
+                "kinetix_audio_preset",
+                "kinetix_track_motion",
+                "kinetix_apply_blend_mode",
+                "kinetix_apply_transition",
+                // TASK-046 E2E & Fuzz automation extras.
+                "kinetix_add_text2d",
+                "kinetix_import_archive_path",
+            )
+        val booleanKeys =
+            listOf(
+                "kinetix_autoplay",
+                "kinetix_fullscreen",
+                "kinetix_open_trackpad",
+                "kinetix_open_graph_editor",
+                "kinetix_enable_onion_skin",
+                "kinetix_enable_polygon_pen",
+                "kinetix_open_node_studio",
+                "kinetix_open_operator_search",
+                "kinetix_enable_viewer_split",
+                "kinetix_open_export_sheet",
+                "kinetix_open_stage3d",
+                "kinetix_open_glsl_editor",
+                "kinetix_open_projects",
+                "kinetix_open_settings",
+                "kinetix_detect_beats",
+                "kinetix_auto_cutout",
+                "kinetix_open_fx_sheet",
+                "kinetix_toggle_reverse",
+                "kinetix_insert_freeze",
+                "kinetix_expand_timing_card",
+                "kinetix_split_at_playhead",
+            )
+        val longKeys =
+            listOf(
+                "kinetix_export_in_us",
+                "kinetix_export_out_us",
+                "kinetix_cancel_after_ms",
+                "kinetix_seek_us",
+                "kinetix_trim_end_us",
+            )
+        val extras = mutableMapOf<String, Any?>()
+        stringKeys.forEach { key -> intent.getStringExtra(key)?.let { extras[key] = it } }
+        booleanKeys.forEach { key -> if (intent.getBooleanExtra(key, false)) extras[key] = true }
+        // Typed getters keep intent defaults identical to the pre-TASK-046 parser.
+        longKeys.forEach { key -> intent.getLongExtra(key, -1L).takeIf { it >= 0L }?.let { extras[key] = it } }
+        if (intent.hasExtra("kinetix_side_panel_tab")) {
+            extras["kinetix_side_panel_tab"] = intent.getIntExtra("kinetix_side_panel_tab", -1)
+        }
+        return parseDebugAutomationFromMap(extras)
     }
+}
+
+/**
+ * Pure-Kotlin parser for the debuggable automation extras: no android.content.Intent
+ * so :app JVM unit tests can exercise it without Robolectric.
+ */
+internal fun parseDebugAutomationFromMap(
+    extras: Map<String, Any?>,
+    nonce: Long = System.nanoTime(),
+): DebugAutomationConfig? {
+    val importPath = extras["kinetix_import_path"] as? String
+    val autoPlay = extras["kinetix_autoplay"] == true
+    val fullscreen = extras["kinetix_fullscreen"] == true
+    val exportInUs = (extras["kinetix_export_in_us"] as? Long) ?: -1L
+    val exportOutUs = (extras["kinetix_export_out_us"] as? Long) ?: -1L
+    val cancelAfterMs = (extras["kinetix_cancel_after_ms"] as? Long) ?: -1L
+    val openTrackpad = extras["kinetix_open_trackpad"] == true
+    val openGraphEditor = extras["kinetix_open_graph_editor"] == true
+    val enableOnionSkin = extras["kinetix_enable_onion_skin"] == true
+    val enablePolygonPen = extras["kinetix_enable_polygon_pen"] == true
+    val openNodeStudio = extras["kinetix_open_node_studio"] == true
+    val openOperatorSearch = extras["kinetix_open_operator_search"] == true
+    val enableViewerSplit = extras["kinetix_enable_viewer_split"] == true
+    val openExportSheet = extras["kinetix_open_export_sheet"] == true
+    val openStage3D = extras["kinetix_open_stage3d"] == true
+    val openGlslEditor = extras["kinetix_open_glsl_editor"] == true
+    val exportFormat = extras["kinetix_export_format"] as? String
+    val debugFx = extras["kinetix_debug_fx"] as? String
+    val seekUs = (extras["kinetix_seek_us"] as? Long) ?: -1L
+    val importUri = extras["kinetix_import_uri"] as? String
+    val importMode = extras["kinetix_import_mode"] as? String
+    val openProjects = extras["kinetix_open_projects"] == true
+    val openSettings = extras["kinetix_open_settings"] == true
+    val detectBeats = extras["kinetix_detect_beats"] == true
+    val simulateThermalLevel = extras["kinetix_simulate_thermal"]
+    val sidePanelTab = (extras["kinetix_side_panel_tab"] as? Int)?.takeIf { it >= 0 }
+    val importGlbPath = extras["kinetix_import_glb"] as? String
+    val applyAudioReactivePreset = extras["kinetix_audio_preset"] as? String
+    val runMotionTrack = extras["kinetix_track_motion"] as? String
+    val runSubjectMatte = extras["kinetix_auto_cutout"] == true
+    val openFxSheet = extras["kinetix_open_fx_sheet"] == true
+    val applyBlendMode = extras["kinetix_apply_blend_mode"] as? String
+    val applyTransition = extras["kinetix_apply_transition"] as? String
+    val toggleReverse = extras["kinetix_toggle_reverse"] == true
+    val insertFreeze = extras["kinetix_insert_freeze"] == true
+    val expandTimingCard = extras["kinetix_expand_timing_card"] == true
+    // TASK-046: a negative trim end is ignored so it can never invert the clip range.
+    val addText2d = extras["kinetix_add_text2d"] as? String
+    val splitAtPlayhead = extras["kinetix_split_at_playhead"] == true
+    val trimEndUs = (extras["kinetix_trim_end_us"] as? Long)?.takeIf { it >= 0L }
+    val importArchivePath = extras["kinetix_import_archive_path"] as? String
+    val hasAny =
+        importPath != null ||
+            autoPlay ||
+            fullscreen ||
+            exportInUs >= 0L ||
+            exportOutUs >= 0L ||
+            cancelAfterMs >= 0L ||
+            openTrackpad ||
+            openGraphEditor ||
+            enableOnionSkin ||
+            enablePolygonPen ||
+            openNodeStudio ||
+            openOperatorSearch ||
+            enableViewerSplit ||
+            openExportSheet ||
+            openStage3D ||
+            openGlslEditor ||
+            exportFormat != null ||
+            debugFx != null ||
+            seekUs >= 0L ||
+            importUri != null ||
+            importMode != null ||
+            openProjects ||
+            openSettings ||
+            detectBeats ||
+            simulateThermalLevel != null ||
+            sidePanelTab != null ||
+            importGlbPath != null ||
+            applyAudioReactivePreset != null ||
+            runMotionTrack != null ||
+            runSubjectMatte ||
+            openFxSheet ||
+            applyBlendMode != null ||
+            applyTransition != null ||
+            toggleReverse ||
+            insertFreeze ||
+            expandTimingCard ||
+            addText2d != null ||
+            splitAtPlayhead ||
+            trimEndUs != null ||
+            importArchivePath != null
+    if (!hasAny) return null
+    return DebugAutomationConfig(
+        importPath = importPath,
+        autoPlay = autoPlay,
+        fullscreen = fullscreen,
+        exportInUs = exportInUs,
+        exportOutUs = exportOutUs,
+        cancelAfterMs = cancelAfterMs,
+        openTrackpad = openTrackpad,
+        openGraphEditor = openGraphEditor,
+        enableOnionSkin = enableOnionSkin,
+        enablePolygonPen = enablePolygonPen,
+        openNodeStudio = openNodeStudio,
+        openOperatorSearch = openOperatorSearch,
+        enableViewerSplit = enableViewerSplit,
+        openExportSheet = openExportSheet,
+        openStage3D = openStage3D,
+        openGlslEditor = openGlslEditor,
+        exportFormat = exportFormat,
+        debugFx = debugFx,
+        seekUs = seekUs,
+        importUri = importUri,
+        importMode = importMode,
+        openProjects = openProjects,
+        openSettings = openSettings,
+        detectBeats = detectBeats,
+        simulateThermalLevel = simulateThermalLevel,
+        sidePanelTab = sidePanelTab,
+        importGlbPath = importGlbPath,
+        applyAudioReactivePreset = applyAudioReactivePreset,
+        runMotionTrack = runMotionTrack,
+        runSubjectMatte = runSubjectMatte,
+        openFxSheet = openFxSheet,
+        applyBlendMode = applyBlendMode,
+        applyTransition = applyTransition,
+        toggleReverse = toggleReverse,
+        insertFreeze = insertFreeze,
+        expandTimingCard = expandTimingCard,
+        addText2d = addText2d,
+        splitAtPlayhead = splitAtPlayhead,
+        trimEndUs = trimEndUs,
+        importArchivePath = importArchivePath,
+        nonce = nonce,
+    )
 }
 
 private data class StartupState(

@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -95,7 +96,7 @@ fun TextInspectorPanel(
         }
     }
 
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier.fillMaxWidth().testTag("text_inspector_panel"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = "Text",
             color = LocalKinetixColors.current.inkPrimary,
@@ -126,6 +127,7 @@ fun TextInspectorPanel(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .testTag("text_inspector_title_input")
                         .semantics { contentDescription = "Title text" }
                         .onFocusChanged { focus ->
                             val wasFocused = textFocused
@@ -156,6 +158,7 @@ fun TextInspectorPanel(
                 TextChip(
                     label = label,
                     selected = source.fontFamily == family,
+                    modifier = Modifier.testTag("text_font_chip_${label.lowercase()}"),
                     onClick = { commit { it.copy(fontFamily = family) } },
                 )
             }
@@ -165,6 +168,7 @@ fun TextInspectorPanel(
                 bold = true,
                 accessibilityLabel = "Bold",
                 onClickLabel = "Toggle Bold",
+                modifier = Modifier.testTag("text_chip_bold"),
                 onClick = { commit { it.copy(bold = !source.bold) } },
             )
             TextChip(
@@ -173,6 +177,7 @@ fun TextInspectorPanel(
                 italic = true,
                 accessibilityLabel = "Italic",
                 onClickLabel = "Toggle Italic",
+                modifier = Modifier.testTag("text_chip_italic"),
                 onClick = { commit { it.copy(italic = !source.italic) } },
             )
         }
@@ -195,7 +200,7 @@ fun TextInspectorPanel(
                 commit { it.copy(alignment = alignment) }
             },
             minTouchTarget = 48.dp,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("text_alignment_bar"),
         )
 
         TextSlider(
@@ -240,6 +245,7 @@ fun TextInspectorPanel(
             ColorRow(
                 label = "Fill Color",
                 color = source.fillColor,
+                modifier = Modifier.testTag("text_color_row_fill"),
                 onClick = { pickerField = TextColorField.FILL },
             )
         }
@@ -263,6 +269,7 @@ fun TextInspectorPanel(
             ColorRow(
                 label = "Stroke Color",
                 color = source.strokeColor,
+                modifier = Modifier.testTag("text_color_row_stroke"),
                 onClick = { pickerField = TextColorField.STROKE },
             )
         }
@@ -304,6 +311,7 @@ fun TextInspectorPanel(
             ColorRow(
                 label = "Shadow Color",
                 color = source.shadowColor,
+                modifier = Modifier.testTag("text_color_row_shadow"),
                 onClick = { pickerField = TextColorField.SHADOW },
             )
         }
@@ -322,6 +330,7 @@ fun TextInspectorPanel(
                     selected = source.backgroundColor != null,
                     accessibilityLabel = "Background",
                     onClickLabel = "Toggle Background",
+                    modifier = Modifier.testTag("text_chip_background"),
                     onClick = {
                         commit {
                             it.copy(
@@ -358,6 +367,7 @@ fun TextInspectorPanel(
                 ColorRow(
                     label = "Bg Color",
                     color = source.backgroundColor ?: Color4f(0f, 0f, 0f, 0.75f),
+                    modifier = Modifier.testTag("text_color_row_background"),
                     onClick = { pickerField = TextColorField.BACKGROUND },
                 )
             }
@@ -531,11 +541,12 @@ private fun TextChip(
     italic: Boolean = false,
     accessibilityLabel: String = label,
     onClickLabel: String = "Select $accessibilityLabel",
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Box(
         modifier =
-            Modifier
+            modifier
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .background(
                     if (selected) {
@@ -573,11 +584,12 @@ private fun TextChip(
 private fun ColorRow(
     label: String,
     color: Color4f,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Row(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 48.dp)
                 .semantics(mergeDescendants = true) {}
