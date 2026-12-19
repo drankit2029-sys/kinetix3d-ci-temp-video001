@@ -367,12 +367,12 @@ internal fun DeviceTabContent(
         }
     }
     Text(
-        "rust audio core: ${remember { probeRustAbi() }}",
+        "Audio engine: ${remember { probeRustAbi() }}",
         color = colors.accentPrimary,
         fontSize = 12.sp,
     )
     Text(
-        "minSdk 26 · targetSdk 37 · compileSdk 37 · RGBA16F pipeline",
+        "Android 8.0–17 · 16-bit float color pipeline",
         color = colors.inkSecondary,
         fontSize = 11.sp,
     )

@@ -55,7 +55,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,6 +87,7 @@ import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -272,13 +275,24 @@ fun PresetShareCardSheet(
         onDismiss()
     }
 
+    // TASK-048 §4.3: inline "Copied" confirmation, auto-cleared after 2 s.
+    var copiedFeedback by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(copiedFeedback) {
+        if (copiedFeedback != null) {
+            delay(2_000L)
+            copiedFeedback = null
+        }
+    }
+
     fun copyText(
         label: String,
         text: String,
     ) {
-        context
-            .getSystemService(ClipboardManager::class.java)
-            ?.setPrimaryClip(ClipData.newPlainText(label, text))
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+            copiedFeedback = "Copied"
+        }
     }
 
     var selectedTab by rememberSaveable(visible) { mutableIntStateOf(0) }
@@ -499,14 +513,22 @@ fun PresetShareCardSheet(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PresetSheetButton(
                                     label = "Copy Link",
-                                    onClick = { copyText("Kinetix3D Preset", state.shareUrl) },
+                                    onClick = { copyText("Kinetix3D Studio Preset", state.shareUrl) },
                                     modifier = Modifier.weight(1f),
                                     accent = true,
                                 )
                                 PresetSheetButton(
                                     label = "Copy Breakdown",
-                                    onClick = { copyText("Kinetix3D Preset Breakdown", state.breakdownText) },
+                                    onClick = { copyText("Kinetix3D Studio Preset Breakdown", state.breakdownText) },
                                     modifier = Modifier.weight(1f),
+                                )
+                            }
+                            copiedFeedback?.let { feedback ->
+                                Text(
+                                    text = feedback,
+                                    color = LocalKinetixColors.current.accentPrimary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                                 )
                             }
                             Box(
@@ -550,10 +572,27 @@ fun PresetShareCardSheet(
                         onFocusChanged = { fieldFocused = it },
                         singleLine = false,
                     )
+                    // TASK-048 §4.3: 1-tap paste from the system clipboard, always available.
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PresetSheetButton(
+                            label = "Paste",
+                            onClick = {
+                                val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+                                val pasted =
+                                    if (clip != null && clip.itemCount > 0) {
+                                        clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+                                    } else {
+                                        ""
+                                    }
+                                if (pasted.isNotBlank()) importInput = pasted.trim()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     when (val state = decodeState) {
                         PresetDecodeState.Idle -> {
                             Text(
-                                text = "Paste a Kinetix3D preset link to preview it before importing.",
+                                text = "Paste a Kinetix3D Studio preset link to preview it before importing.",
                                 color = LocalKinetixColors.current.inkMuted,
                                 style = MaterialTheme.typography.bodySmall,
                             )

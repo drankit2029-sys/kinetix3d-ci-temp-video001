@@ -352,3 +352,83 @@ private fun evenDimension(value: Int): Int {
     val clamped = value.coerceIn(2, Int.MAX_VALUE - 1)
     return if (clamped % 2 == 0) clamped else clamped - 1
 }
+
+/**
+ * TASK-048 §4.1: one-tap delivery preset for the Export Studio quick chips.
+ * Indices line up with the sheet's segmented bars: category (Video),
+ * sub-format (H.264/H.265), aspect-aware resolution, fps and rate control.
+ */
+enum class ExportDeliveryPreset(
+    val label: String,
+    val categoryIndex: Int,
+    val subFormatIndex: Int,
+    val resolutionIndex: Int,
+    val fpsIndex: Int,
+    val rateControlIndex: Int,
+    val bitRateMbps: Float,
+) {
+    REELS_SHORTS("Reels / Shorts", 0, 0, 1, 1, 0, 12f),
+    YOUTUBE_1080P60("1080p60", 0, 0, 1, 2, 0, 18f),
+    MASTER_4K("4K Master", 0, 1, 2, 1, 0, 35f),
+    COMPACT_SHARE("Compact", 0, 0, 0, 1, 1, 6f),
+}
+
+/** A delivery preset resolved against the current aspect ratio and device tier. */
+data class ResolvedExportDeliveryPreset(
+    val preset: ExportDeliveryPreset,
+    val categoryIndex: Int,
+    val subFormatIndex: Int,
+    val resolutionIndex: Int,
+    val fpsIndex: Int,
+    val rateControlIndex: Int,
+    val bitRateMbps: Float,
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+)
+
+/**
+ * TASK-048 §4.1: resolves [preset] for [aspectPreset], clamping to the Tier-3
+ * 720p30/6 Mbps ceiling ONLY when the device is Tier-3 AND low-RAM mode is on.
+ * `isTier3` alone keeps the selected quality (the sheet already flags the risk).
+ */
+fun resolveExportDeliveryPreset(
+    preset: ExportDeliveryPreset,
+    aspectPreset: CanvasAspectPreset,
+    isTier3: Boolean,
+    lowRamMode: Boolean,
+): ResolvedExportDeliveryPreset {
+    val resolutions = exportResolutionPresetsFor(aspectPreset)
+    var resolutionIndex = preset.resolutionIndex.coerceIn(0, resolutions.lastIndex)
+    var fpsIndex = preset.fpsIndex.coerceIn(0, ExportFpsPresets.lastIndex)
+    var bitRateMbps = preset.bitRateMbps
+    if (isTier3 && lowRamMode) {
+        val requested = resolutions[resolutionIndex]
+        val cap =
+            recommendSafeExportCap(
+                ramMb = 2_048,
+                requestedWidth = requested.width,
+                requestedHeight = requested.height,
+                requestedFps = ExportFpsPresets[fpsIndex],
+                requestedBitRate = (bitRateMbps * 1_000_000f).roundToInt(),
+            )
+        // Largest preset that still fits the Tier-3 cap (720p), then fps and Mbps.
+        resolutionIndex =
+            resolutions.indexOfLast { it.width <= cap.maxWidth && it.height <= cap.maxHeight }.coerceAtLeast(0)
+        fpsIndex = ExportFpsPresets.indexOfLast { it <= cap.maxFps }.coerceAtLeast(0)
+        bitRateMbps = minOf(bitRateMbps, cap.maxBitRate / 1_000_000f)
+    }
+    val resolved = resolutions[resolutionIndex]
+    return ResolvedExportDeliveryPreset(
+        preset = preset,
+        categoryIndex = preset.categoryIndex,
+        subFormatIndex = preset.subFormatIndex,
+        resolutionIndex = resolutionIndex,
+        fpsIndex = fpsIndex,
+        rateControlIndex = preset.rateControlIndex,
+        bitRateMbps = bitRateMbps,
+        width = resolved.width,
+        height = resolved.height,
+        fps = ExportFpsPresets[fpsIndex],
+    )
+}

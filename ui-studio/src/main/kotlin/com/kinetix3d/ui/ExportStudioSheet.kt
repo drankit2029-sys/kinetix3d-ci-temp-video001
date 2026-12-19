@@ -15,6 +15,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -52,6 +54,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +75,7 @@ import com.kinetix3d.ui.theme.StudioDialog
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioSurfaceClickable
+import com.kinetix3d.ui.theme.studioTouchTarget
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -104,6 +109,7 @@ private fun safeMbps(bitRate: Int): Float = if (bitRate > 0) (bitRate / 1_000_00
 /** S001-15: clamps a Float Mbps value to the slider domain, replacing NaN/Inf with 12 Mbps. */
 private fun safeMbpsFloat(mbps: Float): Float = if (mbps.isFinite()) mbps.coerceIn(2f, 60f) else 12f
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExportStudioSheet(
     exportStateFlow: StateFlow<ExportState>,
@@ -161,6 +167,8 @@ fun ExportStudioSheet(
     var bitRateMbps by rememberSaveable(projectId, sourcePath) { mutableFloatStateOf(safeMbps(bitRate)) }
     var lowRamMode by rememberSaveable(projectId, sourcePath) { mutableStateOf(isTier3) }
     var rangeIndex by rememberSaveable(projectId, sourcePath) { mutableIntStateOf(0) }
+    // TASK-048 §4.2: the last quick preset applied; any manual control edit clears it.
+    var activePreset by rememberSaveable(projectId, sourcePath) { mutableStateOf<ExportDeliveryPreset?>(null) }
     // S001-14: sync bookkeeping is saveable too, so rotation (same sync key, already visible) keeps
     // user edits while a genuine re-open or project switch still re-syncs prop-backed defaults.
     var lastSyncedKey by rememberSaveable(projectId, sourcePath) { mutableStateOf<String?>(null) }
@@ -197,6 +205,7 @@ fun ExportStudioSheet(
             bitRateMbps = safeMbps(bitRate)
             lowRamMode = isTier3
             rangeIndex = if (outPointUs > inPointUs && rangeIndex == 1) 1 else 0
+            activePreset = null
         }
         wasVisible = true
         lastSyncedKey = syncKey
@@ -306,12 +315,45 @@ fun ExportStudioSheet(
             )
             StudioCard {
                 SectionHeader("FORMAT")
+                SectionHeader("QUICK PRESETS")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    ExportDeliveryPreset.entries.forEach { preset ->
+                        ExportPresetChip(
+                            preset = preset,
+                            selected = activePreset == preset,
+                            minTouchTarget = studioTouchTarget(touchTarget),
+                            onClick = {
+                                val resolved =
+                                    resolveExportDeliveryPreset(
+                                        preset = preset,
+                                        aspectPreset = aspectPreset,
+                                        isTier3 = isTier3,
+                                        lowRamMode = lowRamMode,
+                                    )
+                                categoryIndex = resolved.categoryIndex
+                                subFormatIndex = resolved.subFormatIndex
+                                resolutionIndex = resolved.resolutionIndex
+                                fpsIndex = resolved.fpsIndex
+                                rateControlIndex = resolved.rateControlIndex
+                                bitRateMbps = resolved.bitRateMbps
+                                activePreset = preset
+                            },
+                        )
+                    }
+                }
+
                 ObsidianSegmentedBar(
                     items = listOf("Video", "Sequence", "GIF", "Audio"),
                     selectedIndex = categoryIndex,
                     onSelect = {
                         categoryIndex = it
                         subFormatIndex = 0
+                        activePreset = null
                     },
                     modifier = Modifier.fillMaxWidth(),
                     minTouchTarget = touchTarget,
@@ -321,7 +363,10 @@ fun ExportStudioSheet(
                         ObsidianSegmentedBar(
                             items = listOf("H.264", "H.265", "AV1"),
                             selectedIndex = subFormatIndex,
-                            onSelect = { subFormatIndex = it },
+                            onSelect = {
+                                subFormatIndex = it
+                                activePreset = null
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             minTouchTarget = touchTarget,
                         )
@@ -331,7 +376,10 @@ fun ExportStudioSheet(
                         ObsidianSegmentedBar(
                             items = listOf("PNG ZIP", "WebP Lossy", "WebP Lossless"),
                             selectedIndex = subFormatIndex,
-                            onSelect = { subFormatIndex = it },
+                            onSelect = {
+                                subFormatIndex = it
+                                activePreset = null
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             minTouchTarget = touchTarget,
                         )
@@ -389,7 +437,10 @@ fun ExportStudioSheet(
                     ObsidianSegmentedBar(
                         items = resolutionPresets.map { it.label },
                         selectedIndex = resolutionIndex,
-                        onSelect = { resolutionIndex = it },
+                        onSelect = {
+                            resolutionIndex = it
+                            activePreset = null
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         minTouchTarget = touchTarget,
                         equalWeight = true,
@@ -397,7 +448,10 @@ fun ExportStudioSheet(
                     ObsidianSegmentedBar(
                         items = ExportFpsPresets.map { "$it fps" },
                         selectedIndex = fpsIndex,
-                        onSelect = { fpsIndex = it },
+                        onSelect = {
+                            fpsIndex = it
+                            activePreset = null
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         minTouchTarget = touchTarget,
                     )
@@ -405,7 +459,10 @@ fun ExportStudioSheet(
                         ObsidianSegmentedBar(
                             items = RateControlMode.entries.map { it.name },
                             selectedIndex = rateControlIndex,
-                            onSelect = { rateControlIndex = it },
+                            onSelect = {
+                                rateControlIndex = it
+                                activePreset = null
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             minTouchTarget = touchTarget,
                         )
@@ -425,7 +482,10 @@ fun ExportStudioSheet(
                         value = safeMbpsFloat(bitRateMbps),
                         valueRange = 2f..60f,
                         formattedValue = "${safeMbpsFloat(bitRateMbps).roundToInt()} Mbps",
-                        onValueChange = { bitRateMbps = it },
+                        onValueChange = {
+                            bitRateMbps = it
+                            activePreset = null
+                        },
                         onValueChangeFinished = {},
                     )
                 }
@@ -602,6 +662,46 @@ private fun SectionHeader(text: String) {
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.8.sp,
     )
+}
+
+/** TASK-048 §4.2: one-tap delivery preset chip (44.dp compact / 48.dp opt-in). */
+@Composable
+private fun ExportPresetChip(
+    preset: ExportDeliveryPreset,
+    selected: Boolean,
+    minTouchTarget: Dp,
+    onClick: () -> Unit,
+) {
+    val colors = LocalKinetixColors.current
+    val shape = RoundedCornerShape(StudioShapeTokens.radiusMd)
+    Box(
+        modifier =
+            Modifier
+                .defaultMinSize(minHeight = minTouchTarget)
+                .studioSurfaceClickable(
+                    shape = shape,
+                    containerColor = if (selected) colors.accentPrimary else colors.surfaceControl,
+                    borderWidth = 1.dp,
+                    borderColor = if (selected) colors.accentPrimary else colors.dividerHairline,
+                    role = Role.Button,
+                    onClick = onClick,
+                ).semantics {
+                    this.selected = selected
+                    role = Role.Button
+                }.testTag("export_preset_${preset.name.lowercase()}")
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = preset.label,
+            color = if (selected) colors.onAccent else colors.inkPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable

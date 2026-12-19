@@ -131,6 +131,14 @@ fun Stage3DInspectorPanel(
         latestState[0] = safeNext
         onStateChange(safeNext)
     }
+    fun applyPreset(next: Stage3DInspectorState) {
+        if (!isLocked) {
+            update(next)
+            currentOnStateCommit(next)
+            return
+        }
+        currentOnLockedAttempt?.invoke()
+    }
     val onSliderFinished: () -> Unit = {
         if (isLocked) currentOnLockedAttempt?.invoke() else currentOnStateCommit(latestState[0])
     }
@@ -442,6 +450,17 @@ fun Stage3DInspectorPanel(
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
             )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                LensPresets.forEach { (label, fovDeg) ->
+                    InspectorPresetChip(label, "stage3d_lens_preset_$label", isLocked, touchTarget) {
+                        applyPreset(state.copy(fovDeg = fovDeg))
+                    }
+                }
+            }
         }
 
         StudioCollapsibleSection(
@@ -499,6 +518,17 @@ fun Stage3DInspectorPanel(
                 },
                 minTouchTarget = touchTarget,
             )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                LightPresets.forEach { preset ->
+                    InspectorPresetChip(preset.label, "stage3d_light_preset_${preset.tag}", isLocked, touchTarget) {
+                        applyPreset(preset.applyTo(state))
+                    }
+                }
+            }
         }
 
         StudioCollapsibleSection(
@@ -579,6 +609,69 @@ private fun InspectorToggleRow(
         )
     }
 }
+
+/** TASK-048 §4.4: preset chip; locked chips stay tappable but only report the guard. */
+@Composable
+private fun InspectorPresetChip(
+    label: String,
+    testTag: String,
+    isLocked: Boolean,
+    minTouchTarget: Dp,
+    onClick: () -> Unit,
+) {
+    val colors = LocalKinetixColors.current
+    val shape = RoundedCornerShape(StudioShapeTokens.radiusMd)
+    Box(
+        modifier =
+            Modifier
+                .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
+                .studioSurfaceClickable(
+                    shape = shape,
+                    containerColor = if (isLocked) colors.surfaceElevated else colors.surfaceControl,
+                    role = Role.Button,
+                    onClick = onClick,
+                ).semantics {
+                    if (isLocked) stateDescription = "Locked"
+                }.testTag(testTag)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (isLocked) colors.inkMuted else colors.inkPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private val LensPresets = listOf("24mm" to 53.1f, "35mm" to 37.8f, "50mm" to 27.0f, "85mm" to 16.1f)
+private data class LightPresetValues(
+    val label: String,
+    val tag: String,
+    val keyLight: Float,
+    val fillLight: Float,
+    val rimLight: Float,
+    val iblIntensity: Float,
+    val autoIbl: Boolean,
+)
+private fun LightPresetValues.applyTo(state: Stage3DInspectorState): Stage3DInspectorState =
+    state.copy(
+        keyLight = keyLight,
+        fillLight = fillLight,
+        rimLight = rimLight,
+        iblIntensity = iblIntensity,
+        autoIbl = autoIbl,
+    )
+private val LightPresets = listOf(
+        LightPresetValues("Studio", "studio", 1.15f, 0.55f, 0.65f, 1.1f, true),
+        LightPresetValues("Rim Light", "rim_light", 0.85f, 0.25f, 1.45f, 0.8f, false),
+        LightPresetValues("Daylight", "daylight", 1.4f, 0.75f, 0.4f, 1.6f, true),
+        LightPresetValues("Reset", "reset", 1f, 0.45f, 0.7f, 1.0f, true),
+    )
 
 private fun finiteInRange(
     value: Float,
