@@ -165,7 +165,7 @@ class VideoStabilizerEngine(
                 val c = corrections[i]
                 PlanarTrackSample(
                     timeUs = timeAt(i),
-                    quad = stabilizedQuad(c[0], c[1], c[2], c[3], c[4], c[5], crop),
+                    quad = stabilizedQuad(c[0], c[1], c[2], c[3], c[4], c[5], crop.toDouble()),
                     homography3x3 = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f),
                     confidence = 1f,
                 )
