@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Kinetix3D Studio</string>
+    <string name="export_notification_channel_name">Video &amp; 3D Exports</string>
+    <string name="export_notification_channel_description">Shows real-time progress and completion status while Kinetix3D Studio renders exports in the background.</string>
+    <string name="export_notification_title">Kinetix3D Studio export</string>
+    <string name="export_notification_preparing">Preparing export…</string>
+    <string name="export_notification_exporting">Exporting…</string>
+    <string name="export_notification_cancel">Cancel</string>
+    <string name="export_notification_complete_title">Export complete</string>
+    <string name="export_notification_frames_fmt">%1$d frames</string>
+    <string name="export_notification_failed">Export failed</string>
+    <string name="export_notification_timeout">Export time limit reached</string>
+    <string name="export_notification_thermal_pause">Paused to cool down — resuming automatically</string>
 </resources>

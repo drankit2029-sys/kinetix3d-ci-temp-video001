@@ -41,3 +41,20 @@
 # ---- Media3 Extractor (1.11.1) R8 Hygiene ----
 -dontwarn androidx.media3.**
 -keep class androidx.media3.extractor.Extractor { *; }
+
+# ---- Release Log Hygiene (TASK-047) ----
+# Strip verbose/debug logs (raw media URIs/paths and per-recomposition KinetixRecomp
+# SideEffect spam) in R8 release builds while preserving Log.i/w/e for diagnostics.
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+}
+# The return value of v/d is sometimes boxed and stored by the Kotlin
+# coroutine state machine, which alone prevents assumenosideeffects from
+# removing the call. Pinning the value to 0 makes the call dead.
+-assumevalues class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int) return false;
+    public static int v(java.lang.String, java.lang.String) return 0;
+    public static int d(java.lang.String, java.lang.String) return 0;
+}
