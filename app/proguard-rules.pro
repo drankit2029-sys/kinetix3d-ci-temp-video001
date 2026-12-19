@@ -52,4 +52,9 @@
 }
 -assumevalues class android.util.Log {
     public static boolean isLoggable(java.lang.String, int) return false;
+    // The return value of v/d is sometimes boxed and stored by the Kotlin
+    // coroutine state machine, which alone prevents assumenosideeffects from
+    // removing the call. Pinning the value to 0 makes the call dead.
+    public static int v(java.lang.String, java.lang.String) return 0;
+    public static int d(java.lang.String, java.lang.String) return 0;
 }
