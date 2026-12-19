@@ -28,7 +28,7 @@ import org.junit.runner.RunWith
 import kotlin.math.round
 
 /**
- * TASK-047 WS-1: dedicated Wave-047 UI smoke (Espresso-free Compose rule).
+ * TASK-047 WS-1: dedicated Wave-047 UI smoke (Compose-rule only, no UI-test-framework deps).
  * Verifies Studio-branded permission copy, One UI permanently-denied steps at
  * 1.3x font scale, Permissions hub consumer copy, and the 380 MB PSS ceiling.
  */
