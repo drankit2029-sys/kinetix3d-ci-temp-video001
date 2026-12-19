@@ -253,8 +253,8 @@ for descriptor in "${ENTRY_POINTS[@]}"; do
   ENTRY_POINTS_VERIFIED=$((ENTRY_POINTS_VERIFIED + 1))
 done
 AUDIO_SECTION="$(dex_class_section 'Lcom/kinetix3d/media/KinetixAudioNative;')"
-if ! printf '%s\n' "$AUDIO_SECTION" | grep -q 'abiVersion' ||
-  ! printf '%s\n' "$AUDIO_SECTION" | grep -qE '\(.*NATIVE.*\)'; then
+if ! grep -q 'abiVersion' <<<"$AUDIO_SECTION" ||
+  ! grep -qE '\(.*NATIVE.*\)' <<<"$AUDIO_SECTION"; then
   log "FAIL: KinetixAudioNative lost its native abiVersion method under R8"
   exit 1
 fi
