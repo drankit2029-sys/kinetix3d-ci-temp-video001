@@ -112,7 +112,12 @@ class VerifyReleaseSmM366bTest(unittest.TestCase):
         self._write_exec(self.tmp / "gradlew", self._gradlew_mock())
         self._write_exec(
             self.tmp / "scripts" / "verify_release_aab.py",
-            "#!/usr/bin/env bash\necho \"$*\" >> \"$VERIFY_AAB_LOG\"\nexit 0\n",
+            "#!/usr/bin/env python3\n"
+            "import os\n"
+            "import sys\n"
+            "with open(os.environ['VERIFY_AAB_LOG'], 'a', encoding='utf-8') as fh:\n"
+            "    fh.write(' '.join(sys.argv[1:]) + '\\n')\n"
+            "raise SystemExit(0)\n",
         )
         self._write_exec(
             self.bt / "dexdump",
