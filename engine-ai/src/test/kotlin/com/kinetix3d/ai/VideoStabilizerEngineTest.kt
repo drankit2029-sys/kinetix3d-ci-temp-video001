@@ -101,7 +101,11 @@ class VideoStabilizerEngineTest {
         assertEquals(1f, empty.autoCropScale)
         assertEquals(0f, empty.averageConfidence)
         assertEquals(1, empty.cornerPinCurves.tlX.keyframes.size)
-        assertEquals(0f, empty.cornerPinCurves.tlX.keyframes[0].value)
+        assertEquals(
+            0f,
+            empty.cornerPinCurves.tlX.keyframes[0]
+                .value,
+        )
 
         val single = engine.stabilize(listOf(frameWithShift(0.0, 0.0)))
         assertEquals(1, single.samples.size)
@@ -123,10 +127,14 @@ class VideoStabilizerEngineTest {
         val result = VideoStabilizerEngine().stabilize(shakySequence())
         val curves =
             listOf(
-                result.cornerPinCurves.tlX, result.cornerPinCurves.tlY,
-                result.cornerPinCurves.trX, result.cornerPinCurves.trY,
-                result.cornerPinCurves.brX, result.cornerPinCurves.brY,
-                result.cornerPinCurves.blX, result.cornerPinCurves.blY,
+                result.cornerPinCurves.tlX,
+                result.cornerPinCurves.tlY,
+                result.cornerPinCurves.trX,
+                result.cornerPinCurves.trY,
+                result.cornerPinCurves.brX,
+                result.cornerPinCurves.brY,
+                result.cornerPinCurves.blX,
+                result.cornerPinCurves.blY,
             )
         curves.forEach { curve ->
             val times = curve.keyframes.map { it.timeUs }

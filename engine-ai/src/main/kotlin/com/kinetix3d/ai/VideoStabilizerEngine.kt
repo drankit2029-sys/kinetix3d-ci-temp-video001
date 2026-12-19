@@ -1,9 +1,4 @@
-/*
- * Kinetix3D Studio — engine-ai
- * Subspace Warp Stabilizer: sparse optical-flow motion estimation, robust
- * 4-DOF similarity (+ linear rolling-shutter skew) fitting, Gaussian trajectory
- * smoothing, auto-crop solving and CornerPin curve baking (pure Kotlin/JVM).
- */
+// Kinetix3D Studio — engine-ai: Subspace Warp Stabilizer (pure Kotlin/JVM).
 
 package com.kinetix3d.ai
 
@@ -199,12 +194,18 @@ class VideoStabilizerEngine(
                     correctionDy = finiteOrZero(c[1]),
                     correctionThetaRad = finiteOrZero(c[2]),
                     correctionScale = finiteOrDefault(c[3], 1.0),
-                    confidence = (m?.confidence ?: motions.firstOrNull()?.confidence ?: 1.0)
-                        .toFloat()
-                        .coerceIn(0f, 1f),
+                    confidence =
+                        (m?.confidence ?: motions.firstOrNull()?.confidence ?: 1.0)
+                            .toFloat()
+                            .coerceIn(0f, 1f),
                 )
         }
-        val average = motions.map { it.confidence }.average().takeIf { it.isFinite() }?.toFloat() ?: 0f
+        val average =
+            motions
+                .map { it.confidence }
+                .average()
+                .takeIf { it.isFinite() }
+                ?.toFloat() ?: 0f
         return StabilizationResult(samples, crop, cornerPin, average.coerceIn(0f, 1f))
     }
 
@@ -350,7 +351,10 @@ class VideoStabilizerEngine(
         return max(HUBER_DELTA_FLOOR, 1.4826 * mad).coerceAtMost(0.05)
     }
 
-    private fun huberWeight(residual: Double, delta: Double): Double {
+    private fun huberWeight(
+        residual: Double,
+        delta: Double,
+    ): Double {
         if (!residual.isFinite()) return 0.0
         return if (residual <= delta) 1.0 else delta / residual
     }
@@ -381,8 +385,12 @@ class VideoStabilizerEngine(
             for (r in col + 1 until n) if (abs(m[r][col]) > abs(m[pivot][col])) pivot = r
             if (abs(m[pivot][col]) < 1e-12) return null
             if (pivot != col) {
-                val tmp = m[col]; m[col] = m[pivot]; m[pivot] = tmp
-                val t = y[col]; y[col] = y[pivot]; y[pivot] = t
+                val tmp = m[col]
+                m[col] = m[pivot]
+                m[pivot] = tmp
+                val t = y[col]
+                y[col] = y[pivot]
+                y[pivot] = t
             }
             for (r in col + 1 until n) {
                 val factor = m[r][col] / m[col][col]
@@ -442,8 +450,7 @@ class VideoStabilizerEngine(
         return required.coerceIn(1.0, MAX_AUTO_CROP.toDouble()).toFloat().let { if (it.isFinite()) it else 1f }
     }
 
-    private val unitCorners =
-        listOf(0.0 to 0.0, 1.0 to 0.0, 1.0 to 1.0, 0.0 to 1.0)
+    private val unitCorners = listOf(0.0 to 0.0, 1.0 to 0.0, 1.0 to 1.0, 0.0 to 1.0)
 
     private fun warpedCornersInside(
         c: DoubleArray,
@@ -472,6 +479,7 @@ class VideoStabilizerEngine(
     ): PlanarQuad {
         val cosT = cos(theta) * scale
         val sinT = sin(theta) * scale
+
         fun map(
             cx: Double,
             cy: Double,
@@ -500,6 +508,7 @@ class VideoStabilizerEngine(
 
     private fun zeroCornerPinCurves(timesUs: List<Long>): CornerPinCurves {
         val times = timesUs.ifEmpty { listOf(0L) }.distinct().sorted()
+
         fun curve() = KeyframeCurve(times.map { Keyframe(it, 0f) })
         return CornerPinCurves(curve(), curve(), curve(), curve(), curve(), curve(), curve(), curve())
     }

@@ -580,7 +580,11 @@ fun PresetShareCardSheet(
                                 val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
                                 val pasted =
                                     if (clip != null && clip.itemCount > 0) {
-                                        clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+                                        clip
+                                            .getItemAt(0)
+                                            .coerceToText(context)
+                                            ?.toString()
+                                            .orEmpty()
                                     } else {
                                         ""
                                     }

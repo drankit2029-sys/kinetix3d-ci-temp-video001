@@ -75,18 +75,36 @@ class Task048HardwareSmokeAndroidTest {
         assertTrue("autoCropScale ${result.autoCropScale}", result.autoCropScale in 1.0f..1.5f)
         result.samples.forEach { sample ->
             listOf(
-                sample.dx, sample.dy, sample.dThetaRad, sample.dScale, sample.skewX, sample.skewY,
-                sample.correctionDx, sample.correctionDy, sample.correctionThetaRad, sample.correctionScale,
+                sample.dx,
+                sample.dy,
+                sample.dThetaRad,
+                sample.dScale,
+                sample.skewX,
+                sample.skewY,
+                sample.correctionDx,
+                sample.correctionDy,
+                sample.correctionThetaRad,
+                sample.correctionScale,
                 sample.confidence,
             ).forEach { assertTrue("non-finite sample field $it", it.isFinite()) }
         }
         val curves = result.cornerPinCurves
         listOf(
-            curves.tlX, curves.tlY, curves.trX, curves.trY, curves.brX, curves.brY, curves.blX, curves.blY,
+            curves.tlX,
+            curves.tlY,
+            curves.trX,
+            curves.trY,
+            curves.brX,
+            curves.brY,
+            curves.blX,
+            curves.blY,
         ).forEach { curve ->
             val times = curve.keyframes.map { it.timeUs }
             assertEquals("duplicate/dirty timestamps $times", times.size, times.distinct().size)
-            assertTrue("timestamps not strictly increasing $times", times == times.sorted() && times.zipWithNext().all { (a, b) -> b > a })
+            assertTrue(
+                "timestamps not strictly increasing $times",
+                times == times.sorted() && times.zipWithNext().all { (a, b) -> b > a },
+            )
             curve.keyframes.forEach { assertTrue("non-finite corner ${it.value}", it.value.isFinite()) }
         }
         verifiedChecks += "stabilizer_runs_on_synthetic_ten_frames"

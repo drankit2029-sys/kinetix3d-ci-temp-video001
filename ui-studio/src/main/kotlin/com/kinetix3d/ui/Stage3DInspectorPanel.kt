@@ -131,13 +131,11 @@ fun Stage3DInspectorPanel(
         latestState[0] = safeNext
         onStateChange(safeNext)
     }
+
     fun applyPreset(next: Stage3DInspectorState) {
-        if (!isLocked) {
-            update(next)
-            currentOnStateCommit(next)
-            return
-        }
-        currentOnLockedAttempt?.invoke()
+        if (isLocked) return currentOnLockedAttempt?.invoke() ?: Unit
+        update(next)
+        currentOnStateCommit(next)
     }
     val onSliderFinished: () -> Unit = {
         if (isLocked) currentOnLockedAttempt?.invoke() else currentOnStateCommit(latestState[0])
@@ -610,7 +608,6 @@ private fun InspectorToggleRow(
     }
 }
 
-/** TASK-048 §4.4: preset chip; locked chips stay tappable but only report the guard. */
 @Composable
 private fun InspectorPresetChip(
     label: String,
@@ -620,13 +617,12 @@ private fun InspectorPresetChip(
     onClick: () -> Unit,
 ) {
     val colors = LocalKinetixColors.current
-    val shape = RoundedCornerShape(StudioShapeTokens.radiusMd)
     Box(
         modifier =
             Modifier
                 .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
                 .studioSurfaceClickable(
-                    shape = shape,
+                    shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                     containerColor = if (isLocked) colors.surfaceElevated else colors.surfaceControl,
                     role = Role.Button,
                     onClick = onClick,
@@ -649,6 +645,7 @@ private fun InspectorPresetChip(
 }
 
 private val LensPresets = listOf("24mm" to 53.1f, "35mm" to 37.8f, "50mm" to 27.0f, "85mm" to 16.1f)
+
 private data class LightPresetValues(
     val label: String,
     val tag: String,
@@ -658,6 +655,7 @@ private data class LightPresetValues(
     val iblIntensity: Float,
     val autoIbl: Boolean,
 )
+
 private fun LightPresetValues.applyTo(state: Stage3DInspectorState): Stage3DInspectorState =
     state.copy(
         keyLight = keyLight,
@@ -666,7 +664,9 @@ private fun LightPresetValues.applyTo(state: Stage3DInspectorState): Stage3DInsp
         iblIntensity = iblIntensity,
         autoIbl = autoIbl,
     )
-private val LightPresets = listOf(
+
+private val LightPresets =
+    listOf(
         LightPresetValues("Studio", "studio", 1.15f, 0.55f, 0.65f, 1.1f, true),
         LightPresetValues("Rim Light", "rim_light", 0.85f, 0.25f, 1.45f, 0.8f, false),
         LightPresetValues("Daylight", "daylight", 1.4f, 0.75f, 0.4f, 1.6f, true),
