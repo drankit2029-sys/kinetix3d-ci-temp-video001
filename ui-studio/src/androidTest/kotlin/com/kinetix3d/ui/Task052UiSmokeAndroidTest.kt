@@ -211,11 +211,9 @@ class Task052UiSmokeAndroidTest {
             .performClick()
         rule.onNodeWithContentDescription("Reverse clip playback").performScrollTo().performClick()
         assertEquals("Unlock track to edit", holder.statusBannerEventState.value?.message)
+        val wheelNode = rule.onNodeWithTag("color_wheel_gamma").fetchSemanticsNode()
         rule.runOnIdle {
-            rule
-                .onNodeWithTag("color_wheel_gamma")
-                .fetchSemanticsNode()
-                .config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+            wheelNode.config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
                 .first { it.label == "Reset gamma" }
                 .action()
         }
