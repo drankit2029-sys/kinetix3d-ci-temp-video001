@@ -94,7 +94,14 @@ class Task050SecondarySheetsA11yTest {
         assertEquals("Off", node.config[SemanticsProperties.StateDescription])
         assertEquals("Toggle Mute Dialogue", node.config[SemanticsActions.OnClick].label)
         toggle.performClick()
-        assertEquals("On", composeRule.onNodeWithContentDescription("Mute Dialogue").fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertEquals(
+            "On",
+            composeRule
+                .onNodeWithContentDescription(
+                    "Mute Dialogue",
+                ).fetchSemanticsNode()
+                .config[SemanticsProperties.StateDescription],
+        )
     }
 
     @Test
@@ -157,7 +164,12 @@ class Task050SecondarySheetsA11yTest {
         assertEquals(0.6f, info.current, 1e-4f)
         assertEquals(0f..1f, info.range)
         composeRule.runOnIdle { flow.value = ExportState.Running(progress = Float.NaN) }
-        val nanInfo = composeRule.onNodeWithContentDescription("Export progress").fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+        val nanInfo =
+            composeRule
+                .onNodeWithContentDescription(
+                    "Export progress",
+                ).fetchSemanticsNode()
+                .config[SemanticsProperties.ProgressBarRangeInfo]
         assertEquals(0f, nanInfo.current)
         assertTrue(nanInfo.current in nanInfo.range)
     }
@@ -173,7 +185,11 @@ class Task050SecondarySheetsA11yTest {
         composeRule.runOnUiThread { assertNotNull(hostActivity).onBackPressedDispatcher.onBackPressed() }
         assertEquals(
             LiveRegionMode.Polite,
-            composeRule.onNodeWithText("Cancel this export?").fetchSemanticsNode().config[SemanticsProperties.LiveRegion],
+            composeRule
+                .onNodeWithText(
+                    "Cancel this export?",
+                ).fetchSemanticsNode()
+                .config[SemanticsProperties.LiveRegion],
         )
         composeRule.runOnIdle { flow.value = ExportState.Success(uri = "content://out.mp4", frames = 12) }
         assertEquals(
@@ -244,10 +260,11 @@ class Task050SecondarySheetsA11yTest {
     @Test
     fun `commitment titles are headings`() {
         privacy()
-        listOf("Zero Network Permissions", "100% On-Device Processing", "User-Controlled Diagnostics").forEach { title ->
-            val node = composeRule.onNodeWithText(title).fetchSemanticsNode()
-            assertTrue("$title is not a heading", node.config.contains(SemanticsProperties.Heading))
-        }
+        listOf("Zero Network Permissions", "100% On-Device Processing", "User-Controlled Diagnostics")
+            .forEach { title ->
+                val node = composeRule.onNodeWithText(title).fetchSemanticsNode()
+                assertTrue("$title is not a heading", node.config.contains(SemanticsProperties.Heading))
+            }
     }
 
     @Test

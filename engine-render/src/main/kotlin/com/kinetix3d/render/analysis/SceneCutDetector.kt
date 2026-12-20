@@ -192,7 +192,12 @@ class SceneCutDetector(
         val safeInterval = frameIntervalUs.coerceAtLeast(1L)
         val timestamps = normalizeTimestamps(safeInterval)
         if (n == 1) {
-            return SceneCutAnalysisResult(1, emptyList(), listOf(ShotSegment(0, 0, 0, timestamps[0], timestamps[0])), listOf(0f))
+            return SceneCutAnalysisResult(
+                1,
+                emptyList(),
+                listOf(ShotSegment(0, 0, 0, timestamps[0], timestamps[0])),
+                listOf(0f),
+            )
         }
         val scores = FloatArray(n)
         val histDistances = FloatArray(n)
@@ -244,7 +249,17 @@ class SceneCutDetector(
             }
             i++
         }
-        detectDissolves(scores, thresholds, histDistances, blockDistances, timestamps, accepted, cuts, lastCutTimestampUs, shouldCancel)
+        detectDissolves(
+            scores,
+            thresholds,
+            histDistances,
+            blockDistances,
+            timestamps,
+            accepted,
+            cuts,
+            lastCutTimestampUs,
+            shouldCancel,
+        )
         val sortedCuts = cuts.sortedBy { it.frameIndex }
         return SceneCutAnalysisResult(n, sortedCuts, segmentShots(sortedCuts, timestamps), scores.toList())
     }
@@ -268,7 +283,13 @@ class SceneCutDetector(
         val safeInterval = frameIntervalUs.coerceAtLeast(1L)
         frames.forEachIndexed { i, frame ->
             if (shouldCancel()) throw CancellationException("Scene cut detection cancelled")
-            pushRgba8888(frame, width, height, timestampsUs?.getOrNull(i) ?: (i.toLong() * safeInterval), rowStrideBytes)
+            pushRgba8888(
+                frame,
+                width,
+                height,
+                timestampsUs?.getOrNull(i) ?: (i.toLong() * safeInterval),
+                rowStrideBytes,
+            )
         }
         return finish(frameIntervalUs, shouldCancel)
     }
@@ -313,9 +334,10 @@ class SceneCutDetector(
         if (total > 0) {
             for (k in hist.indices) hist[k] /= total
         }
-        val blockMeans = FloatArray(blockSums.size) { k ->
-            if (blockCounts[k] > 0) (blockSums[k] / blockCounts[k]).toFloat() else 0f
-        }
+        val blockMeans =
+            FloatArray(blockSums.size) { k ->
+                if (blockCounts[k] > 0) (blockSums[k] / blockCounts[k]).toFloat() else 0f
+            }
         return FrameDescriptor(hist, blockMeans, timestampUs)
     }
 

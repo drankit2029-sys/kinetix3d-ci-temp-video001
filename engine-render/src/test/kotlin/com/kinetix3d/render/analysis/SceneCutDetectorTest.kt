@@ -27,8 +27,12 @@ class SceneCutDetectorTest {
         offset: Int,
     ): ByteArray = ByteArray(width * height) { (it + offset).coerceIn(0, 255).toByte() }
 
-    private fun detect(frames: List<ByteArray>, width: Int = 16, height: Int = 16, config: SceneCutConfig = SceneCutConfig()) =
-        SceneCutDetector(config).detectLuma8(frames, width, height, frameIntervalUs = frameInterval)
+    private fun detect(
+        frames: List<ByteArray>,
+        width: Int = 16,
+        height: Int = 16,
+        config: SceneCutConfig = SceneCutConfig(),
+    ) = SceneCutDetector(config).detectLuma8(frames, width, height, frameIntervalUs = frameInterval)
 
     @Test
     fun `empty frame list yields an empty result`() {
@@ -181,7 +185,10 @@ class SceneCutDetectorTest {
         val result = detect(frames, config = SceneCutConfig(minShotDurationUs = 0L))
         val dissolve = result.cuts.firstOrNull { it.cutType == CutType.DISSOLVE_TRANSITION }
         assertTrue("no dissolve in ${result.cuts}", dissolve != null)
-        assertTrue("start ${dissolve.transitionStartFrame} < end ${dissolve.transitionEndFrame}", dissolve.transitionStartFrame < dissolve.transitionEndFrame)
+        assertTrue(
+            "start ${dissolve.transitionStartFrame} < end ${dissolve.transitionEndFrame}",
+            dissolve.transitionStartFrame < dissolve.transitionEndFrame,
+        )
     }
 
     @Test
@@ -211,7 +218,15 @@ class SceneCutDetectorTest {
             for (x in 0 until width) padded[y * (width + 5) + x] = tight[y * width + x]
         }
         val a = SceneCutDetector().detectLuma8(listOf(tight, tight), width, height, frameIntervalUs = frameInterval)
-        val b = SceneCutDetector().detectLuma8(listOf(padded, padded), width, height, frameIntervalUs = frameInterval, rowStrideBytes = width + 5)
+        val b =
+            SceneCutDetector().detectLuma8(
+                listOf(padded, padded),
+                width,
+                height,
+                frameIntervalUs = frameInterval,
+                rowStrideBytes =
+                    width + 5,
+            )
         assertEquals(a.frameScores, b.frameScores)
 
         val rgbaTight = ByteArray(width * height * 4) { (it * 3 % 256).toByte() }
@@ -219,7 +234,13 @@ class SceneCutDetectorTest {
         for (y in 0 until height) {
             for (x in 0 until width * 4) rgbaPadded[y * (width * 4 + 8) + x] = rgbaTight[y * width * 4 + x]
         }
-        val c = SceneCutDetector().detectRgba8888(listOf(rgbaTight, rgbaTight), width, height, frameIntervalUs = frameInterval)
+        val c =
+            SceneCutDetector().detectRgba8888(
+                listOf(rgbaTight, rgbaTight),
+                width,
+                height,
+                frameIntervalUs = frameInterval,
+            )
         val d =
             SceneCutDetector().detectRgba8888(
                 listOf(rgbaPadded, rgbaPadded),
@@ -328,7 +349,14 @@ class SceneCutDetectorTest {
     @Test
     fun `short and non-monotonic timestamp lists are safe`() {
         val frames = List(4) { lumaFrame(16, 16, it * 60) }
-        val shortList = SceneCutDetector().detectLuma8(frames, 16, 16, timestampsUs = listOf(1_000L), frameIntervalUs = frameInterval)
+        val shortList =
+            SceneCutDetector().detectLuma8(
+                frames,
+                16,
+                16,
+                timestampsUs = listOf(1_000L),
+                frameIntervalUs = frameInterval,
+            )
         assertEquals(4, shortList.frameCount)
         val nonMonotonic =
             SceneCutDetector().detectLuma8(
@@ -341,7 +369,10 @@ class SceneCutDetectorTest {
         val starts = nonMonotonic.shots.map { it.startTimestampUs }
         assertEquals(starts.sorted(), starts)
         nonMonotonic.shots.forEach { shot ->
-            assertTrue("end ${shot.endTimestampUs} >= start ${shot.startTimestampUs}", shot.endTimestampUs >= shot.startTimestampUs)
+            assertTrue(
+                "end ${shot.endTimestampUs} >= start ${shot.startTimestampUs}",
+                shot.endTimestampUs >= shot.startTimestampUs,
+            )
         }
         assertTrue(abs(shortList.frameScores[2]) >= 0f)
     }

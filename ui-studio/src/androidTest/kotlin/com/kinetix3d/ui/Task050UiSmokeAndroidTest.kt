@@ -53,7 +53,17 @@ class Task050UiSmokeAndroidTest {
             override fun finished(description: Description) {
                 pss = maxOf(pss, Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss).coerceAtLeast(1)
                 if (pss !in 1 until PSS_LIMIT_KB) hasFailure = true
-                val json = JSONObject().put("status", if (hasFailure || verifiedChecks.size < EXPECTED_CHECKS) "FAIL" else "PASS")
+                val json =
+                    JSONObject().put(
+                        "status",
+                        if (hasFailure ||
+                            verifiedChecks.size < EXPECTED_CHECKS
+                        ) {
+                            "FAIL"
+                        } else {
+                            "PASS"
+                        },
+                    )
                 json.put("sdk_int", Build.VERSION.SDK_INT).put("pss_mb", round(pss / 1024.0 * 10.0) / 10.0)
                 json.put("verified_checks", JSONArray(verifiedChecks.toList()))
                 val dir = context.filesDir.resolve("wave_050_out").apply { mkdirs() }
@@ -104,7 +114,10 @@ class Task050UiSmokeAndroidTest {
     @Test
     fun low_ram_export_progress_lifecycle() {
         var host: ComponentActivity? = null
-        val flow = MutableStateFlow<ExportState>(ExportState.Running(progress = 0.65f, completedFrames = 65, totalFrames = 100))
+        val flow =
+            MutableStateFlow<ExportState>(
+                ExportState.Running(progress = 0.65f, completedFrames = 65, totalFrames = 100),
+            )
         rule.setContent {
             KinetixTheme {
                 host = unwrap(LocalContext.current)
@@ -136,7 +149,11 @@ class Task050UiSmokeAndroidTest {
         }
         rule.onNodeWithText("Share PII-Redacted Diagnostics").performScrollTo().performClick()
         rule.onNodeWithText("Preparing redacted diagnostics…").assertExists()
-        rule.onNodeWithText("Close").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        rule
+            .onNodeWithText("Close")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
         assertTrue("close did not dismiss", dismissed)
         verifiedChecks += "privacy_compliance_sheet_actions"
     }
