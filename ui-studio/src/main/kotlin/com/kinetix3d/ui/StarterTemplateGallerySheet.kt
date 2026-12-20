@@ -49,6 +49,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -59,6 +61,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -66,9 +69,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,8 +96,11 @@ import androidx.compose.ui.zIndex
 import com.kinetix3d.model.StarterTemplate
 import com.kinetix3d.model.StarterTemplateCatalog
 import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
+import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioCard
+import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
 
 @Composable
@@ -139,12 +147,25 @@ fun StarterTemplateGallerySheet(
                 }
             }
         }
+    // TASK-049 §4.3: aspect-ratio filter (index 0 = All keeps every existing test invariant).
+    var selectedAspectIndex by rememberSaveable { mutableIntStateOf(0) }
+    val aspectFilters = listOf("All", "9:16", "16:9", "1:1")
+    val filteredTemplates =
+        remember(templates, selectedAspectIndex) {
+            if (selectedAspectIndex == 0) {
+                templates
+            } else {
+                val aspect = aspectFilters[selectedAspectIndex]
+                templates.filter { it.aspectLabel == aspect }
+            }
+        }
+    val isWideLayout = LocalConfiguration.current.screenWidthDp >= 600
     // Remembered content lambda: same instance on every leaf recomposition,
     // so the pre-composed cards are invoked from the existing slot and
     // never recompose on open/close.
     val cardsContent: @Composable () -> Unit =
-        remember(templates, guardedOnSelect) {
-            { StarterTemplateCardsContent(templates, guardedOnSelect) }
+        remember(filteredTemplates, isWideLayout, guardedOnSelect) {
+            { StarterTemplateCardsContent(filteredTemplates, isWideLayout, guardedOnSelect) }
         }
 
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
@@ -199,7 +220,7 @@ fun StarterTemplateGallerySheet(
             modifier =
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
+                    .then(if (isWideLayout) Modifier.widthIn(max = 640.dp).fillMaxWidth() else Modifier.fillMaxWidth())
                     .testTag("sheet_starter_templates")
                     .heightIn(max = (screenHeightDp * if (screenHeightDp < 480) 0.75f else 0.55f).dp)
                     .graphicsLayer { translationY = (1f - progressState.value) * 96.dp.toPx() }
@@ -242,10 +263,30 @@ fun StarterTemplateGallerySheet(
                             RoundedCornerShape(StudioShapeTokens.radiusPill),
                         ),
             )
-            Text(
-                text = "Starter Templates",
-                color = LocalKinetixColors.current.inkPrimary,
-                fontWeight = FontWeight.SemiBold,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Starter Templates",
+                    color = LocalKinetixColors.current.inkPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                ObsidianIconButton(
+                    icon = StudioIcons.Close,
+                    contentDescription = "Close starter templates",
+                    onClick = { if (visibleState.value) onDismiss() },
+                    minTouchTarget = 48.dp,
+                )
+            }
+            ObsidianSegmentedBar(
+                items = aspectFilters,
+                selectedIndex = selectedAspectIndex,
+                onSelect = { selectedAspectIndex = it },
+                modifier = Modifier.fillMaxWidth(),
+                minTouchTarget = 48.dp,
             )
             Column(
                 modifier =
@@ -292,9 +333,11 @@ fun StarterTemplateGallerySheet(
  * recomposed on open/close. [onSelect] is the guarded callback from the
  * sheet, which no-ops while hidden.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StarterTemplateCardsContent(
     templates: List<StarterTemplate>,
+    isWideLayout: Boolean,
     onSelect: (StarterTemplate) -> Unit,
 ) {
     Text(
@@ -302,55 +345,76 @@ private fun StarterTemplateCardsContent(
         color = LocalKinetixColors.current.inkSecondary,
         fontSize = 12.sp,
     )
-    templates.forEach { template ->
-        StudioCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ObsidianPillBadge(text = template.aspectLabel)
-                ObsidianPillBadge(text = template.category)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = starterTemplateDurationLabel(template.durationUs),
-                    color = LocalKinetixColors.current.inkSecondary,
-                    fontSize = 11.sp,
-                )
+    // TASK-049 §4.3: 2-column card grid on wide screens (odd count keeps a spacer).
+    if (isWideLayout) {
+        templates.chunked(2).forEach { pair ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { template ->
+                    Box(modifier = Modifier.weight(1f)) { StarterTemplateCard(template, onSelect) }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
+        }
+    } else {
+        templates.forEach { template -> StarterTemplateCard(template, onSelect) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StarterTemplateCard(
+    template: StarterTemplate,
+    onSelect: (StarterTemplate) -> Unit,
+) {
+    StudioCard(modifier = Modifier.fillMaxWidth()) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            ObsidianPillBadge(text = template.aspectLabel)
+            ObsidianPillBadge(text = template.category)
             Text(
-                text = template.name,
-                color = LocalKinetixColors.current.inkPrimary,
-                fontSize = 15.sp,
+                text = starterTemplateDurationLabel(template.durationUs),
+                color = LocalKinetixColors.current.inkSecondary,
+                fontSize = 11.sp,
+            )
+        }
+        Text(
+            text = template.name,
+            color = LocalKinetixColors.current.inkPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = template.description,
+            color = LocalKinetixColors.current.inkSecondary,
+            fontSize = 12.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
+                    .background(LocalKinetixColors.current.accentPrimary)
+                    .clickable(role = Role.Button) { onSelect(template) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Use Template",
+                color = LocalKinetixColors.current.onAccent,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = template.description,
-                color = LocalKinetixColors.current.inkSecondary,
-                fontSize = 12.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(StudioShapeTokens.radiusSm))
-                        .background(LocalKinetixColors.current.accentPrimary)
-                        .clickable(role = Role.Button) { onSelect(template) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "Use Template",
-                    color = LocalKinetixColors.current.onAccent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-            }
         }
     }
 }
