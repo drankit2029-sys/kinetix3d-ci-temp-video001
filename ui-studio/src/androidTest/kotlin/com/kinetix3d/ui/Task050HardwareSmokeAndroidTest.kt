@@ -11,6 +11,7 @@ import com.kinetix3d.model.AudioBusSpec
 import com.kinetix3d.model.TrackNode
 import com.kinetix3d.model.TrackType
 import com.kinetix3d.platform.ops.DiagnosticPiiRedactor
+import com.kinetix3d.render.analysis.SceneCutConfig
 import com.kinetix3d.render.analysis.SceneCutDetector
 import org.json.JSONArray
 import org.json.JSONObject
@@ -96,9 +97,11 @@ class Task050HardwareSmokeAndroidTest {
                     val t = step / 12f
                     ByteArray(16 * 16) { k -> ((bright[k].toInt() and 0xFF) * t).toInt().coerceIn(0, 255).toByte() }
                 } + listOf(bright, bright)
-        val dissolve = SceneCutDetector().detectLuma8(dissolveFrames, 16, 16, frameIntervalUs = 100_000L)
+        val dissolve =
+            SceneCutDetector(SceneCutConfig(minShotDurationUs = 0L))
+                .detectLuma8(dissolveFrames, 16, 16, frameIntervalUs = 100_000L)
         assertTrue(
-            "no dissolve: ${dissolve.cuts}",
+            "no dissolve: cuts=${dissolve.cuts} scores=${dissolve.frameScores}",
             dissolve.cuts.any { it.transitionEndFrame > it.transitionStartFrame },
         )
         val rgba = ByteArray(16 * 16 * 4) { (it * 5 % 256).toByte() }
