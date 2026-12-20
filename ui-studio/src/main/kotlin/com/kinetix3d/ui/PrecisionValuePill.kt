@@ -132,7 +132,8 @@ fun PrecisionValuePill(
         } else {
             baseTimecode
         }
-    val effectiveMinTouchTarget = if (LocalLargeTouchTargets.current) minTouchTarget.coerceAtLeast(48.dp) else minTouchTarget
+    val effectiveMinTouchTarget =
+        if (LocalLargeTouchTargets.current) minTouchTarget.coerceAtLeast(48.dp) else minTouchTarget
     val pillModifier =
         modifier
             .defaultMinSize(minWidth = effectiveMinTouchTarget, minHeight = effectiveMinTouchTarget)
@@ -362,7 +363,10 @@ fun PrecisionValuePill(
                         open = false
                         emitActive(false)
                     },
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).testTag("precision_dialog_cancel"),
+                    modifier =
+                        Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("precision_dialog_cancel"),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

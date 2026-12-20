@@ -1,7 +1,5 @@
 // Kinetix3D Studio - ui-studio: bottom-aligned scrollable contextual clip bar with right-pinned dismiss.
-
 package com.kinetix3d.ui.timeline
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -48,7 +46,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
-import java.math.BigInteger
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -57,9 +54,8 @@ import com.kinetix3d.model.MIN_CLIP_DURATION_US
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.LocalLargeTouchTargets
 import com.kinetix3d.ui.theme.StudioIcons
-
+import java.math.BigInteger
 private const val TRIM_STEP_US = 500_000L
-
 /** Overflow-safe split predicate: exact across the whole Long range with zero allocations. */
 internal fun canSplitClipAt(
     clipStartUs: Long,
@@ -73,7 +69,6 @@ internal fun canSplitClipAt(
     val beforeEnd = clipEndUs >= Long.MIN_VALUE + minDur && playheadUs < clipEndUs - minDur
     return afterStart && beforeEnd
 }
-
 /** Strict minimum duration: an exact-minimum clip cannot be trimmed further. */
 internal fun safeHasMinDuration(
     startUs: Long,
@@ -83,7 +78,6 @@ internal fun safeHasMinDuration(
     val d = minDur.coerceAtLeast(0L)
     return endUs > startUs && (endUs.toBigInteger() - startUs.toBigInteger()) > d.toBigInteger()
 }
-
 /** Trim-in target clamped inside [startUs, endUs] using BigInteger arithmetic. */
 internal fun safeTrimInTarget(
     startUs: Long,
@@ -96,7 +90,7 @@ internal fun safeTrimInTarget(
     val step = stepUs.coerceAtLeast(0L)
     val proposed = startUs.toBigInteger() + step.toBigInteger()
     val limit = endUs.toBigInteger() - d.toBigInteger()
-    return proposed.min(limit).clampTo(startUs, endUs)
+    return maxOf(startUs.toBigInteger(), minOf(endUs.toBigInteger(), proposed.min(limit))).toLong()
 }
 
 /** Trim-out target clamped inside [startUs, endUs] using BigInteger arithmetic. */
@@ -111,13 +105,9 @@ internal fun safeTrimOutTarget(
     val step = stepUs.coerceAtLeast(0L)
     val proposed = endUs.toBigInteger() - step.toBigInteger()
     val limit = startUs.toBigInteger() + d.toBigInteger()
-    return proposed.max(limit).clampTo(startUs, endUs)
+    return maxOf(startUs.toBigInteger(), minOf(endUs.toBigInteger(), proposed.max(limit))).toLong()
 }
 
-private fun BigInteger.clampTo(
-    minUs: Long,
-    maxUs: Long,
-): Long = maxOf(minUs.toBigInteger(), minOf(maxUs.toBigInteger(), this)).toLong()
 
 /**
  * Bottom-pinned contextual clip bar. [playheadUsProvider] is only evaluated
@@ -210,8 +200,16 @@ internal fun TimelineContextualBar(
                 testTag = "contextual_chip_split",
                 onClickLabel = "Split clip",
             )
-            ContextChip("FX", fxIcon, onOpenFx, targetHeight, testTag = "contextual_chip_fx", onClickLabel = "Edit effects")
-            ContextChip("Curve", curveIcon, onOpenCurve, targetHeight, testTag = "contextual_chip_curve", onClickLabel = "Edit curve")
+            val fxTag = "contextual_chip_fx"
+            ContextChip("FX", fxIcon, onOpenFx, targetHeight, testTag = fxTag, onClickLabel = "Edit effects")
+            ContextChip(
+                "Curve",
+                curveIcon,
+                onOpenCurve,
+                targetHeight,
+                testTag = "contextual_chip_curve",
+                onClickLabel = "Edit curve",
+            )
             ContextChip(
                 if (muted) "Unmute" else "Mute",
                 if (muted) StudioIcons.VolumeOff else StudioIcons.VolumeUp,
@@ -308,8 +306,7 @@ private fun ContextChip(
 ) {
     val colors = LocalKinetixColors.current
     val contentColor = tint ?: if (active) colors.accentPrimary else colors.inkSecondary
-    val fontScale = LocalDensity.current.fontScale
-    val chipDownscale = if (fontScale > 1.5f) 1.5f / fontScale else 1f
+    val chipDownscale = LocalDensity.current.fontScale.let { if (it > 1.5f) 1.5f / it else 1f }
     Column(
         modifier =
             Modifier
@@ -399,15 +396,16 @@ private fun ContextMoreMenu(
             val pasteLabel = copiedFxSummary?.let { "Paste FX ($it)" } ?: "Paste FX"
             ContextMenuRow(pasteLabel, StudioIcons.Paste, enabled = !locked) { commit(paste) }
         }
-        onTrimCommit?.let { trim ->
-            if (clipId.isNotEmpty()) {
-                val hasMin = safeHasMinDuration(clipStartUs, clipEndUs, minClipDurationUs)
-                ContextMenuRow("Trim In", StudioIcons.TrimIn, enabled = !locked && hasMin, testTag = "contextual_menu_trim_in") {
-                    commit { trim(clipId, safeTrimInTarget(clipStartUs, clipEndUs, minClipDurationUs, TRIM_STEP_US), clipEndUs) }
-                }
-                ContextMenuRow("Trim Out", StudioIcons.TrimOut, enabled = !locked && hasMin, testTag = "contextual_menu_trim_out") {
-                    commit { trim(clipId, clipStartUs, safeTrimOutTarget(clipStartUs, clipEndUs, minClipDurationUs, TRIM_STEP_US)) }
-                }
+        if (onTrimCommit != null && clipId.isNotEmpty()) {
+            val hasMin = safeHasMinDuration(clipStartUs, clipEndUs, minClipDurationUs)
+            val canTrim = !locked && hasMin
+            val inTarget = safeTrimInTarget(clipStartUs, clipEndUs, minClipDurationUs, TRIM_STEP_US)
+            val outTarget = safeTrimOutTarget(clipStartUs, clipEndUs, minClipDurationUs, TRIM_STEP_US)
+            ContextMenuRow("Trim In", StudioIcons.TrimIn, enabled = canTrim, testTag = "contextual_menu_trim_in") {
+                commit { onTrimCommit(clipId, inTarget, clipEndUs) }
+            }
+            ContextMenuRow("Trim Out", StudioIcons.TrimOut, enabled = canTrim, testTag = "contextual_menu_trim_out") {
+                commit { onTrimCommit(clipId, clipStartUs, outTarget) }
             }
         }
         onRippleTrimClip?.let { ripple ->
@@ -433,8 +431,7 @@ private fun ContextMenuRow(
     onClick: () -> Unit,
 ) {
     val colors = LocalKinetixColors.current
-    val fontScale = LocalDensity.current.fontScale
-    val menuDownscale = if (fontScale > 1.5f) 1.5f / fontScale else 1f
+    val menuDownscale = LocalDensity.current.fontScale.let { if (it > 1.5f) 1.5f / it else 1f }
     val alpha = if (enabled) 1f else 0.38f
     DropdownMenuItem(
         text = {

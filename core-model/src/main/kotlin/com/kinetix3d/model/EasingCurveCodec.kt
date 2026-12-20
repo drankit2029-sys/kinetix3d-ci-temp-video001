@@ -94,7 +94,11 @@ object EasingCurveCodec {
             is Easing.Linear -> "linear"
             is Easing.Hold -> "step-end"
             is Easing.CubicBezier -> {
-                val args = listOf(unitOrZero(easing.x1), finiteOr(easing.y1, 0f), unitOrZero(easing.x2), finiteOr(easing.y2, 0f))
+                val x1 = unitOrZero(easing.x1)
+                val y1 = finiteOr(easing.y1, 0f)
+                val x2 = unitOrZero(easing.x2)
+                val y2 = finiteOr(easing.y2, 0f)
+                val args = listOf(x1, y1, x2, y2)
                 "cubic-bezier(${args.joinToString(", ") { formatNumber(it, p) }})"
             }
             is Easing.Spring -> "spring(${springNumber(easing.stiffness, p)}, ${springNumber(easing.damping, p)})"
@@ -133,7 +137,9 @@ object EasingCurveCodec {
         }
 
     fun parseCurveBlock(input: String): KeyframeCurveParseResult {
-        if (exceedsUtf8ByteLimit(input, MAX_INPUT_BYTES)) return curveFail(INPUT_TOO_LARGE, 1, "Input exceeds byte limit")
+        if (exceedsUtf8ByteLimit(input, MAX_INPUT_BYTES)) {
+            return curveFail(INPUT_TOO_LARGE, 1, "Input exceeds byte limit")
+        }
         val body =
             when {
                 input.endsWith("\r\n") -> input.dropLast(2)
@@ -167,8 +173,10 @@ object EasingCurveCodec {
             }
             val parts = line.split(',', limit = 3)
             if (parts.size < 2) return curveFail(MALFORMED_SYNTAX, lineNo, "Expected timeUs,value", diagnostics)
-            val timeUs = parts[0].trim().toLongOrNull() ?: return curveFail(MALFORMED_NUMBER, lineNo, "Bad timeUs", diagnostics)
-            val rawValue = parseNumberToken(parts[1]) ?: return curveFail(MALFORMED_NUMBER, lineNo, "Bad value", diagnostics)
+            val timeUs = parts[0].trim().toLongOrNull()
+            if (timeUs == null) return curveFail(MALFORMED_NUMBER, lineNo, "Bad timeUs", diagnostics)
+            val rawValue = parseNumberToken(parts[1])
+            if (rawValue == null) return curveFail(MALFORMED_NUMBER, lineNo, "Bad value", diagnostics)
             if (!rawValue.isFinite()) return curveFail(MALFORMED_NUMBER, lineNo, "Value must be finite", diagnostics)
             val easingText = parts.getOrElse(2) { "" }.trim()
             val easing: Easing
@@ -185,7 +193,9 @@ object EasingCurveCodec {
             if (keyframes.isNotEmpty() && timeUs <= keyframes.last().timeUs) {
                 return curveFail(NON_INCREASING_TIME, lineNo, "Keyframe time must increase", diagnostics)
             }
-            if (keyframes.size >= MAX_KEYFRAMES) return curveFail(KEYFRAME_LIMIT_EXCEEDED, lineNo, "Too many keyframes", diagnostics)
+            if (keyframes.size >= MAX_KEYFRAMES) {
+                return curveFail(KEYFRAME_LIMIT_EXCEEDED, lineNo, "Too many keyframes", diagnostics)
+            }
             keyframes += Keyframe(timeUs, normalizeZero(rawValue), easing)
         }
         if (keyframes.isEmpty()) {

@@ -8,6 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -20,8 +21,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -68,7 +69,8 @@ class Task056PillSplitContextualHardeningTest {
 
     private fun singleLine(): SemanticsMatcher =
         SemanticsMatcher("single line") { node ->
-            val action = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action ?: return@SemanticsMatcher false
+            val action = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action
+            if (action == null) return@SemanticsMatcher false
             val results = mutableListOf<TextLayoutResult>()
             action(results)
             (results.firstOrNull()?.lineCount ?: return@SemanticsMatcher false) <= 1
@@ -76,7 +78,8 @@ class Task056PillSplitContextualHardeningTest {
 
     private fun singleLineNoEllipsis(): SemanticsMatcher =
         SemanticsMatcher("single line without ellipsis") { node ->
-            val action = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action ?: return@SemanticsMatcher false
+            val action = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action
+            if (action == null) return@SemanticsMatcher false
             val results = mutableListOf<TextLayoutResult>()
             action(results)
             val layout = results.firstOrNull() ?: return@SemanticsMatcher false
@@ -246,7 +249,7 @@ class Task056PillSplitContextualHardeningTest {
         val cancel = rule.onNodeWithTag("bsp_split_mode_cancel")
         cancel.assertExists()
         cancel.assert(hasClickAction())
-        cancel.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button))
+        cancel.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         cancel.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Text))
         rule.onNodeWithContentDescription("Cancel split mode").performClick()
         rule.waitForIdle()
@@ -313,7 +316,10 @@ class Task056PillSplitContextualHardeningTest {
         assertTrue(badge.left >= 0f, "left ${badge.left}")
         assertTrue(badge.right <= rule.density.run { 320.dp.toPx() } + 0.5f, "right ${badge.right}")
         rule
-            .onNode(hasAnyAncestor(hasTestTag("bsp_split_mode_ratio_badge")) and hasText("%", substring = true), useUnmergedTree = true)
+            .onNode(
+                hasAnyAncestor(hasTestTag("bsp_split_mode_ratio_badge")) and hasText("%", substring = true),
+                useUnmergedTree = true,
+            )
             .assert(singleLineNoEllipsis())
         rule.onNodeWithTag("bsp_split_mode_overlay").performTouchInput { up() }
     }
@@ -369,7 +375,14 @@ class Task056PillSplitContextualHardeningTest {
     @Test
     fun `default targets keep the 44dp baseline`() {
         rule.setContent {
-            KinetixTheme { TimelineContextualBar(clipStartUs = 0L, clipEndUs = 5_000_000L, playheadUsProvider = { 2_500_000L }, minTouchTarget = 44.dp) }
+            KinetixTheme {
+                TimelineContextualBar(
+                    clipStartUs = 0L,
+                    clipEndUs = 5_000_000L,
+                    playheadUsProvider = { 2_500_000L },
+                    minTouchTarget = 44.dp,
+                )
+            }
         }
         rule.onNodeWithTag("contextual_bar_dismiss").assertHeightIsAtLeast(44.dp)
     }
@@ -379,7 +392,12 @@ class Task056PillSplitContextualHardeningTest {
         rule.setContent {
             KinetixTheme {
                 CompositionLocalProvider(LocalLargeTouchTargets provides true) {
-                    TimelineContextualBar(clipStartUs = 0L, clipEndUs = 5_000_000L, playheadUsProvider = { 2_500_000L }, minTouchTarget = 44.dp)
+                    TimelineContextualBar(
+                        clipStartUs = 0L,
+                        clipEndUs = 5_000_000L,
+                        playheadUsProvider = { 2_500_000L },
+                        minTouchTarget = 44.dp,
+                    )
                 }
             }
         }
@@ -429,7 +447,8 @@ class Task056PillSplitContextualHardeningTest {
             }
         }
         val dismiss = rule.onNodeWithTag("contextual_bar_dismiss")
-        dismiss.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button))
+        val roleMatcher = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        dismiss.assert(roleMatcher)
         dismiss.assertContentDescriptionEquals("Dismiss selection")
         dismiss.performClick()
         assertEquals(1, closed)

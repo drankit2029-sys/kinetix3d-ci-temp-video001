@@ -47,13 +47,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
@@ -333,6 +333,8 @@ internal fun BspSplitModeOverlay(
                             RoundedCornerShape(StudioShapeTokens.radiusPill),
                         ).padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
+                val badgeLineHeight =
+                    if (overlayDownscale < 1f) (13f * overlayDownscale).sp else TextUnit.Unspecified
                 Text(
                     text = "$first% / ${100 - first}%",
                     color = colors.inkPrimary,
@@ -341,7 +343,7 @@ internal fun BspSplitModeOverlay(
                             fontFamily = FontFamily.Monospace,
                             fontFeatureSettings = "tnum",
                             fontSize = (10f * overlayDownscale).sp,
-                            lineHeight = if (overlayDownscale < 1f) (13f * overlayDownscale).sp else TextUnit.Unspecified,
+                            lineHeight = badgeLineHeight,
                             fontWeight = FontWeight.SemiBold,
                         ),
                     maxLines = 1,

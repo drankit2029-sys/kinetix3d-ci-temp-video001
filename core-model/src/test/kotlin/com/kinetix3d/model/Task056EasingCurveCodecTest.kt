@@ -23,7 +23,8 @@ class Task056EasingCurveCodecTest {
     fun `empty and whitespace-only input is fatal for both parsers`() {
         listOf("", "   ", "\t\n").forEach { input ->
             assertEquals(EasingCurveDiagnosticCode.EMPTY_INPUT, codes(EasingCurveCodec.parseCssEasing(input)).first())
-            assertEquals(EasingCurveDiagnosticCode.EMPTY_INPUT, curveCodes(EasingCurveCodec.parseCurveBlock(input)).first())
+            val blockCodes = curveCodes(EasingCurveCodec.parseCurveBlock(input))
+            assertEquals(EasingCurveDiagnosticCode.EMPTY_INPUT, blockCodes.first())
         }
     }
 
@@ -31,7 +32,8 @@ class Task056EasingCurveCodecTest {
     fun `oversized ASCII input is rejected`() {
         val big = "x".repeat(EasingCurveCodec.MAX_INPUT_BYTES + 1)
         assertEquals(EasingCurveDiagnosticCode.INPUT_TOO_LARGE, codes(EasingCurveCodec.parseCssEasing(big)).first())
-        assertEquals(EasingCurveDiagnosticCode.INPUT_TOO_LARGE, curveCodes(EasingCurveCodec.parseCurveBlock(big)).first())
+        val bigCodes = curveCodes(EasingCurveCodec.parseCurveBlock(big))
+        assertEquals(EasingCurveDiagnosticCode.INPUT_TOO_LARGE, bigCodes.first())
     }
 
     @Test
@@ -41,7 +43,8 @@ class Task056EasingCurveCodecTest {
         assertEquals(EasingCurveDiagnosticCode.INPUT_TOO_LARGE, codes(EasingCurveCodec.parseCssEasing(big)).first())
         val emoji = "😀".repeat(EasingCurveCodec.MAX_INPUT_BYTES / 4 + 1)
         assertTrue(emoji.length < EasingCurveCodec.MAX_INPUT_BYTES)
-        assertEquals(EasingCurveDiagnosticCode.INPUT_TOO_LARGE, curveCodes(EasingCurveCodec.parseCurveBlock(emoji)).first())
+        val emojiCodes = curveCodes(EasingCurveCodec.parseCurveBlock(emoji))
+        assertEquals(EasingCurveDiagnosticCode.INPUT_TOO_LARGE, emojiCodes.first())
     }
 
     @Test
@@ -116,7 +119,8 @@ class Task056EasingCurveCodecTest {
             "cubic-bezier(0.1, 0.2, 0.3, 0.4)extra",
             "cubic-bezier 0.1, 0.2, 0.3, 0.4",
         ).forEach { input ->
-            assertEquals(EasingCurveDiagnosticCode.MALFORMED_SYNTAX, codes(EasingCurveCodec.parseCssEasing(input)).first(), input)
+            val code = codes(EasingCurveCodec.parseCssEasing(input)).first()
+            assertEquals(EasingCurveDiagnosticCode.MALFORMED_SYNTAX, code, input)
         }
     }
 
@@ -132,14 +136,16 @@ class Task056EasingCurveCodecTest {
             "cubic-bezier(0x1, 0, 1, 1)",
             "cubic-bezier(-0X1, 0, 1, 1)",
         ).forEach { input ->
-            assertEquals(EasingCurveDiagnosticCode.MALFORMED_NUMBER, codes(EasingCurveCodec.parseCssEasing(input)).first(), input)
+            val code = codes(EasingCurveCodec.parseCssEasing(input)).first()
+            assertEquals(EasingCurveDiagnosticCode.MALFORMED_NUMBER, code, input)
         }
     }
 
     @Test
     fun `unknown easing function is fatal`() {
         listOf("bounce()", "bounce(1, 2)", "wobble").forEach { input ->
-            assertEquals(EasingCurveDiagnosticCode.UNKNOWN_EASING_FUNCTION, codes(EasingCurveCodec.parseCssEasing(input)).first(), input)
+            val code = codes(EasingCurveCodec.parseCssEasing(input)).first()
+            assertEquals(EasingCurveDiagnosticCode.UNKNOWN_EASING_FUNCTION, code, input)
         }
     }
 
@@ -149,7 +155,8 @@ class Task056EasingCurveCodecTest {
         assertEquals(Easing.Spring(180f, 18f), parsed.easing)
         assertEquals("spring(180, 18)", EasingCurveCodec.exportCssEasing(parsed.easing!!))
         assertEquals("spring(1, 1)", EasingCurveCodec.exportCssEasing(Easing.Spring(0.5f, 0.5f), precision = 0))
-        val reparsed = EasingCurveCodec.parseCssEasing(EasingCurveCodec.exportCssEasing(Easing.Spring(0.5f, 0.5f), precision = 0))
+        val quantized = EasingCurveCodec.exportCssEasing(Easing.Spring(0.5f, 0.5f), precision = 0)
+        val reparsed = EasingCurveCodec.parseCssEasing(quantized)
         assertTrue(reparsed.isValid)
     }
 
@@ -162,12 +169,14 @@ class Task056EasingCurveCodecTest {
                 input,
             )
         }
-        assertEquals(EasingCurveDiagnosticCode.MALFORMED_SYNTAX, codes(EasingCurveCodec.parseCssEasing("spring(1)")).first())
+        val shortSpring = codes(EasingCurveCodec.parseCssEasing("spring(1)")).first()
+        assertEquals(EasingCurveDiagnosticCode.MALFORMED_SYNTAX, shortSpring)
     }
 
     @Test
     fun `subnormal bezier x underflows to zero but spring rejects it`() {
-        assertEquals(Easing.CubicBezier(0f, 0f, 1f, 1f), EasingCurveCodec.parseCssEasing("cubic-bezier(1e-46, 0, 1, 1)").easing)
+        val subnormal = EasingCurveCodec.parseCssEasing("cubic-bezier(1e-46, 0, 1, 1)").easing
+        assertEquals(Easing.CubicBezier(0f, 0f, 1f, 1f), subnormal)
         assertEquals(
             EasingCurveDiagnosticCode.INVALID_SPRING_PARAMETER,
             codes(EasingCurveCodec.parseCssEasing("spring(1e-46, 10)")).first(),
@@ -251,7 +260,8 @@ class Task056EasingCurveCodecTest {
         assertNull(result.curve)
         val emptyExport = EasingCurveCodec.exportCurveBlock(KeyframeCurve(emptyList()))
         assertEquals("EXTRAPOLATION=HOLD", emptyExport)
-        assertEquals(EasingCurveDiagnosticCode.EMPTY_INPUT, curveCodes(EasingCurveCodec.parseCurveBlock(emptyExport)).first())
+        val emptyCodes = curveCodes(EasingCurveCodec.parseCurveBlock(emptyExport))
+        assertEquals(EasingCurveDiagnosticCode.EMPTY_INPUT, emptyCodes.first())
     }
 
     @Test
@@ -310,7 +320,8 @@ class Task056EasingCurveCodecTest {
             val curve = KeyframeCurve(listOf(Keyframe(0L, 0.5f, Easing.CubicBezier(0.25f, 0.1f, 0.75f, 0.9f))))
             val block = EasingCurveCodec.exportCurveBlock(curve)
             assertTrue(block.contains("0.5") && !block.contains("0,5"), block)
-            val css = EasingCurveCodec.exportCssEasing(Easing.CubicBezier(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NaN))
+            val wildBezier = Easing.CubicBezier(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NaN)
+            val css = EasingCurveCodec.exportCssEasing(wildBezier)
             assertFalse(css.contains("NaN") || css.contains("Infinity"), css)
             val spring = EasingCurveCodec.exportCssEasing(Easing.Spring(Float.NaN, Float.NEGATIVE_INFINITY))
             assertFalse(spring.contains("NaN") || spring.contains("Infinity"), spring)
