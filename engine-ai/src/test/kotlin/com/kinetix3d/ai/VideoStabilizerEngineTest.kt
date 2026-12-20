@@ -59,6 +59,7 @@ class VideoStabilizerEngineTest {
         val result = VideoStabilizerEngine().stabilize(shakySequence())
         assertEquals(12, result.samples.size)
         assertTrue("autoCropScale ${result.autoCropScale}", result.autoCropScale in 1.0f..1.5f)
+
         fun jitter(values: List<Float>): Double {
             // High-pass: remove the intentional pan trend with a 5-tap moving average.
             val window = 5
