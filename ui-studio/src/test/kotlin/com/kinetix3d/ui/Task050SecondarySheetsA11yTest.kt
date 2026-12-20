@@ -2,6 +2,9 @@ package com.kinetix3d.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -48,6 +51,11 @@ class Task050SecondarySheetsA11yTest {
             else -> null
         }
 
+    private fun contentWidthDp(text: String): Float {
+        val node = composeRule.onNodeWithText(text, substring = true).fetchSemanticsNode()
+        return node.boundsInRoot.width / node.layoutInfo.density.density
+    }
+
     @Composable
     private fun Mixer(
         tracks: List<TrackNode> = listOf(TrackNode(trackId = "t1", type = TrackType.AUDIO, name = "Dialogue")),
@@ -87,26 +95,32 @@ class Task050SecondarySheetsA11yTest {
 
     @Test
     fun `mute toggle exposes state description and keeps 48dp target`() {
-        composeRule.setContent { Mixer() }
+        var muted by mutableStateOf(false)
+        composeRule.setContent {
+            KinetixTheme {
+                AudioMixerSheet(
+                    visible = true,
+                    onDismiss = {},
+                    tracks = listOf(TrackNode(trackId = "t1", type = TrackType.AUDIO, name = "Dialogue", isMuted = muted)),
+                    masterAudio = AudioBusSpec(),
+                    selectedClip = null,
+                    onTrackMutedChange = { _, value -> muted = value },
+                    onTrackSoloChange = { _, _ -> },
+                    onTrackBusChange = { _, _ -> },
+                    onClipAudioChange = { _, _ -> },
+                    onMasterChange = {},
+                )
+            }
+        }
         val toggle = composeRule.onNodeWithContentDescription("Mute Dialogue")
         toggle.assertHeightIsAtLeast(48.dp)
         val node = toggle.fetchSemanticsNode()
-        assertEquals(
-            node.config[SemanticsProperties.StateDescription],
-            "Off",
-        )
-        assertEquals(
-            node.config[SemanticsActions.OnClick].label,
-            "Toggle Mute Dialogue",
-        )
+        assertEquals("Off", node.config[SemanticsProperties.StateDescription])
+        assertEquals("Toggle Mute Dialogue", node.config[SemanticsActions.OnClick].label)
         toggle.performClick()
         assertEquals(
-            composeRule
-                .onNodeWithContentDescription(
-                    "Mute Dialogue",
-                ).fetchSemanticsNode()
-                .config[SemanticsProperties.StateDescription],
             "On",
+            composeRule.onNodeWithContentDescription("Mute Dialogue").fetchSemanticsNode().config[SemanticsProperties.StateDescription],
         )
     }
 
@@ -148,10 +162,8 @@ class Task050SecondarySheetsA11yTest {
     @Config(sdk = [35], qualifiers = "w840dp-h600dp-420dpi")
     fun `wide screen caps the mixer sheet at 640dp`() {
         composeRule.setContent { Mixer() }
-        assertTrue(
-            leftDp("Reset") >= 100f,
-            "Reset left ${leftDp("Reset")}dp should be inset by the 640dp cap",
-        )
+        val width = contentWidthDp("Import or select a clip to configure fade curve & sidechain ducking")
+        assertTrue(width <= 640f, "content width $width dp exceeds the 640dp sheet cap")
     }
 
     // ---- 2. LowRamExportProgressScreen --------------------------------------
@@ -236,7 +248,9 @@ class Task050SecondarySheetsA11yTest {
             composeRule.onNodeWithText(label).assertHeightIsAtLeast(48.dp)
         }
         composeRule.runOnIdle { flow.value = ExportState.Running(progress = 0.4f) }
+        composeRule.waitForIdle()
         composeRule.runOnUiThread { assertNotNull(hostActivity).onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
         listOf("Keep exporting", "Cancel export").forEach { label ->
             composeRule.onNodeWithText(label).assertHeightIsAtLeast(48.dp)
         }
@@ -316,9 +330,10 @@ class Task050SecondarySheetsA11yTest {
     @Config(sdk = [35], qualifiers = "w840dp-h600dp-420dpi")
     fun `wide screen caps the privacy sheet at 640dp`() {
         privacy()
-        assertTrue(
-            leftDp("Share PII-Redacted Diagnostics") >= 100f,
-            "Share left ${leftDp("Share PII-Redacted Diagnostics")}dp should be inset by the 640dp cap",
-        )
+        val width =
+            contentWidthDp(
+                "Kinetix3D Studio is offline-first. Your media, presets, and project files stay on this device unless you explicitly share them.",
+            )
+        assertTrue(width <= 640f, "content width $width dp exceeds the 640dp sheet cap")
     }
 }

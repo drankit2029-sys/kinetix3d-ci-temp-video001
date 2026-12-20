@@ -188,18 +188,18 @@ class SceneCutDetectorTest {
     fun `gradual cross dissolve emits a dissolve transition`() {
         val dark = ByteArray(16 * 16) { 0 }
         val bright = ByteArray(16 * 16) { ((it * 7) % 256).toByte() }
+        // 12-step blend: a sustained run of sub-cut scores with large net change.
         val frames =
             listOf(dark) +
-                (1..5).map { step ->
-                    val t = step / 6f
-                    ByteArray(16 * 16) { k -> (dark[k] + (bright[k] - dark[k]) * t).toInt().coerceIn(0, 255).toByte() }
+                (1..11).map { step ->
+                    val t = step / 12f
+                    ByteArray(16 * 16) { k -> ((bright[k].toInt() and 0xFF) * t).toInt().coerceIn(0, 255).toByte() }
                 } + listOf(bright, bright)
         val result = detect(frames, config = SceneCutConfig(minShotDurationUs = 0L))
-        val dissolve = result.cuts.firstOrNull { it.cutType == CutType.DISSOLVE_TRANSITION }
-        assertTrue(
-            dissolve != null,
-            "no dissolve in ${result.cuts}",
-        )
+        val dissolve =
+            requireNotNull(result.cuts.firstOrNull { it.cutType == CutType.DISSOLVE_TRANSITION }) {
+                "no dissolve in ${result.cuts}"
+            }
         assertTrue(
             dissolve.transitionStartFrame < dissolve.transitionEndFrame,
             "start ${dissolve.transitionStartFrame} < end ${dissolve.transitionEndFrame}",

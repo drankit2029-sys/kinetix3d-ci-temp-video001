@@ -94,7 +94,7 @@ class Task050HardwareSmokeAndroidTest {
             listOf(dark) +
                 (1..5).map { step ->
                     val t = step / 6f
-                    ByteArray(16 * 16) { k -> (dark[k] + (bright[k] - dark[k]) * t).toInt().coerceIn(0, 255).toByte() }
+                    ByteArray(16 * 16) { k -> ((bright[k].toInt() and 0xFF) * t).toInt().coerceIn(0, 255).toByte() }
                 } + listOf(bright, bright)
         val dissolve = SceneCutDetector().detectLuma8(dissolveFrames, 16, 16, frameIntervalUs = 100_000L)
         assertTrue(
