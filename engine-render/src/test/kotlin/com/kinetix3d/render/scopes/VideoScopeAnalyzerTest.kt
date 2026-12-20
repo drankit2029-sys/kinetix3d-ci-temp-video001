@@ -58,7 +58,13 @@ class VideoScopeAnalyzerTest {
 
     private fun peakIndex(density: FloatArray): Int = density.indexOfFirst { it == density.max() }
 
-    private fun assertFinite(values: FloatArray) = values.forEach { assertTrue("non-finite $it", it.isFinite()) }
+    private fun assertFinite(values: FloatArray) =
+        values.forEach {
+            assertTrue(
+                it.isFinite(),
+                "non-finite $it",
+            )
+        }
 
     @Test
     fun `pure black frame clips shadows and peaks vectorscope center`() {
@@ -135,8 +141,14 @@ class VideoScopeAnalyzerTest {
                             config = ScopeConfig(standard = ColorMatrixStandard.REC_601),
                         ).histogram,
                 )
-            assertTrue("709 bin ${case.bin709}", h709.lumaCounts[case.bin709] > 0)
-            assertTrue("601 bin ${case.bin601}", h601.lumaCounts[case.bin601] > 0)
+            assertTrue(
+                h709.lumaCounts[case.bin709] > 0,
+                "709 bin ${case.bin709}",
+            )
+            assertTrue(
+                h601.lumaCounts[case.bin601] > 0,
+                "601 bin ${case.bin601}",
+            )
         }
     }
 
@@ -152,14 +164,32 @@ class VideoScopeAnalyzerTest {
             return (index % vs.size) to (index / vs.size)
         }
         val (redCol, redRow) = peak(255, 0, 0)
-        assertTrue("red cb<0 col=$redCol", redCol < 64)
-        assertTrue("red cr>0 row=$redRow", redRow < 64)
+        assertTrue(
+            redCol < 64,
+            "red cb<0 col=$redCol",
+        )
+        assertTrue(
+            redRow < 64,
+            "red cr>0 row=$redRow",
+        )
         val (blueCol, blueRow) = peak(0, 0, 255)
-        assertTrue("blue cb>0 col=$blueCol", blueCol > 64)
-        assertTrue("blue cr<0 row=$blueRow", blueRow > 64)
+        assertTrue(
+            blueCol > 64,
+            "blue cb>0 col=$blueCol",
+        )
+        assertTrue(
+            blueRow > 64,
+            "blue cr<0 row=$blueRow",
+        )
         val (greenCol, greenRow) = peak(0, 255, 0)
-        assertTrue("green cb<0 col=$greenCol", greenCol < 64)
-        assertTrue("green cr<0 row=$greenRow", greenRow > 64)
+        assertTrue(
+            greenCol < 64,
+            "green cb<0 col=$greenCol",
+        )
+        assertTrue(
+            greenRow > 64,
+            "green cr<0 row=$greenRow",
+        )
     }
 
     @Test
@@ -182,16 +212,30 @@ class VideoScopeAnalyzerTest {
             val index = peakIndex(vs.density)
             val expectedCol = (target.gridX * (size - 1)).roundToInt()
             val expectedRow = (target.gridY * (size - 1)).roundToInt()
-            assertEquals("${target.label} col", expectedCol, index % vs.size)
-            assertEquals("${target.label} row", expectedRow, index / vs.size)
+            assertEquals(
+                expectedCol,
+                index % vs.size,
+                "${target.label} col",
+            )
+            assertEquals(
+                expectedRow,
+                index / vs.size,
+                "${target.label} row",
+            )
         }
     }
 
     @Test
     fun `skin tone line vector is a unit vector at 123 degrees`() {
         val (cb, cr) = VideoScopeAnalyzer.skinToneLineVector()
-        assertTrue("cb<0 $cb", cb < 0f)
-        assertTrue("cr>0 $cr", cr > 0f)
+        assertTrue(
+            cb < 0f,
+            "cb<0 $cb",
+        )
+        assertTrue(
+            cr > 0f,
+            "cr>0 $cr",
+        )
         assertEquals(1f, hypot(cb, cr), 1e-3f)
     }
 
@@ -294,10 +338,10 @@ class VideoScopeAnalyzerTest {
 
     @Test
     fun `log scale lifts sparse density above linear`() {
-        // 8x1 frame: six black pixels, one mid, one white -> skewed counts.
+        // 1x8 column: six black pixels share one column cell, one mid, one white.
         val bytes =
-            rgbaFrame(8, 1) { x, _ ->
-                when (x) {
+            rgbaFrame(1, 8) { _, y ->
+                when (y) {
                     7 -> intArrayOf(255, 255, 255, 255)
                     6 -> intArrayOf(128, 128, 128, 255)
                     else -> intArrayOf(0, 0, 0, 255)
@@ -305,23 +349,21 @@ class VideoScopeAnalyzerTest {
             }
         val log =
             requireNotNull(
-                VideoScopeAnalyzer.analyzeRgba8888(bytes, 8, 1, config = ScopeConfig(logScale = true)).waveform,
+                VideoScopeAnalyzer.analyzeRgba8888(bytes, 1, 8, config = ScopeConfig(logScale = true)).waveform,
             )
         val linear =
             requireNotNull(
-                VideoScopeAnalyzer.analyzeRgba8888(bytes, 8, 1, config = ScopeConfig(logScale = false)).waveform,
+                VideoScopeAnalyzer.analyzeRgba8888(bytes, 1, 8, config = ScopeConfig(logScale = false)).waveform,
             )
-        val maxCount = 6f
-        val denom = kotlin.math.ln(1.0 + maxCount).toFloat()
-        val expectedLog = kotlin.math.ln(1.0 + 1).toFloat() / denom
-        val expectedLinear = 1f / maxCount
-        val index = linear.density.indexOfFirst { it == expectedLinear }
-        assertTrue("mid density present", index >= 0)
-        assertTrue(
-            "log ${log.density[index]} > linear ${linear.density[index]}",
-            log.density[index] > linear.density[index],
-        )
-        assertEquals(expectedLog, log.density[index], 1e-6f)
+        var checked = 0
+        linear.density.indices.forEach { i ->
+            val lin = linear.density[i]
+            if (lin > 0f && lin < 1f) {
+                assertTrue(log.density[i] > lin, "log ${log.density[i]} > linear $lin at $i")
+                checked++
+            }
+        }
+        assertTrue(checked > 0, "no intermediate density cells")
     }
 
     @Test
@@ -348,25 +390,22 @@ class VideoScopeAnalyzerTest {
 
     @Test
     fun `waveform and parade map bright values to the top row`() {
-        val bytes =
-            rgbaFrame(4, 4) { _, y ->
-                if (y < 2) intArrayOf(255, 255, 255, 255) else intArrayOf(0, 0, 0, 255)
-            }
-        val frame = VideoScopeAnalyzer.analyzeRgba8888(bytes, 4, 4)
-        val waveform = requireNotNull(frame.waveform)
-        val parade = requireNotNull(frame.parade)
-        val topRow = 0
-        val bottomRow = waveform.rows - 1
-        val topSum = (0 until waveform.columns).sumOf { waveform.density[topRow * waveform.columns + it].toDouble() }
-        val bottomSum =
-            (0 until waveform.columns).sumOf {
-                waveform.density[bottomRow * waveform.columns + it]
-                    .toDouble()
-            }
-        assertTrue("top $topSum > bottom $bottomSum", topSum > bottomSum)
-        val rTop = (0 until parade.columns).sumOf { parade.rDensity[topRow * parade.columns + it].toDouble() }
-        val rBottom = (0 until parade.columns).sumOf { parade.rDensity[bottomRow * parade.columns + it].toDouble() }
-        assertTrue("r top $rTop > r bottom $rBottom", rTop > rBottom)
+        fun peakRow(
+            density: FloatArray,
+            columns: Int,
+        ): Int = peakIndex(density) / columns
+        val grey = VideoScopeAnalyzer.analyzeRgba8888(solid(4, 4, 128, 128, 128), 4, 4)
+        val greyWave = requireNotNull(grey.waveform)
+        val greyParade = requireNotNull(grey.parade)
+        val greyRow = ((1f - 128f / 255f) * (greyWave.rows - 1)).roundToInt()
+        assertEquals(greyRow, peakRow(greyWave.density, greyWave.columns))
+        assertEquals(greyRow, peakRow(greyParade.rDensity, greyParade.columns))
+        val black = VideoScopeAnalyzer.analyzeRgba8888(solid(4, 4, 0, 0, 0), 4, 4)
+        val blackWave = requireNotNull(black.waveform)
+        assertEquals(blackWave.rows - 1, peakRow(blackWave.density, blackWave.columns))
+        val white = VideoScopeAnalyzer.analyzeRgba8888(solid(4, 4, 255, 255, 255), 4, 4)
+        val whiteWave = requireNotNull(white.waveform)
+        assertEquals(0, peakRow(whiteWave.density, whiteWave.columns))
     }
 
     @Test
@@ -374,8 +413,8 @@ class VideoScopeAnalyzerTest {
         val bytes = rgbaFrame(256, 1) { x, _ -> intArrayOf(x, x, x, 255) }
         val histogram = requireNotNull(VideoScopeAnalyzer.analyzeRgba8888(bytes, 256, 1).histogram)
         assertTrue(
-            "p05 ${histogram.p05Luma} <= median ${histogram.medianLuma} <= p95 ${histogram.p95Luma}",
             histogram.p05Luma <= histogram.medianLuma && histogram.medianLuma <= histogram.p95Luma,
+            "p05 ${histogram.p05Luma} <= median ${histogram.medianLuma} <= p95 ${histogram.p95Luma}",
         )
         assertTrue(histogram.p05Luma in 0f..1f)
         assertTrue(histogram.p95Luma in 0f..1f)

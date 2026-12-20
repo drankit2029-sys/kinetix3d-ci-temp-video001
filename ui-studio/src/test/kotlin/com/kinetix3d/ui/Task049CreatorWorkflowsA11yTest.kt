@@ -11,14 +11,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertDoesNotExist
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -227,7 +224,6 @@ class Task049CreatorWorkflowsA11yTest {
 
     @Test
     fun `apply shows a polite applied banner that auto clears`() {
-        composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             KinetixTheme {
                 PresetPackageManager(
@@ -239,7 +235,7 @@ class Task049CreatorWorkflowsA11yTest {
             }
         }
         composeRule.onNodeWithContentDescription("Apply preset Rack A").performScrollTo().performClick()
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
         val banner = composeRule.onNodeWithText("Applied Rack A").assertExists().fetchSemanticsNode()
         assertEquals(LiveRegionMode.Polite, banner.config[SemanticsProperties.LiveRegion])
         composeRule.mainClock.advanceTimeBy(2_100L)
@@ -248,7 +244,6 @@ class Task049CreatorWorkflowsA11yTest {
 
     @Test
     fun `duplicate import is guarded with a polite notice`() {
-        composeRule.mainClock.autoAdvance = false
         var pending by mutableStateOf<ByteArray?>(null)
         composeRule.setContent {
             KinetixTheme {
@@ -263,11 +258,11 @@ class Task049CreatorWorkflowsA11yTest {
         }
         val bytes = encodePresetBundle(rackPreset)
         composeRule.runOnIdle { pending = bytes }
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Apply preset Rack A").assertExists()
         composeRule.runOnIdle { pending = bytes.copyOf() }
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
         composeRule.waitForIdle()
         val notice = composeRule.onNodeWithText("Preset Rack A already imported").assertExists().fetchSemanticsNode()
         assertEquals(LiveRegionMode.Polite, notice.config[SemanticsProperties.LiveRegion])
@@ -386,12 +381,18 @@ class Task049CreatorWorkflowsA11yTest {
         setGallery()
         val sheet = composeRule.onNodeWithTag("sheet_starter_templates").fetchSemanticsNode()
         val widthDp = sheet.boundsInRoot.width / sheet.layoutInfo.density.density
-        assertTrue("width $widthDp <= 640dp", widthDp <= 640f + 0.5f)
+        assertTrue(
+            widthDp <= 640f + 0.5f,
+            "width $widthDp <= 640dp",
+        )
         val ctas = composeRule.onAllNodesWithText("Use Template")
         val first = ctas[0].fetchSemanticsNode().boundsInRoot
         val second = ctas[1].fetchSemanticsNode().boundsInRoot
         assertEquals(first.top, second.top)
-        assertTrue("second column starts right of first", second.left > first.left)
+        assertTrue(
+            second.left > first.left,
+            "second column starts right of first",
+        )
     }
 
     @Test
