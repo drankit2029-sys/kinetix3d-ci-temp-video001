@@ -114,10 +114,10 @@ class Task048UiSmokeAndroidTest {
         val rimNodes = rule.onAllNodesWithTag("stage3d_light_preset_rim_light").fetchSemanticsNodes()
         val rimAction = rimNodes.single().config[SemanticsActions.OnClick]
         var returned: Boolean? = null
-        rule.runOnUiThread { returned = rimAction.action.invoke() }
+        rule.runOnUiThread { returned = rimAction.action?.invoke() }
         rule.waitForIdle()
         val afterFirst = "nodes=${rimNodes.size} returned=$returned changes=${changes.size} commits=${commits.size}"
-        rule.runOnUiThread { returned = rimAction.action.invoke() }
+        rule.runOnUiThread { returned = rimAction.action?.invoke() }
         rule.waitForIdle()
         assertTrue(
             "light preset did not commit: $afterFirst | afterSecond returned=$returned " +
