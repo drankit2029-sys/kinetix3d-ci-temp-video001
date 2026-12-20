@@ -22,8 +22,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,8 +34,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -57,6 +64,7 @@ import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioSurfaceClickable
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 
 /** Pinned Inspector & FX action pill (>= 44.dp across all layout modes). */
 @Composable
@@ -69,6 +77,7 @@ internal fun InspectorActionPill(
     onClick: () -> Unit,
 ) {
     val colors = LocalKinetixColors.current
+    val fontScale = LocalDensity.current.fontScale
     Row(
         modifier =
             modifier
@@ -92,8 +101,8 @@ internal fun InspectorActionPill(
             color = colors.inkPrimary,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = if (fontScale >= 1.5f) 2 else 1,
+            softWrap = fontScale >= 1.5f,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -145,6 +154,7 @@ internal fun TimingChip(
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 softWrap = true,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -164,6 +174,7 @@ internal fun FxTabExtras(
     timingCardExpandedState: MutableState<Boolean>? = null,
 ) {
     val colors = LocalKinetixColors.current
+    val fontScale = LocalDensity.current.fontScale
     val actionPillHeight = minTouchTarget.coerceAtLeast(44.dp)
     val fxClipId =
         resolveFxTargetClipId(
@@ -171,23 +182,41 @@ internal fun FxTabExtras(
             holder.selectedClipIdState.value,
             activeClipProvider(),
         )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val trackpadPill: @Composable (Modifier) -> Unit = { pillModifier ->
         InspectorActionPill(
             label = "Trackpad",
             icon = StudioIcons.Sliders,
             contentDescription = "Open OmniTrackpad",
             minHeight = actionPillHeight,
-            modifier = Modifier.weight(1f),
+            modifier = pillModifier,
             onClick = { holder.showTrackpadSheetState.value = true },
         )
+    }
+    val presetsPill: @Composable (Modifier) -> Unit = { pillModifier ->
         InspectorActionPill(
             label = "Presets",
             icon = StudioIcons.Layers,
             contentDescription = "Open Presets",
             minHeight = actionPillHeight,
-            modifier = Modifier.weight(1f),
+            modifier = pillModifier,
             onClick = { holder.nodeGraph.showPresetManagerState.value = true },
         )
+    }
+    if (fontScale >= 1.5f) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            trackpadPill(Modifier.fillMaxWidth())
+            presetsPill(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            trackpadPill(Modifier.weight(1f))
+            presetsPill(Modifier.weight(1f))
+        }
     }
     AiTrackingCutoutCard(holder = holder, fxClipId = fxClipId, platformApi = platformApi)
     AudioReactiveCard(
@@ -220,6 +249,19 @@ private fun TimingCard(
                 .firstOrNull { it.payload !is AudioClipPayload }
                 ?.clipId
     val targetClip = targetClipId?.let { comp.clips[it] }
+    val isLocked = targetClipId?.let { holder.timeline.isClipOnLockedTrack(it) } == true
+    val fontScale = LocalDensity.current.fontScale
+    var timingFeedback by remember(targetClipId) { mutableStateOf<String?>(null) }
+    var feedbackNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(timingFeedback, feedbackNonce) {
+        if (timingFeedback != null) {
+            delay(2_000L)
+            timingFeedback = null
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { timingFeedback = null }
+    }
     val isFreeze = targetClip?.let { it.sourceOutUs <= it.sourceInUs } == true
     val adjacentPair =
         comp.tracks
@@ -236,7 +278,7 @@ private fun TimingCard(
         transition?.let { tr -> BuiltInTransitions.all.firstOrNull { it.graph == tr.nodeGraph }?.name ?: "Transition" }
             ?: "None"
     val summary = "${if (targetClip?.reversed == true) "REV" else "Normal"} · $transitionName"
-    StudioCard {
+    StudioCard(modifier = Modifier.semantics { if (isLocked) stateDescription = "Locked" }) {
         Row(
             modifier =
                 Modifier
@@ -258,9 +300,13 @@ private fun TimingCard(
                 color = colors.inkPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
+                maxLines = if (fontScale >= 1.5f) 3 else 2,
+                softWrap = true,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .semantics { heading() },
             )
             Icon(
                 imageVector = StudioIcons.ChevronDown,
@@ -276,6 +322,7 @@ private fun TimingCard(
                     color = colors.inkSecondary,
                     fontSize = 11.sp,
                     maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             FlowRow(
@@ -289,10 +336,15 @@ private fun TimingCard(
                     contentDescription = "Reverse clip playback",
                     stateDescription = if (targetClip?.reversed == true) "On" else "Off",
                     onClick = {
+                        if (isLocked) {
+                            holder.postStatusBanner("Unlock track to edit")
+                            return@TimingChip
+                        }
                         if (targetClipId == null) {
                             holder.postStatusBanner("Select a video clip first")
-                        } else {
-                            holder.timeline.toggleReverseClip(targetClipId)
+                        } else if (holder.timeline.toggleReverseClip(targetClipId)) {
+                            timingFeedback = "Clip playback toggled"
+                            feedbackNonce++
                         }
                     },
                 )
@@ -302,10 +354,17 @@ private fun TimingCard(
                     contentDescription = "Insert freeze frame",
                     stateDescription = if (isFreeze) "Active freeze frame" else "Ready",
                     onClick = {
+                        if (isLocked) {
+                            holder.postStatusBanner("Unlock track to edit")
+                            return@TimingChip
+                        }
                         if (targetClipId == null) {
                             holder.postStatusBanner("Select a video clip first")
-                        } else {
-                            holder.timeline.insertFreezeFrame(targetClipId, holder.playheadUsState.longValue)
+                        } else if (holder.timeline.insertFreezeFrame(targetClipId, holder.playheadUsState.longValue) !=
+                            null
+                        ) {
+                            timingFeedback = "Freeze frame inserted"
+                            feedbackNonce++
                         }
                     },
                 )
@@ -316,6 +375,7 @@ private fun TimingCard(
                     color = colors.inkSecondary,
                     fontSize = 11.sp,
                     maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             FlowRow(
@@ -330,20 +390,44 @@ private fun TimingCard(
                             transition?.outgoingClipId == pairSel.first.clipId &&
                             transition?.incomingClipId == pairSel.second.clipId &&
                             transition?.nodeGraph == preset.graph
+                    val transitionLocked =
+                        pairSel?.let {
+                            holder.timeline.isClipOnLockedTrack(it.first.clipId) ||
+                                holder.timeline.isClipOnLockedTrack(it.second.clipId)
+                        } == true
                     TimingChip(
                         label = preset.name,
                         active = isSelected,
                         contentDescription = "Transition: ${preset.name}",
                         stateDescription = if (isSelected) "Selected" else "Not selected",
                         onClick = {
+                            if (transitionLocked) {
+                                holder.postStatusBanner("Unlock track to edit")
+                                return@TimingChip
+                            }
                             if (pairSel == null) {
                                 holder.postStatusBanner("Place two adjacent video clips to add a transition")
-                            } else {
-                                holder.timeline.applyCutTransition(pairSel.first.clipId, pairSel.second.clipId, preset)
+                            } else if (holder.timeline.applyCutTransition(
+                                    pairSel.first.clipId,
+                                    pairSel.second.clipId,
+                                    preset,
+                                ) !=
+                                null
+                            ) {
+                                timingFeedback = "Transition: ${preset.name}"
+                                feedbackNonce++
                             }
                         },
                     )
                 }
+            }
+            timingFeedback?.let { msg ->
+                Text(
+                    text = msg,
+                    color = colors.accentPrimary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
         }
     }

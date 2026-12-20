@@ -26,16 +26,23 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -65,6 +72,7 @@ import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioSurfaceClickable
 import com.kinetix3d.ui.theme.studioTouchTarget
+import kotlinx.coroutines.delay
 
 /**
  * TASK-025 §3.3: start padding aligning the "FX Stack (N)" header with InspectorFxRootPanel's
@@ -89,6 +97,7 @@ fun ClipFxStackPanel(
     onAddEffectClick: () -> Unit = { holder.showOperatorSearchState.value = true },
 ) {
     val colors = LocalKinetixColors.current
+    val fontScale = LocalDensity.current.fontScale
     val registry = holder.nodeGraph.pluginRegistry
     val chain = remember(effectiveNodeGraph) { NodeGraphTopologyHelper.orderedEffectChain(effectiveNodeGraph) }
     val selectedClipId = holder.selectedClipIdState.value
@@ -105,6 +114,17 @@ fun ClipFxStackPanel(
         )
 
     val isLocked = targetClipId()?.let { holder.timeline.isClipOnLockedTrack(it) } == true
+    var fxActionFeedback by remember(selectedClipId) { mutableStateOf<String?>(null) }
+    var feedbackNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(fxActionFeedback, feedbackNonce) {
+        if (fxActionFeedback != null) {
+            delay(2_000L)
+            fxActionFeedback = null
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { fxActionFeedback = null }
+    }
 
     fun guardedMutation(block: () -> Unit) {
         if (isLocked) {
@@ -133,11 +153,17 @@ fun ClipFxStackPanel(
             holder.copiedFxStackState.value = copied
             if (copied != null) {
                 holder.postStatusBanner("Copied ${copied.summary}")
+                fxActionFeedback = "Copied ${copied.summary}"
+                feedbackNonce++
             }
         }
     }
 
     fun pasteFx() {
+        if (isLocked) {
+            holder.postStatusBanner("Unlock track to edit")
+            return
+        }
         val targetId = targetClipId()
         val copied = holder.copiedFxStackState.value
         if (copied == null) {
@@ -157,6 +183,9 @@ fun ClipFxStackPanel(
                 if (clip != null) {
                     syncNodeGraphFromClip(holder.nodeGraph, clip.nodeGraph)
                 }
+                holder.postStatusBanner("Pasted FX")
+                fxActionFeedback = "Pasted FX"
+                feedbackNonce++
             }
         }
     }
@@ -165,7 +194,10 @@ fun ClipFxStackPanel(
     val selectedNodeId = holder.nodeGraph.selectedNodeStudioIdState.value
 
     Column(
-        modifier.fillMaxWidth(),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .semantics { if (isLocked) stateDescription = "Locked" },
         verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.sectionGap),
     ) {
         Row(
@@ -177,9 +209,14 @@ fun ClipFxStackPanel(
                 text = "FX Stack (${chain.size})",
                 color = colors.inkPrimary,
                 style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.weight(1f).padding(start = ClipFxStackTitleStartPadding),
+                maxLines = if (fontScale >= 1.5f) 2 else 1,
+                softWrap = fontScale >= 1.5f,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(start = ClipFxStackTitleStartPadding)
+                        .semantics { heading() },
             )
             ObsidianIconButton(
                 icon = StudioIcons.SplitCompare,
@@ -193,15 +230,11 @@ fun ClipFxStackPanel(
             )
         }
         // TASK-012D §3.2: single compact FX toolbar row (was two stacked 44.dp rows).
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        // TASK-052 §4.1: the row only becomes a wrapping FlowRow at >= 1.5x font scale.
+        val addEffectButton: @Composable (Modifier) -> Unit = { buttonModifier ->
             Box(
                 modifier =
-                    Modifier
-                        .weight(1f)
+                    buttonModifier
                         .heightIn(min = fxChipTarget())
                         .studioSurfaceClickable(
                             shape = RoundedCornerShape(StudioShapeTokens.radiusSm),
@@ -219,11 +252,13 @@ fun ClipFxStackPanel(
                     text = "+ Add Effect",
                     color = colors.onAccent,
                     style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    softWrap = false,
+                    maxLines = if (fontScale >= 1.5f) 2 else 1,
+                    softWrap = fontScale >= 1.5f,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        val trailingActions: @Composable () -> Unit = {
             FxTextAction(
                 label = "+ Text",
                 onClick = {
@@ -241,6 +276,34 @@ fun ClipFxStackPanel(
                 contentDescription = "Paste FX",
                 onClick = { pasteFx() },
                 minTouchTarget = fxIconTarget(),
+            )
+        }
+        if (fontScale >= 1.5f) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                addEffectButton(Modifier.fillMaxWidth())
+                trailingActions()
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                addEffectButton(Modifier.weight(1f))
+                trailingActions()
+            }
+        }
+        fxActionFeedback?.let { msg ->
+            Text(
+                text = msg,
+                color = colors.accentPrimary,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
 
@@ -265,6 +328,7 @@ fun ClipFxStackPanel(
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                     textAlign = TextAlign.Center,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -316,7 +380,14 @@ fun ClipFxStackPanel(
                             modifier = Modifier.semantics { testTagsAsResourceId = true },
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Move Up", maxLines = 1) },
+                                text = {
+                                    Text(
+                                        "Move Up",
+                                        maxLines = 2,
+                                        softWrap = true,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                                 onClick = {
                                     moreMenuNodeId = null
                                     guardedMutation {
@@ -326,7 +397,14 @@ fun ClipFxStackPanel(
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("Move Down", maxLines = 1) },
+                                text = {
+                                    Text(
+                                        "Move Down",
+                                        maxLines = 2,
+                                        softWrap = true,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                                 onClick = {
                                     moreMenuNodeId = null
                                     guardedMutation {
@@ -336,14 +414,28 @@ fun ClipFxStackPanel(
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("Copy FX", maxLines = 1) },
+                                text = {
+                                    Text(
+                                        "Copy FX",
+                                        maxLines = 2,
+                                        softWrap = true,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                                 onClick = {
                                     moreMenuNodeId = null
                                     copyFx()
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("Reset Defaults", maxLines = 1) },
+                                text = {
+                                    Text(
+                                        "Reset Defaults",
+                                        maxLines = 2,
+                                        softWrap = true,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                                 onClick = {
                                     moreMenuNodeId = null
                                     guardedMutation {
@@ -355,7 +447,14 @@ fun ClipFxStackPanel(
                             )
                             if (node.schemaId == Stage3DAndSimSchemas.GLSL_SANDBOX_ID) {
                                 DropdownMenuItem(
-                                    text = { Text("GLSL Code", maxLines = 1) },
+                                    text = {
+                                        Text(
+                                            "GLSL Code",
+                                            maxLines = 2,
+                                            softWrap = true,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
                                     onClick = {
                                         moreMenuNodeId = null
                                         holder.nodeGraph.showGlslEditorState.value = true
@@ -367,7 +466,9 @@ fun ClipFxStackPanel(
                                     Text(
                                         "Delete",
                                         color = colors.semanticDanger,
-                                        maxLines = 1,
+                                        maxLines = 2,
+                                        softWrap = true,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 },
                                 onClick = {
@@ -482,6 +583,7 @@ fun ClipFxStackPanel(
                     ?.clipId
         val blendClip = blendClipId?.let { compNow.clips[it] }
         val activeBlend = blendClip?.blendMode ?: BlendMode.NORMAL
+        val blendLocked = blendClipId?.let { holder.timeline.isClipOnLockedTrack(it) } == true
         StudioCollapsibleSection(
             title = "Blend Mode",
             initiallyExpanded = false,
@@ -494,6 +596,7 @@ fun ClipFxStackPanel(
                     color = colors.inkSecondary,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             FlowRow(
@@ -507,6 +610,10 @@ fun ClipFxStackPanel(
                         label = BlendModeMapper.displayLabel(mode),
                         selected = isSelected,
                         onClick = {
+                            if (blendLocked) {
+                                holder.postStatusBanner("Unlock track to edit")
+                                return@BlendModeChip
+                            }
                             val clipId = blendClipId
                             if (clipId == null) {
                                 holder.postStatusBanner("Select a video clip first")
@@ -517,6 +624,8 @@ fun ClipFxStackPanel(
                                 holder.nodeGraph.compositeBlendModeState.intValue =
                                     BlendModeMapper.toShaderMode(mode)
                                 holder.postStatusBanner("Blend: ${BlendModeMapper.displayLabel(mode)}")
+                                fxActionFeedback = "Blend: ${BlendModeMapper.displayLabel(mode)}"
+                                feedbackNonce++
                             }
                         },
                     )
@@ -588,6 +697,7 @@ private fun BlendModeChip(
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 softWrap = true,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -599,6 +709,7 @@ private fun FxTextAction(
     onClick: () -> Unit,
 ) {
     val colors = LocalKinetixColors.current
+    val fontScale = LocalDensity.current.fontScale
     Box(
         modifier =
             Modifier
@@ -617,8 +728,8 @@ private fun FxTextAction(
             text = label,
             color = colors.accentPrimary,
             style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = if (fontScale >= 1.5f) 2 else 1,
+            softWrap = fontScale >= 1.5f,
             overflow = TextOverflow.Ellipsis,
         )
     }

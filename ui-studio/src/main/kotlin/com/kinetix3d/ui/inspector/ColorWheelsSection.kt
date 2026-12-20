@@ -14,6 +14,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -37,11 +40,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +60,7 @@ import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioDensityTokens
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import kotlinx.coroutines.delay
 
 /** One RGB(A) color wheel value in the 0f..2f working range used by CDL grading. */
 internal data class ColorWheelRgb(
@@ -123,6 +131,7 @@ private fun hueRing(steps: Int = 24): List<Color> =
  * Lift/Gamma/Gain color wheel section: 3-way switcher, chromatic HSV wheel,
  * live R/G/B readout and master level, all guarded read-only when locked.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ColorWheelsSection(
     nodeId: String,
@@ -138,6 +147,19 @@ internal fun ColorWheelsSection(
 ) {
     if (wheels.isEmpty()) return
     val colors = LocalKinetixColors.current
+    val fontScale = LocalDensity.current.fontScale
+    val compactHeight = LocalConfiguration.current.screenHeightDp < 480
+    var wheelFeedback by remember(nodeId) { mutableStateOf<String?>(null) }
+    var feedbackNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(wheelFeedback, feedbackNonce) {
+        if (wheelFeedback != null) {
+            delay(2_000L)
+            wheelFeedback = null
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { wheelFeedback = null }
+    }
     var wheelIndex by remember(nodeId) { mutableIntStateOf(initialWheelIndex.coerceIn(0, wheels.lastIndex)) }
     val safeIndex = wheelIndex.coerceIn(0, wheels.lastIndex)
     val wheel = wheels[safeIndex]
@@ -180,9 +202,43 @@ internal fun ColorWheelsSection(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .background(colors.surfaceControl)
-                .padding(StudioDensityTokens.groupPaddingH),
+                .padding(StudioDensityTokens.groupPaddingH)
+                .semantics {
+                    if (fontScale < 1.5f) {
+                        contentDescription = "Color Wheels"
+                        heading()
+                    }
+                    if (isLocked) stateDescription = "Locked"
+                },
         verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap),
     ) {
+        if (fontScale >= 1.5f) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Color Wheels",
+                    color = colors.inkPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    softWrap = true,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = "${wheel.label} · ${if (isLocked) "Locked" else "Active"}",
+                    color = colors.inkSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    softWrap = true,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         ObsidianSegmentedBar(
             items = wheels.map { it.label },
             selectedIndex = safeIndex,
@@ -192,6 +248,8 @@ internal fun ColorWheelsSection(
                 dragFy = Float.NaN
             },
             minTouchTarget = minTouchTarget,
+            equalWeight = fontScale >= 1.5f,
+            itemContentDescriptions = wheels.map { "Select ${it.label} color wheel" },
             modifier = Modifier.fillMaxWidth(),
         )
         ColorWheelCanvas(
@@ -218,6 +276,13 @@ internal fun ColorWheelsSection(
                 cancelState()
             },
             onLockedAttempt = { lockedAttemptState() },
+            wheelSize = if (compactHeight) 112.dp else 136.dp,
+            onReset = {
+                if (!isLocked) {
+                    wheelFeedback = "${wheel.label} wheel reset"
+                    feedbackNonce++
+                }
+            },
         )
         Row(
             modifier = Modifier.fillMaxWidth().testTag("color_wheel_readout_${wheel.key}"),
@@ -270,10 +335,24 @@ internal fun ColorWheelsSection(
                 cancelState()
             },
             onReset = {
-                masterDragging = false
-                commitState(wheel.key, defaults.copy(a = current.a))
+                if (isLocked) {
+                    lockedAttemptState()
+                } else {
+                    masterDragging = false
+                    commitState(wheel.key, defaults.copy(a = current.a))
+                    wheelFeedback = "${wheel.label} wheel reset"
+                    feedbackNonce++
+                }
             },
         )
+        wheelFeedback?.let { msg ->
+            Text(
+                text = msg,
+                color = colors.accentPrimary,
+                fontSize = 11.sp,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
     }
 }
 
@@ -324,6 +403,8 @@ private fun ColorWheelCanvas(
     onDragEnd: () -> Unit,
     onDragCancel: () -> Unit = {},
     onLockedAttempt: () -> Unit,
+    wheelSize: Dp = 136.dp,
+    onReset: () -> Unit = {},
 ) {
     val colors = LocalKinetixColors.current
     val safeFx = safeFinite(puckFx, 0.5f).coerceIn(0f, 1f)
@@ -332,10 +413,11 @@ private fun ColorWheelCanvas(
     val dragEndState by rememberUpdatedState(onDragEnd)
     val dragCancelState by rememberUpdatedState(onDragCancel)
     val lockedState by rememberUpdatedState(onLockedAttempt)
+    val resetState by rememberUpdatedState(onReset)
     Box(
         modifier =
             modifier
-                .size(136.dp)
+                .size(wheelSize)
                 .testTag("color_wheel_$wheelKey")
                 .semantics(mergeDescendants = true) {
                     contentDescription = "${wheelKey.replaceFirstChar { it.uppercase() }} color wheel"
@@ -356,6 +438,7 @@ private fun ColorWheelCanvas(
                                 if (enabled) {
                                     dragState(0.5f, 0.5f)
                                     dragEndState()
+                                    resetState()
                                 } else {
                                     lockedState()
                                 }
