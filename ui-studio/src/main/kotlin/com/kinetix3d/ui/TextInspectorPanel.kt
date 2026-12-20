@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -104,6 +105,7 @@ fun TextInspectorPanel(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
+            modifier = Modifier.semantics { heading() },
         )
         // Multi-line title field.
         Box(
@@ -410,8 +412,13 @@ fun TextInspectorPanel(
                 max = 1f,
                 valueText = OperatorInspectorModel.formatParamValue(source.rangeStart, null),
                 onCommit = { v ->
-                    commit { it.copy(rangeStart = v.coerceIn(0f, source.rangeEnd)) }
+                    commit {
+                        val safeEnd = finiteOr(it.rangeEnd, 1f).coerceIn(0f, 1f)
+                        val safeStart = sanitizeTextRangeStart(v, safeEnd)
+                        it.copy(rangeStart = safeStart, rangeEnd = safeEnd)
+                    }
                 },
+                onTextInputOrModalActiveChange = { holder.textInputFocusedRawState.value = it },
             )
             TextSlider(
                 tagKey = "text_range_end",
@@ -421,8 +428,13 @@ fun TextInspectorPanel(
                 max = 1f,
                 valueText = OperatorInspectorModel.formatParamValue(source.rangeEnd, null),
                 onCommit = { v ->
-                    commit { it.copy(rangeEnd = v.coerceIn(source.rangeStart, 1f)) }
+                    commit {
+                        val safeStart = finiteOr(it.rangeStart, 0f).coerceIn(0f, 1f)
+                        val safeEnd = sanitizeTextRangeEnd(v, safeStart)
+                        it.copy(rangeStart = safeStart, rangeEnd = safeEnd)
+                    }
                 },
+                onTextInputOrModalActiveChange = { holder.textInputFocusedRawState.value = it },
             )
             val textNode =
                 holder.timeline.demoState
@@ -432,7 +444,8 @@ fun TextInspectorPanel(
                     ?.nodes
                     ?.values
                     ?.firstOrNull { it.schemaId == "kinetix.text2d" }
-            val staggerMode = (textNode?.params?.get("staggerMode")?.value ?: 0f).toInt().coerceIn(0, 2)
+            val rawStagger = textNode?.params?.get("staggerMode")?.value ?: 0f
+            val staggerMode = (if (rawStagger.isFinite()) rawStagger.toInt() else 0).coerceIn(0, 2)
             ObsidianSegmentedBar(
                 items = listOf("Forward", "Random", "Index"),
                 selectedIndex = staggerMode,
@@ -625,8 +638,29 @@ private fun ColorRow(
 /** Non-finite or out-of-range color channels collapse to a finite [0, 1] value. */
 internal fun safeChannel(value: Float): Float = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
 
+private fun finiteOr(
+    value: Float,
+    fallback: Float,
+): Float = if (value.isFinite()) value else fallback
+
+internal fun sanitizeTextRangeStart(
+    value: Float,
+    currentEnd: Float,
+): Float {
+    val safeEnd = finiteOr(currentEnd, 1f).coerceIn(0f, 1f)
+    return finiteOr(value, 0f).coerceIn(0f, safeEnd)
+}
+
+internal fun sanitizeTextRangeEnd(
+    value: Float,
+    currentStart: Float,
+): Float {
+    val safeStart = finiteOr(currentStart, 0f).coerceIn(0f, 1f)
+    return finiteOr(value, 1f).coerceIn(safeStart, 1f)
+}
+
 @Composable
-private fun TextSlider(
+internal fun TextSlider(
     tagKey: String,
     label: String,
     value: Float,
@@ -636,7 +670,10 @@ private fun TextSlider(
     onCommit: (Float) -> Unit,
     onPreview: (Float) -> Unit = {},
     onReset: (() -> Unit)? = null,
+    showPrecisionInput: Boolean = false,
+    onTextInputOrModalActiveChange: (Boolean) -> Unit = {},
 ) {
+    val safeValue = finiteOr(value, min).coerceIn(minOf(min, max), maxOf(min, max))
     InspectorParamSlider(
         pointerKey = tagKey,
         tagKey = tagKey,
@@ -644,20 +681,21 @@ private fun TextSlider(
         valueText = valueText,
         min = min,
         max = max,
-        currentValue = value,
+        currentValue = safeValue,
         isInt = false,
         keyframeTint = 0,
         showKeyframe = false,
         onPreview = onPreview,
         onCommit = onCommit,
-        onReset = onReset ?: { onCommit(value) },
+        onReset = onReset ?: { onCommit(safeValue) },
         onToggleKeyframe = {},
-        onTextInputOrModalActiveChange = {},
+        showPrecisionInput = showPrecisionInput,
+        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
     )
 }
 
 @Composable
-private fun TextNodeSlider(
+internal fun TextNodeSlider(
     tagKey: String,
     label: String,
     value: Float,
@@ -666,23 +704,27 @@ private fun TextNodeSlider(
     onCommit: (Float) -> Unit,
     onPreview: (Float) -> Unit = {},
     onReset: (() -> Unit)? = null,
+    showPrecisionInput: Boolean = false,
+    onTextInputOrModalActiveChange: (Boolean) -> Unit = {},
 ) {
+    val safeValue = finiteOr(value, min).coerceIn(minOf(min, max), maxOf(min, max))
     InspectorParamSlider(
         pointerKey = tagKey,
         tagKey = tagKey,
         label = label,
-        valueText = OperatorInspectorModel.formatParamValue(value, null),
+        valueText = OperatorInspectorModel.formatParamValue(safeValue, null),
         min = min,
         max = max,
-        currentValue = value,
+        currentValue = safeValue,
         isInt = false,
         keyframeTint = 0,
         showKeyframe = false,
         onPreview = onPreview,
         onCommit = onCommit,
-        onReset = onReset ?: { onCommit(value) },
+        onReset = onReset ?: { onCommit(safeValue) },
         onToggleKeyframe = {},
-        onTextInputOrModalActiveChange = {},
+        showPrecisionInput = showPrecisionInput,
+        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
     )
 }
 
@@ -696,6 +738,7 @@ internal fun previewTextOverride(
     channel: String,
     value: Float,
 ) {
+    if (!value.isFinite()) return
     val clip =
         holder.timeline.demoState
             .activeComposition()

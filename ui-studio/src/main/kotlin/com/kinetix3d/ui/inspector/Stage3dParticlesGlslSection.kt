@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
@@ -37,6 +36,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +61,7 @@ import com.kinetix3d.ui.resolveFxTargetClipId
 import com.kinetix3d.ui.state.StudioStateHolder
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import com.kinetix3d.ui.theme.studioTouchTarget
 import java.io.File
 
 /** Sub-tab labels of the folded 3D / Particles / GLSL section. */
@@ -81,6 +82,7 @@ internal fun Stage3dParticlesGlslSection(
     minTouchTarget: Dp = 44.dp,
 ) {
     val colors = LocalKinetixColors.current
+    val effectiveMinTouchTarget = studioTouchTarget(minTouchTarget)
     val nodeGraph = holder.nodeGraph
     val media = holder.mediaImport
     val density = LocalDensity.current
@@ -105,7 +107,7 @@ internal fun Stage3dParticlesGlslSection(
     ) {
         Stage3dSubTabSwitcher(
             selectedIndex = tabIndex.coerceIn(0, 2),
-            minTouchTarget = minTouchTarget,
+            minTouchTarget = effectiveMinTouchTarget,
             onSelect = { tabIndex = it.coerceIn(0, 2) },
         )
         if (isLocked) {
@@ -261,6 +263,7 @@ private fun GlslRecipeList(
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            modifier = Modifier.semantics { heading() },
         )
         BuiltinGlslRecipes.ALL.forEach { recipe ->
             val selected = selectedSource == recipe.source
@@ -268,6 +271,7 @@ private fun GlslRecipeList(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .testTag("glsl_recipe_item_${recipe.id}")
                         .defaultMinSize(minHeight = 48.dp)
                         .background(
                             if (selected) colors.surfaceControl else colors.surfaceChrome,
@@ -288,13 +292,15 @@ private fun GlslRecipeList(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.weight(1f))
                 Text(
                     text = recipe.license,
                     color = colors.inkMuted,
                     fontSize = 10.sp,
                     maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -304,6 +310,7 @@ private fun GlslRecipeList(
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
             modifier =
                 Modifier
@@ -331,6 +338,7 @@ private fun GlslRecipeList(
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
             modifier =
                 Modifier
@@ -338,7 +346,8 @@ private fun GlslRecipeList(
                     .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusSm))
                     .clickable(role = Role.Button, onClickLabel = "Open live GLSL editor") {
                         holder.nodeGraph.showGlslEditorState.value = true
-                    }.padding(horizontal = 12.dp, vertical = 10.dp),
+                    }.padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("glsl_recipe_open_editor_button"),
         )
     }
 }
