@@ -1,7 +1,5 @@
 // Kinetix3D Studio - ui-studio: bottom-aligned scrollable contextual clip bar with right-pinned dismiss.
-
 package com.kinetix3d.ui.timeline
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -43,18 +41,69 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.MIN_CLIP_DURATION_US
 import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.LocalLargeTouchTargets
 import com.kinetix3d.ui.theme.StudioIcons
+import java.math.BigInteger
 
 private const val TRIM_STEP_US = 500_000L
+
+/** Overflow-safe split predicate: exact across the whole Long range with zero allocations. */
+internal fun canSplitClipAt(
+    clipStartUs: Long,
+    clipEndUs: Long,
+    playheadUs: Long,
+    minClipDurationUs: Long,
+): Boolean {
+    val minDur = minClipDurationUs.coerceAtLeast(0L)
+    if (clipEndUs <= clipStartUs || playheadUs <= clipStartUs || playheadUs >= clipEndUs) return false
+    val afterStart = clipStartUs <= Long.MAX_VALUE - minDur && playheadUs > clipStartUs + minDur
+    val beforeEnd = clipEndUs >= Long.MIN_VALUE + minDur && playheadUs < clipEndUs - minDur
+    return afterStart && beforeEnd
+}
+
+/** Strict minimum duration: an exact-minimum clip cannot be trimmed further. */
+internal fun safeHasMinDuration(
+    startUs: Long,
+    endUs: Long,
+    minDur: Long,
+): Boolean = endUs > startUs && endUs.toBigInteger() - startUs.toBigInteger() > minDur.coerceAtLeast(0L).toBigInteger()
+
+/** Trim-in target clamped inside [startUs, endUs] using BigInteger arithmetic. */
+internal fun safeTrimInTarget(
+    startUs: Long,
+    endUs: Long,
+    minDur: Long,
+    stepUs: Long,
+): Long {
+    if (endUs <= startUs) return startUs
+    val proposed = startUs.toBigInteger() + stepUs.coerceAtLeast(0L).toBigInteger()
+    val limit = endUs.toBigInteger() - minDur.coerceAtLeast(0L).toBigInteger()
+    return maxOf(startUs.toBigInteger(), minOf(endUs.toBigInteger(), proposed.min(limit))).toLong()
+}
+
+/** Trim-out target clamped inside [startUs, endUs] using BigInteger arithmetic. */
+internal fun safeTrimOutTarget(
+    startUs: Long,
+    endUs: Long,
+    minDur: Long,
+    stepUs: Long,
+): Long {
+    if (endUs <= startUs) return endUs
+    val proposed = endUs.toBigInteger() - stepUs.coerceAtLeast(0L).toBigInteger()
+    val limit = startUs.toBigInteger() + minDur.coerceAtLeast(0L).toBigInteger()
+    return maxOf(startUs.toBigInteger(), minOf(endUs.toBigInteger(), proposed.max(limit))).toLong()
+}
 
 /**
  * Bottom-pinned contextual clip bar. [playheadUsProvider] is only evaluated
@@ -106,13 +155,11 @@ internal fun TimelineContextualBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalKinetixColors.current
-    val targetHeight = minTouchTarget.coerceAtLeast(44.dp)
+    val baseTarget = minTouchTarget.coerceAtLeast(44.dp)
+    val targetHeight = if (LocalLargeTouchTargets.current) baseTarget.coerceAtLeast(48.dp) else baseTarget
     val currentPlayheadProvider by rememberUpdatedState(playheadUsProvider)
     val canSplitAtPlayhead by remember(clipStartUs, clipEndUs, minClipDurationUs) {
-        derivedStateOf {
-            val ph = currentPlayheadProvider()
-            ph > clipStartUs + minClipDurationUs && ph < clipEndUs - minClipDurationUs
-        }
+        derivedStateOf { canSplitClipAt(clipStartUs, clipEndUs, currentPlayheadProvider(), minClipDurationUs) }
     }
     var moreExpanded by remember { mutableStateOf(false) }
     val density = LocalDensity.current
@@ -129,8 +176,10 @@ internal fun TimelineContextualBar(
                     } else {
                         Modifier
                     },
-                ).semantics { contentDescription = "Contextual Clip Bar" }
-                .testTag("contextual_clip_bar"),
+                ).semantics {
+                    contentDescription = "Contextual Clip Bar"
+                    testTagsAsResourceId = true
+                }.testTag("contextual_clip_bar"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -138,9 +187,25 @@ internal fun TimelineContextualBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val splitEnabled = canSplitAtPlayhead && !isSelectedTrackLocked
-            ContextChip("Split", splitIcon, onSplit, targetHeight, enabled = splitEnabled)
-            ContextChip("FX", fxIcon, onOpenFx, targetHeight)
-            ContextChip("Curve", curveIcon, onOpenCurve, targetHeight)
+            ContextChip(
+                "Split",
+                splitIcon,
+                onSplit,
+                targetHeight,
+                enabled = splitEnabled,
+                testTag = "contextual_chip_split",
+                onClickLabel = "Split clip",
+            )
+            val fxTag = "contextual_chip_fx"
+            ContextChip("FX", fxIcon, onOpenFx, targetHeight, testTag = fxTag, onClickLabel = "Edit effects")
+            ContextChip(
+                "Curve",
+                curveIcon,
+                onOpenCurve,
+                targetHeight,
+                testTag = "contextual_chip_curve",
+                onClickLabel = "Edit curve",
+            )
             ContextChip(
                 if (muted) "Unmute" else "Mute",
                 if (muted) StudioIcons.VolumeOff else StudioIcons.VolumeUp,
@@ -148,8 +213,17 @@ internal fun TimelineContextualBar(
                 targetHeight,
                 enabled = !isSelectedTrackLocked,
                 active = muted,
+                testTag = "contextual_chip_mute",
             )
-            ContextChip(speedLabel, speedIcon, onCycleClipSpeed, targetHeight, enabled = !isSelectedTrackLocked)
+            ContextChip(
+                speedLabel,
+                speedIcon,
+                onCycleClipSpeed,
+                targetHeight,
+                enabled = !isSelectedTrackLocked,
+                testTag = "contextual_chip_speed",
+                onClickLabel = "Cycle clip speed",
+            )
             ContextChip(
                 "Delete",
                 StudioIcons.Delete,
@@ -157,9 +231,18 @@ internal fun TimelineContextualBar(
                 targetHeight,
                 enabled = !isSelectedTrackLocked,
                 tint = colors.semanticDanger,
+                testTag = "contextual_chip_delete",
+                onClickLabel = "Delete clip",
             )
             Box {
-                ContextChip("More", moreIcon, { moreExpanded = true }, targetHeight, description = "More clip actions")
+                ContextChip(
+                    "More",
+                    moreIcon,
+                    { moreExpanded = true },
+                    targetHeight,
+                    description = "More clip actions",
+                    testTag = "contextual_chip_more",
+                )
                 ContextMoreMenu(
                     expanded = moreExpanded,
                     onDismiss = { moreExpanded = false },
@@ -195,7 +278,8 @@ internal fun TimelineContextualBar(
                 Modifier
                     .defaultMinSize(targetHeight, targetHeight)
                     .semantics { contentDescription = "Dismiss selection" }
-                    .clickable(role = Role.Button) { onClose() },
+                    .clickable(role = Role.Button) { onClose() }
+                    .testTag("contextual_bar_dismiss"),
             contentAlignment = Alignment.Center,
         ) {
             Icon(closeIcon, contentDescription = null, tint = colors.inkSecondary, modifier = Modifier.size(18.dp))
@@ -213,9 +297,12 @@ private fun ContextChip(
     active: Boolean = false,
     tint: Color? = null,
     description: String? = null,
+    testTag: String? = null,
+    onClickLabel: String? = null,
 ) {
     val colors = LocalKinetixColors.current
     val contentColor = tint ?: if (active) colors.accentPrimary else colors.inkSecondary
+    val chipDownscale = LocalDensity.current.fontScale.let { if (it > 1.5f) 1.5f / it else 1f }
     Column(
         modifier =
             Modifier
@@ -224,8 +311,9 @@ private fun ContextChip(
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (active) colors.accentSoft else Color.Transparent)
                 .then(description?.let { desc -> Modifier.semantics { contentDescription = desc } } ?: Modifier)
-                .clickable(enabled = enabled, role = Role.Button) { onClick() }
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .then(testTag?.let { Modifier.testTag(it) } ?: Modifier)
+                .clickable(enabled = enabled, role = Role.Button, onClickLabel = onClickLabel) { onClick() }
+                .padding(horizontal = 4.dp, vertical = if (chipDownscale < 1f) 3.dp else 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -233,10 +321,12 @@ private fun ContextChip(
         Text(
             label,
             color = contentColor,
-            fontSize = 11.sp,
+            fontSize = (11f * chipDownscale).sp,
+            lineHeight = if (chipDownscale < 1f) (13f * chipDownscale).sp else TextUnit.Unspecified,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
+            modifier = if (description != null) Modifier.clearAndSetSemantics {} else Modifier,
         )
     }
 }
@@ -302,16 +392,15 @@ private fun ContextMoreMenu(
             val pasteLabel = copiedFxSummary?.let { "Paste FX ($it)" } ?: "Paste FX"
             ContextMenuRow(pasteLabel, StudioIcons.Paste, enabled = !locked) { commit(paste) }
         }
-        onTrimCommit?.let { trim ->
-            if (clipId.isNotEmpty()) {
-                val maxInUs = clipEndUs - minClipDurationUs
-                val minOutUs = clipStartUs + minClipDurationUs
-                ContextMenuRow("Trim In", StudioIcons.TrimIn, enabled = !locked) {
-                    commit { trim(clipId, (clipStartUs + TRIM_STEP_US).coerceAtMost(maxInUs), clipEndUs) }
-                }
-                ContextMenuRow("Trim Out", StudioIcons.TrimOut, enabled = !locked) {
-                    commit { trim(clipId, clipStartUs, (clipEndUs - TRIM_STEP_US).coerceAtLeast(minOutUs)) }
-                }
+        if (onTrimCommit != null && clipId.isNotEmpty()) {
+            val canTrim = !locked && safeHasMinDuration(clipStartUs, clipEndUs, minClipDurationUs)
+            val inTarget = safeTrimInTarget(clipStartUs, clipEndUs, minClipDurationUs, TRIM_STEP_US)
+            val outTarget = safeTrimOutTarget(clipStartUs, clipEndUs, minClipDurationUs, TRIM_STEP_US)
+            ContextMenuRow("Trim In", StudioIcons.TrimIn, enabled = canTrim, testTag = "contextual_menu_trim_in") {
+                commit { onTrimCommit(clipId, inTarget, clipEndUs) }
+            }
+            ContextMenuRow("Trim Out", StudioIcons.TrimOut, enabled = canTrim, testTag = "contextual_menu_trim_out") {
+                commit { onTrimCommit(clipId, clipStartUs, outTarget) }
             }
         }
         onRippleTrimClip?.let { ripple ->
@@ -337,15 +426,33 @@ private fun ContextMenuRow(
     onClick: () -> Unit,
 ) {
     val colors = LocalKinetixColors.current
+    val menuDownscale = LocalDensity.current.fontScale.let { if (it > 1.5f) 1.5f / it else 1f }
+    val alpha = if (enabled) 1f else 0.38f
     DropdownMenuItem(
         text = {
-            Text(label, color = colors.inkPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                label,
+                color = colors.inkPrimary.copy(alpha = alpha),
+                fontSize = (12f * menuDownscale).sp,
+                lineHeight = if (menuDownscale < 1f) (16f * menuDownscale).sp else TextUnit.Unspecified,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         },
         leadingIcon = {
-            Icon(icon, contentDescription = null, tint = colors.inkSecondary, modifier = Modifier.size(18.dp))
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = colors.inkSecondary.copy(alpha = alpha),
+                modifier = Modifier.size(18.dp),
+            )
         },
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.heightIn(min = 44.dp).then(testTag?.let { Modifier.testTag(it) } ?: Modifier),
+        modifier =
+            Modifier
+                .heightIn(min = if (LocalLargeTouchTargets.current) 48.dp else 44.dp)
+                .then(testTag?.let { Modifier.testTag(it) } ?: Modifier),
     )
 }

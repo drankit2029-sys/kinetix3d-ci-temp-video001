@@ -47,19 +47,25 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.LocalLargeTouchTargets
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlin.math.roundToInt
 
@@ -72,11 +78,17 @@ import kotlin.math.roundToInt
 internal fun BspMergeAbsorptionScrim(visible: Boolean) {
     if (!visible) return
     val colors = LocalKinetixColors.current
+    val fontScale = LocalDensity.current.fontScale
+    val scrimDownscale = if (fontScale > 1.3f) 1.3f / fontScale else 1f
     Box(
         modifier =
             Modifier
                 .fillMaxSize()
-                .background(colors.semanticDanger.copy(alpha = 0.24f)),
+                .background(colors.semanticDanger.copy(alpha = 0.24f))
+                .semantics(mergeDescendants = true) {
+                    testTagsAsResourceId = true
+                    liveRegion = LiveRegionMode.Polite
+                }.testTag("bsp_merge_absorption_scrim"),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -91,7 +103,8 @@ internal fun BspMergeAbsorptionScrim(visible: Boolean) {
             Text(
                 text = "Release to Merge",
                 color = colors.inkPrimary,
-                fontSize = 11.sp,
+                fontSize = (11f * scrimDownscale).sp,
+                lineHeight = if (scrimDownscale < 1f) (14f * scrimDownscale).sp else TextUnit.Unspecified,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
@@ -124,6 +137,7 @@ internal fun BspSplitModeOverlay(
                 WorkspaceFormFactor.COMPACT_PORTRAIT -> 44.dp
                 else -> 48.dp
             }
+    val effectiveCancelHeight = if (LocalLargeTouchTargets.current) cancelHeight.coerceAtLeast(48.dp) else cancelHeight
     var activeLeaf by remember { mutableStateOf<WorkspaceBspNode.Leaf?>(null) }
     var activeBoundsPx by remember { mutableStateOf<Rect?>(null) }
     var cut by remember { mutableStateOf<BspSplitModeCut?>(null) }
@@ -142,7 +156,10 @@ internal fun BspSplitModeOverlay(
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.56f))
                 .testTag("bsp_split_mode_overlay")
-                .semantics { isTraversalGroup = true },
+                .semantics {
+                    isTraversalGroup = true
+                    testTagsAsResourceId = true
+                },
     ) {
         // Background gesture sibling: full-size drag surface drawn behind the
         // floating pill so thumb jitter while tapping "Cancel" never starts a cut.
@@ -169,16 +186,20 @@ internal fun BspSplitModeOverlay(
                                 } ?: return@awaitEachGesture
                             val leaf = root.findLeaf(hit.key) ?: return@awaitEachGesture
                             val b = hit.value
-                            activeLeaf = leaf
-                            activeBoundsPx =
-                                Rect(
-                                    left = b.leftDp.dp.toPx(),
-                                    top = b.topDp.dp.toPx(),
-                                    right = b.rightDp.dp.toPx(),
-                                    bottom = b.bottomDp.dp.toPx(),
-                                )
+                            val leftPx = b.leftDp.dp.toPx()
+                            val topPx = b.topDp.dp.toPx()
+                            val rightPx = b.rightDp.dp.toPx()
+                            val bottomPx = b.bottomDp.dp.toPx()
                             val widthPx = b.widthDp.dp.toPx()
                             val heightPx = b.heightDp.dp.toPx()
+                            if (!leftPx.isFinite() || !topPx.isFinite() || !rightPx.isFinite() ||
+                                !bottomPx.isFinite() || !widthPx.isFinite() || !heightPx.isFinite() ||
+                                widthPx <= 0f || heightPx <= 0f
+                            ) {
+                                return@awaitEachGesture
+                            }
+                            activeLeaf = leaf
+                            activeBoundsPx = Rect(leftPx, topPx, rightPx, bottomPx)
                             var finalCut: BspSplitModeCut? = null
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -212,6 +233,7 @@ internal fun BspSplitModeOverlay(
                     },
         )
         // Glowing pane highlight + live cut-line.
+        val safeRatio = cut?.let { if (it.ratio.isFinite()) it.ratio.coerceIn(0f, 1f) else 0.5f } ?: 0.5f
         Canvas(Modifier.fillMaxSize()) {
             val b = activeBoundsPx ?: return@Canvas
             val c = cut ?: return@Canvas
@@ -227,7 +249,7 @@ internal fun BspSplitModeOverlay(
                 style = Stroke(width = 2.dp.toPx()),
             )
             if (c.axis == BspSplitAxis.HORIZONTAL) {
-                val x = b.left + b.width * c.ratio
+                val x = b.left + b.width * safeRatio
                 drawLine(
                     color = colors.accentPrimary.copy(alpha = 0.35f),
                     start = Offset(x, b.top),
@@ -241,7 +263,7 @@ internal fun BspSplitModeOverlay(
                     strokeWidth = 3.dp.toPx(),
                 )
             } else {
-                val y = b.top + b.height * c.ratio
+                val y = b.top + b.height * safeRatio
                 drawLine(
                     color = colors.accentPrimary.copy(alpha = 0.35f),
                     start = Offset(b.left, y),
@@ -259,26 +281,60 @@ internal fun BspSplitModeOverlay(
         // Compact % ratio badge near the cut-line midpoint.
         val b = activeBoundsPx
         val c = cut
+        val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
+        val overlayDownscale = if (density.fontScale > 1.3f) 1.3f / density.fontScale else 1f
         if (b != null && c != null) {
-            val first = (c.ratio * 100).roundToInt()
-            val badgeX: Float
-            val badgeY: Float
-            if (c.axis == BspSplitAxis.HORIZONTAL) {
-                badgeX = b.left + b.width * c.ratio + with(density) { 8.dp.toPx() }
-                badgeY = b.center.y - with(density) { 10.dp.toPx() }
-            } else {
-                badgeX = b.center.x + with(density) { 8.dp.toPx() }
-                badgeY = b.top + b.height * c.ratio - with(density) { 10.dp.toPx() }
+            val first = (safeRatio * 100).roundToInt()
+            val containerWPx =
+                with(density) { containerSizeDp.widthDp.dp.toPx() }.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
+            val containerHPx =
+                with(density) { containerSizeDp.heightDp.dp.toPx() }.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
+            val effTextScale = density.fontScale.coerceIn(1f, 1.3f)
+            val estPillHeight = maxOf(effectiveCancelHeight, (24.dp * effTextScale) + 20.dp) + 4.dp
+            val bottomSafeZonePx = navBarBottomPx + with(density) { (16.dp + estPillHeight + 8.dp).toPx() }
+            val badgeEstWPx = with(density) { (76.dp * effTextScale).toPx() }
+            val badgeEstHPx = with(density) { (28.dp * effTextScale).toPx() }
+            val badgeGapPx = with(density) { 8.dp.toPx() }
+            val x = b.left + b.width * safeRatio
+            var badgeX =
+                (if (c.axis == BspSplitAxis.HORIZONTAL) x + badgeGapPx else b.center.x + badgeGapPx)
+                    .takeIf { it.isFinite() } ?: 0f
+            var badgeY =
+                (
+                    if (c.axis == BspSplitAxis.HORIZONTAL) {
+                        b.center.y - with(density) { 10.dp.toPx() }
+                    } else {
+                        b.top + b.height * safeRatio - with(density) { 10.dp.toPx() }
+                    }
+                ).takeIf { it.isFinite() } ?: 0f
+            if (c.axis == BspSplitAxis.HORIZONTAL && x + badgeGapPx + badgeEstWPx > containerWPx) {
+                badgeX = x - badgeEstWPx - badgeGapPx
             }
+            if (c.axis == BspSplitAxis.VERTICAL && b.center.x + badgeGapPx + badgeEstWPx > containerWPx) {
+                badgeX = b.center.x - badgeEstWPx - badgeGapPx
+            }
+            if (b.width > badgeEstWPx) badgeX = badgeX.coerceIn(b.left, b.right - badgeEstWPx)
+            badgeX = badgeX.coerceIn(0f, maxOf(0f, containerWPx - badgeEstWPx))
+            val minY = maxOf(0f, b.top)
+            val maxY = minOf(containerHPx - badgeEstHPx - bottomSafeZonePx, b.bottom - badgeEstHPx)
+            badgeY =
+                if (minY <= maxY) {
+                    badgeY.coerceIn(minY, maxY)
+                } else {
+                    badgeY.coerceIn(0f, maxOf(0f, containerHPx - badgeEstHPx - bottomSafeZonePx))
+                }
             Box(
                 modifier =
                     Modifier
+                        .testTag("bsp_split_mode_ratio_badge")
                         .offset(x = with(density) { badgeX.toDp() }, y = with(density) { badgeY.toDp() })
                         .background(
                             colors.surfaceElevated,
                             RoundedCornerShape(StudioShapeTokens.radiusPill),
                         ).padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
+                val badgeLineHeight =
+                    if (overlayDownscale < 1f) (13f * overlayDownscale).sp else TextUnit.Unspecified
                 Text(
                     text = "$first% / ${100 - first}%",
                     color = colors.inkPrimary,
@@ -286,16 +342,17 @@ internal fun BspSplitModeOverlay(
                         TextStyle(
                             fontFamily = FontFamily.Monospace,
                             fontFeatureSettings = "tnum",
-                            fontSize = 10.sp,
+                            fontSize = (10f * overlayDownscale).sp,
+                            lineHeight = badgeLineHeight,
                             fontWeight = FontWeight.SemiBold,
                         ),
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
         // Floating focusable status pill with TalkBack split actions + Cancel.
         // BottomCenter keeps it clear of the Viewport header chip.
-        val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
         val safeHorizontalInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
         val layoutDirection = LocalLayoutDirection.current
         val insetLeftDp = with(density) { safeHorizontalInsets.getLeft(density, layoutDirection).toDp() }
@@ -303,6 +360,7 @@ internal fun BspSplitModeOverlay(
         Row(
             modifier =
                 Modifier
+                    .testTag("bsp_split_mode_pill")
                     .align(Alignment.BottomCenter)
                     .padding(
                         bottom =
@@ -338,26 +396,33 @@ internal fun BspSplitModeOverlay(
                                 )
                         }.padding(vertical = 10.dp),
                 color = colors.inkPrimary,
-                fontSize = 12.sp,
+                fontSize = (12f * overlayDownscale).sp,
+                lineHeight = if (overlayDownscale < 1f) (16f * overlayDownscale).sp else TextUnit.Unspecified,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                softWrap = density.fontScale <= 1.3f,
                 overflow = TextOverflow.Ellipsis,
             )
             Box(
                 modifier =
                     Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = cancelHeight)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = effectiveCancelHeight)
                         .clickable(role = Role.Button) { controller.exitSplitMode() }
                         .semantics { contentDescription = "Cancel split mode" }
+                        .testTag("bsp_split_mode_cancel")
                         .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "Cancel",
                     color = colors.inkSecondary,
-                    fontSize = 11.sp,
+                    fontSize = (11f * overlayDownscale).sp,
+                    lineHeight = if (overlayDownscale < 1f) (14f * overlayDownscale).sp else TextUnit.Unspecified,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
+                    softWrap = density.fontScale <= 1.3f,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clearAndSetSemantics {},
                 )
             }
         }
