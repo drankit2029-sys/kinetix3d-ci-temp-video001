@@ -46,8 +46,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -346,8 +346,7 @@ private fun AddFxCategoryPills(
                         .defaultMinSize(
                             minWidth = studioTouchTarget(44.dp),
                             minHeight = studioTouchTarget(44.dp),
-                        )
-                        .clickable(role = Role.Tab) { onCategorySelected(label) }
+                        ).clickable(role = Role.Tab) { onCategorySelected(label) }
                         .semantics {
                             selected = isSelected
                             contentDescription = "$label effects"

@@ -107,7 +107,10 @@ class Task053LutCubeCodecTest {
             val raw = cube(domains + "\nLUT_3D_SIZE 2", (0 until 8).map { "0 0 0" })
             val result = LutCubeCodec.parse(raw)
             assertNull(result.lut)
-            assertTrue(result.diagnostics.any { it.code == LutDiagnosticCode.INVALID_DOMAIN }, "diagnostics ${result.diagnostics}")
+            assertTrue(
+                result.diagnostics.any { it.code == LutDiagnosticCode.INVALID_DOMAIN },
+                "diagnostics ${result.diagnostics}",
+            )
         }
     }
 
@@ -288,6 +291,7 @@ class Task053LutCubeCodecTest {
         val table = FloatArray(8 * 3)
         for (i in 0 until 8) table[i * 3] = cornerValues[i]
         val lut = LutCubeData(LutType.LUT_3D, 2, table = table)
+
         fun c(
             r: Int,
             g: Int,
@@ -301,6 +305,7 @@ class Task053LutCubeCodecTest {
         val c101 = c(1, 0, 1)
         val c011 = c(0, 1, 1)
         val c111 = c(1, 1, 1)
+
         fun reference(
             dr: Float,
             dg: Float,
@@ -331,10 +336,14 @@ class Task053LutCubeCodecTest {
 
     @Test
     fun `evaluate clamps intensity and maps non-finite intensity to zero`() {
-        val lut = LutCubeCodec.identity3D(2).let { id ->
-            val doubled = id.rawTable.copyOf().also { t -> for (i in t.indices) t[i] = (t[i] * 2f).coerceIn(0f, 2f) }
-            LutCubeData(id.type, id.size, table = doubled)
-        }
+        val lut =
+            LutCubeCodec.identity3D(2).let { id ->
+                val doubled =
+                    id.rawTable.copyOf().also { t ->
+                        for (i in t.indices) t[i] = (t[i] * 2f).coerceIn(0f, 2f)
+                    }
+                LutCubeData(id.type, id.size, table = doubled)
+            }
         val full = LutCubeCodec.evaluate(lut, 0.25f, 0.25f, 0.25f, intensity = 2f)
         val one = LutCubeCodec.evaluate(lut, 0.25f, 0.25f, 0.25f, intensity = 1f)
         full.zip(one).forEach { (a, b) -> assertEquals(b, a, 1e-6f) }
@@ -381,10 +390,16 @@ class Task053LutCubeCodecTest {
     @Test
     fun `identity generators reject out of range sizes`() {
         listOf(1, 66, 0).forEach { size ->
-            assertTrue(runCatching { LutCubeCodec.identity3D(size) }.exceptionOrNull() is IllegalArgumentException, "3D $size")
+            assertTrue(
+                runCatching { LutCubeCodec.identity3D(size) }.exceptionOrNull() is IllegalArgumentException,
+                "3D $size",
+            )
         }
         listOf(1, 4097, 0).forEach { size ->
-            assertTrue(runCatching { LutCubeCodec.identity1D(size) }.exceptionOrNull() is IllegalArgumentException, "1D $size")
+            assertTrue(
+                runCatching { LutCubeCodec.identity1D(size) }.exceptionOrNull() is IllegalArgumentException,
+                "1D $size",
+            )
         }
     }
 }

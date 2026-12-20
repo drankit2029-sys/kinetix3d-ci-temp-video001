@@ -74,8 +74,8 @@ import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
-import java.util.Locale
 import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -335,8 +335,7 @@ fun ObsidianColorPickerSheet(
                                                 true
                                             },
                                         )
-                                }
-                                .pointerInput(Unit) {
+                                }.pointerInput(Unit) {
                                     awaitPointerEventScope {
                                         while (true) {
                                             val event = awaitPointerEvent()
@@ -508,7 +507,10 @@ fun ObsidianColorPickerSheet(
                                                 feedbackNonce++
                                             }.testTag(
                                                 "color_picker_swatch_${name.lowercase(Locale.US).replace(' ', '_')}",
-                                            ).semantics(mergeDescendants = true) { contentDescription = "Preset color: $name" },
+                                            ).semantics(mergeDescendants = true) {
+                                                contentDescription =
+                                                    "Preset color: $name"
+                                            },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(

@@ -20,7 +20,9 @@ enum class LutType { LUT_1D, LUT_3D }
 enum class LutInterpolation { TRILINEAR, TETRAHEDRAL }
 
 /** Machine-readable .cube diagnostic kinds; [isFatal] decides whether a LUT can be returned. */
-enum class LutDiagnosticCode(val isFatal: Boolean) {
+enum class LutDiagnosticCode(
+    val isFatal: Boolean,
+) {
     // Non-fatal warnings (result.lut != null, result.isValid == true):
     UNKNOWN_KEYWORD(isFatal = false),
     DUPLICATE_TITLE(isFatal = false),
@@ -99,7 +101,8 @@ class LutCubeData(
         return result
     }
 
-    override fun toString(): String = "LutCubeData(type=$type, size=$size, title=$title, expectedFloatCount=$expectedFloatCount)"
+    override fun toString(): String =
+        "LutCubeData(type=$type, size=$size, title=$title, expectedFloatCount=$expectedFloatCount)"
 }
 
 /** Parse output: the LUT (null on any fatal error) plus every diagnostic. */
@@ -123,6 +126,7 @@ object LutCubeCodec {
 
     fun parse(raw: String): LutParseResult {
         val diagnostics = mutableListOf<LutDiagnostic>()
+
         fun fail(
             code: LutDiagnosticCode,
             line: Int,
@@ -131,7 +135,11 @@ object LutCubeCodec {
             diagnostics += LutDiagnostic(code, line, message)
             return LutParseResult(null, diagnostics)
         }
-        if (raw.length > MAX_CUBE_BYTES) return fail(LutDiagnosticCode.SIZE_OUT_OF_RANGE, 0, "Input exceeds $MAX_CUBE_BYTES chars")
+        if (raw.length >
+            MAX_CUBE_BYTES
+        ) {
+            return fail(LutDiagnosticCode.SIZE_OUT_OF_RANGE, 0, "Input exceeds $MAX_CUBE_BYTES chars")
+        }
         val input = raw.removePrefix("\uFEFF")
         var type: LutType? = null
         var size = 0
@@ -155,7 +163,8 @@ object LutCubeCodec {
                 sawContent = true
                 val parsed = parseTitle(trimmed.substring(5))
                 if (title != null) {
-                    diagnostics += LutDiagnostic(LutDiagnosticCode.DUPLICATE_TITLE, lineNumber, "Duplicate TITLE ignored")
+                    diagnostics +=
+                        LutDiagnostic(LutDiagnosticCode.DUPLICATE_TITLE, lineNumber, "Duplicate TITLE ignored")
                 } else {
                     title = parsed
                 }
@@ -168,7 +177,11 @@ object LutCubeCodec {
                 "LUT_3D_SIZE", "LUT_1D_SIZE" -> {
                     val requested = if (keyword == "LUT_3D_SIZE") LutType.LUT_3D else LutType.LUT_1D
                     if (type != null && type != requested) {
-                        return fail(LutDiagnosticCode.CONFLICTING_LUT_TYPES, lineNumber, "Both LUT_1D_SIZE and LUT_3D_SIZE")
+                        return fail(
+                            LutDiagnosticCode.CONFLICTING_LUT_TYPES,
+                            lineNumber,
+                            "Both LUT_1D_SIZE and LUT_3D_SIZE",
+                        )
                     }
                     if (type == requested) {
                         return fail(LutDiagnosticCode.DUPLICATE_SIZE, lineNumber, "Duplicate $keyword")
@@ -177,7 +190,11 @@ object LutCubeCodec {
                     val minSize = if (requested == LutType.LUT_3D) MIN_3D_SIZE else MIN_1D_SIZE
                     val maxSize = if (requested == LutType.LUT_3D) MAX_3D_SIZE else MAX_1D_SIZE
                     if (n == null || n !in minSize..maxSize) {
-                        return fail(LutDiagnosticCode.SIZE_OUT_OF_RANGE, lineNumber, "$keyword must be in $minSize..$maxSize")
+                        return fail(
+                            LutDiagnosticCode.SIZE_OUT_OF_RANGE,
+                            lineNumber,
+                            "$keyword must be in $minSize..$maxSize",
+                        )
                     }
                     type = requested
                     size = n
@@ -203,7 +220,8 @@ object LutCubeCodec {
                 else -> {
                     val numeric = parts[0].toFloatOrNull()
                     if (numeric == null) {
-                        diagnostics += LutDiagnostic(LutDiagnosticCode.UNKNOWN_KEYWORD, lineNumber, "Unknown keyword ${parts[0]}")
+                        diagnostics +=
+                            LutDiagnostic(LutDiagnosticCode.UNKNOWN_KEYWORD, lineNumber, "Unknown keyword ${parts[0]}")
                         continue
                     }
                     val target = table
@@ -211,7 +229,11 @@ object LutCubeCodec {
                         return fail(LutDiagnosticCode.DATA_BEFORE_SIZE, lineNumber, "Data triplet before size keyword")
                     }
                     if (parts.size != 3) {
-                        return fail(LutDiagnosticCode.MALFORMED_TRIPLET, lineNumber, "Expected 3 values, got ${parts.size}")
+                        return fail(
+                            LutDiagnosticCode.MALFORMED_TRIPLET,
+                            lineNumber,
+                            "Expected 3 values, got ${parts.size}",
+                        )
                     }
                     val values = parts.map { it.toFloatOrNull() }
                     if (values.any { it == null }) {
@@ -234,13 +256,21 @@ object LutCubeCodec {
             }
         }
         if (!sawContent && title == null) return fail(LutDiagnosticCode.EMPTY_INPUT, 0, "No LUT content")
-        if (type == null || size == 0 || table == null) return fail(LutDiagnosticCode.MISSING_SIZE, 0, "Missing LUT_3D_SIZE / LUT_1D_SIZE")
+        if (type == null || size == 0 ||
+            table == null
+        ) {
+            return fail(LutDiagnosticCode.MISSING_SIZE, 0, "Missing LUT_3D_SIZE / LUT_1D_SIZE")
+        }
         if ((0..2).any { domainMin[it] >= domainMax[it] }) {
             return fail(LutDiagnosticCode.INVALID_DOMAIN, 0, "DOMAIN_MIN must be < DOMAIN_MAX")
         }
         val expected = LutCubeData(type, size, table = table).expectedFloatCount
         if (extraData || filled.toLong() != expected) {
-            return fail(LutDiagnosticCode.WRONG_ENTRY_COUNT, 0, "Expected $expected floats, got ${if (extraData) "more" else filled}")
+            return fail(
+                LutDiagnosticCode.WRONG_ENTRY_COUNT,
+                0,
+                "Expected $expected floats, got ${if (extraData) "more" else filled}",
+            )
         }
         return LutParseResult(LutCubeData(type, size, domainMin, domainMax, table, title), diagnostics)
     }
@@ -252,6 +282,7 @@ object LutCubeCodec {
         val errs = validate(lut)
         require(errs.isEmpty()) { "Cannot serialize invalid LUT: ${errs.first().message}" }
         val safePrecision = precision.coerceIn(1, 9)
+
         fun fmt(v: Float): String = String.format(Locale.US, "%.${safePrecision}f", sanitizeFinite(v))
         val sb = StringBuilder()
         val cleanTitle =
@@ -263,14 +294,33 @@ object LutCubeCodec {
                 ?.trim()
         if (!cleanTitle.isNullOrEmpty()) sb.append("TITLE \"").append(cleanTitle).append("\"\n")
         sb.append(if (lut.type == LutType.LUT_3D) "LUT_3D_SIZE " else "LUT_1D_SIZE ").append(lut.size).append('\n')
-        sb.append("DOMAIN_MIN ").append(fmt(lut.rawDomainMin[0])).append(' ')
-            .append(fmt(lut.rawDomainMin[1])).append(' ').append(fmt(lut.rawDomainMin[2])).append('\n')
-        sb.append("DOMAIN_MAX ").append(fmt(lut.rawDomainMax[0])).append(' ')
-            .append(fmt(lut.rawDomainMax[1])).append(' ').append(fmt(lut.rawDomainMax[2])).append('\n')
+        sb
+            .append("DOMAIN_MIN ")
+            .append(fmt(lut.rawDomainMin[0]))
+            .append(' ')
+            .append(fmt(lut.rawDomainMin[1]))
+            .append(' ')
+            .append(fmt(lut.rawDomainMin[2]))
+            .append('\n')
+        sb
+            .append("DOMAIN_MAX ")
+            .append(fmt(lut.rawDomainMax[0]))
+            .append(' ')
+            .append(fmt(lut.rawDomainMax[1]))
+            .append(' ')
+            .append(fmt(lut.rawDomainMax[2]))
+            .append('\n')
         val table = lut.rawTable
         var i = 0
         while (i + 2 < table.size) {
-            sb.append(fmt(table[i])).append(' ').append(fmt(table[i + 1])).append(' ').append(fmt(table[i + 2])).append('\n')
+            sb
+                .append(
+                    fmt(table[i]),
+                ).append(' ')
+                .append(fmt(table[i + 1]))
+                .append(' ')
+                .append(fmt(table[i + 2]))
+                .append('\n')
             i += 3
         }
         return sb.toString()
@@ -293,9 +343,13 @@ object LutCubeCodec {
             }
         val lutOut =
             when (lut.type) {
-                LutType.LUT_1D -> eval1D(lut, u)
-                LutType.LUT_3D ->
+                LutType.LUT_1D -> {
+                    eval1D(lut, u)
+                }
+
+                LutType.LUT_3D -> {
                     if (interpolation == LutInterpolation.TRILINEAR) evalTrilinear(lut, u) else evalTetrahedral(lut, u)
+                }
             }
         return FloatArray(3) { c -> orig[c] + (lutOut[c] - orig[c]) * safeIntensity }
     }
@@ -353,7 +407,12 @@ object LutCubeCodec {
             out += LutDiagnostic(LutDiagnosticCode.INVALID_DOMAIN, 0, "DOMAIN_MIN must be < DOMAIN_MAX")
         }
         if (lut.rawTable.size.toLong() != lut.expectedFloatCount) {
-            out += LutDiagnostic(LutDiagnosticCode.WRONG_ENTRY_COUNT, 0, "table ${lut.rawTable.size} != ${lut.expectedFloatCount}")
+            out +=
+                LutDiagnostic(
+                    LutDiagnosticCode.WRONG_ENTRY_COUNT,
+                    0,
+                    "table ${lut.rawTable.size} != ${lut.expectedFloatCount}",
+                )
         }
         if (lut.rawTable.any { !it.isFinite() }) {
             out += LutDiagnostic(LutDiagnosticCode.NON_FINITE_VALUE, 0, "table contains non-finite values")
@@ -419,6 +478,7 @@ object LutCubeCodec {
         val b1 = b0 + 1
         val s = lut.size
         val t = lut.rawTable
+
         fun at(
             r: Int,
             g: Int,
@@ -454,6 +514,7 @@ object LutCubeCodec {
         val b1 = b0 + 1
         val s = lut.size
         val t = lut.rawTable
+
         fun at(
             r: Int,
             g: Int,

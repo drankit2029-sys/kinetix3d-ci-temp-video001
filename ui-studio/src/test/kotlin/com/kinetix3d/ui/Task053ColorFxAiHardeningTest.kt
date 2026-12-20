@@ -89,7 +89,12 @@ class Task053ColorFxAiHardeningTest {
     ) {
         rule.setContent {
             KinetixTheme {
-                ObsidianColorPickerSheet(visible = true, initialColor = initial, onDismiss = onDismiss, onApply = onApply)
+                ObsidianColorPickerSheet(
+                    visible = true,
+                    initialColor = initial,
+                    onDismiss = onDismiss,
+                    onApply = onApply,
+                )
             }
         }
     }
@@ -204,7 +209,8 @@ class Task053ColorFxAiHardeningTest {
     fun `adversarial initial color renders with finite hue range info`() {
         setPicker(initial = Color4f(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NaN))
         val range =
-            rule.onNodeWithTag("color_picker_hue_bar")
+            rule
+                .onNodeWithTag("color_picker_hue_bar")
                 .fetchSemanticsNode()
                 .config[SemanticsProperties.ProgressBarRangeInfo]
         assertTrue(range.current.isFinite(), "current ${range.current}")
@@ -421,7 +427,9 @@ class Task053ColorFxAiHardeningTest {
     @Test
     fun `audio reactive presets enabled with a clip`() {
         val holder = StudioStateHolder(demoProjectState())
-        setCards(holder) { h -> AudioReactiveCard(holder = h, fxClipId = "Winter Olympics", showDetectBeatsCta = false) }
+        setCards(
+            holder,
+        ) { h -> AudioReactiveCard(holder = h, fxClipId = "Winter Olympics", showDetectBeatsCta = false) }
         rule.onNodeWithTag("audio_preset_bass_pulse").assertExists()
     }
 
