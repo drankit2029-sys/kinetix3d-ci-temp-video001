@@ -27,12 +27,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -93,6 +96,9 @@ fun contentKindFor(
 
 /** 3-band EQ gains are clamped to [-12 dB, +12 dB] before reaching the engine. */
 fun clampEqGainDb(db: Float): Float = if (db.isFinite()) db.coerceIn(-12f, 12f) else 0f
+
+/** TASK-055: finite-safe EQ readout shared by all three bands. */
+internal fun formatEqGainDb(db: Float): String = "${clampEqGainDb(db).toInt()} dB"
 
 /** 3D Stage | Particles | GLSL segmented tab index stays inside 0..2. */
 fun clampStage3dGlslTab(index: Int): Int = index.coerceIn(0, 2)
@@ -175,6 +181,7 @@ private fun ViewportFocusCard(
         Column(
             modifier =
                 Modifier
+                    .testTag("viewport_focus_card")
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .background(colors.surfaceElevated, RoundedCornerShape(StudioShapeTokens.radiusMd))
                     .clickable(role = Role.Button, onClick = onFocus)
@@ -206,6 +213,7 @@ internal fun AudioEqStrip(holder: StudioStateHolder) {
     Column(
         modifier =
             Modifier
+                .testTag("audio_eq_strip")
                 .fillMaxWidth()
                 .background(colors.surfaceChrome)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -217,6 +225,7 @@ internal fun AudioEqStrip(holder: StudioStateHolder) {
                 color = colors.inkPrimary,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
             )
             androidx.compose.foundation.layout
                 .Spacer(Modifier.weight(1f))
@@ -231,6 +240,7 @@ internal fun AudioEqStrip(holder: StudioStateHolder) {
                             role = Role.Switch
                             contentDescription = "Master audio mute"
                             stateDescription = if (muted) "Muted" else "Active"
+                            testTag = "audio_eq_mute"
                         }.padding(horizontal = 8.dp),
                 contentAlignment = Alignment.TopCenter,
             ) {
@@ -252,6 +262,7 @@ internal fun AudioEqStrip(holder: StudioStateHolder) {
                         }.clearAndSetSemantics {
                             role = Role.Button
                             contentDescription = "Reset EQ"
+                            testTag = "audio_eq_reset"
                         }.padding(horizontal = 8.dp),
                 contentAlignment = Alignment.TopCenter,
             ) {
@@ -265,30 +276,33 @@ internal fun AudioEqStrip(holder: StudioStateHolder) {
         }
         com.kinetix3d.ui.theme.StudioCapsuleSlider(
             label = "Low",
-            value = holder.eqLowDbState.value,
+            value = clampEqGainDb(holder.eqLowDbState.value),
             valueRange = -12f..12f,
-            formattedValue = "${holder.eqLowDbState.value.toInt()} dB",
+            formattedValue = formatEqGainDb(holder.eqLowDbState.value),
             onValueChange = { holder.eqLowDbState.value = clampEqGainDb(it) },
             onValueChangeFinished = {},
             defaultValue = 0f,
+            modifier = Modifier.testTag("audio_eq_slider_low"),
         )
         com.kinetix3d.ui.theme.StudioCapsuleSlider(
             label = "Mid",
-            value = holder.eqMidDbState.value,
+            value = clampEqGainDb(holder.eqMidDbState.value),
             valueRange = -12f..12f,
-            formattedValue = "${holder.eqMidDbState.value.toInt()} dB",
+            formattedValue = formatEqGainDb(holder.eqMidDbState.value),
             onValueChange = { holder.eqMidDbState.value = clampEqGainDb(it) },
             onValueChangeFinished = {},
             defaultValue = 0f,
+            modifier = Modifier.testTag("audio_eq_slider_mid"),
         )
         com.kinetix3d.ui.theme.StudioCapsuleSlider(
             label = "High",
-            value = holder.eqHighDbState.value,
+            value = clampEqGainDb(holder.eqHighDbState.value),
             valueRange = -12f..12f,
-            formattedValue = "${holder.eqHighDbState.value.toInt()} dB",
+            formattedValue = formatEqGainDb(holder.eqHighDbState.value),
             onValueChange = { holder.eqHighDbState.value = clampEqGainDb(it) },
             onValueChangeFinished = {},
             defaultValue = 0f,
+            modifier = Modifier.testTag("audio_eq_slider_high"),
         )
     }
 }
