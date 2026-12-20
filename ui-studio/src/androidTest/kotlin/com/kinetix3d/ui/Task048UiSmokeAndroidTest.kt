@@ -97,11 +97,15 @@ class Task048UiSmokeAndroidTest {
                 Stage3DInspectorPanel(onStateCommit = { commits += it })
             }
         }
+
         // Deterministic click: run the node's OnClick action on the UI thread and wait for it.
         fun clickTag(tag: String) {
             rule.waitForIdle()
             val action =
-                rule.onAllNodesWithTag(tag).fetchSemanticsNodes().single()
+                rule
+                    .onAllNodesWithTag(tag)
+                    .fetchSemanticsNodes()
+                    .single()
                     .config[SemanticsActions.OnClick]
             rule.runOnUiThread { action.action?.invoke() }
             rule.waitForIdle()
