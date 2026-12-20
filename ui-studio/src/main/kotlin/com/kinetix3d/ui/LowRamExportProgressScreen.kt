@@ -15,6 +15,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
@@ -43,7 +45,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,6 +99,8 @@ fun LowRamExportProgressScreen(
     val colors = LocalKinetixColors.current
     val heightDp = LocalConfiguration.current.screenHeightDp
     val outerPadding = if (heightDp < 480) 12.dp else 24.dp
+    val cardPadding = if (heightDp < 480) 14.dp else 20.dp
+    val cardSpacing = if (heightDp < 480) 10.dp else 14.dp
     var showCancelConfirm by rememberSaveable { mutableStateOf(false) }
     // The screen root observes only a distinct boolean, so it never recomposes on progress ticks;
     // the leaf composables below keep collecting the full exportStateFlow.
@@ -124,9 +134,9 @@ fun LowRamExportProgressScreen(
                     .fillMaxWidth()
                     .background(colors.surfaceChrome, RoundedCornerShape(StudioShapeTokens.radiusMd))
                     .testTag("low_ram_export_card")
-                    .padding(20.dp)
+                    .padding(cardPadding)
                     .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(cardSpacing),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -186,6 +196,7 @@ private fun LowRamExportBackGuard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LowRamCancelConfirmBanner(
     onKeepExporting: () -> Unit,
@@ -207,15 +218,22 @@ private fun LowRamCancelConfirmBanner(
             color = colors.inkPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LowRamActionButton("Keep exporting", Modifier.weight(1f)) { onKeepExporting() }
-            LowRamActionButton("Cancel export", Modifier.weight(1f), accent = true) { onConfirmCancel() }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            LowRamActionButton("Keep exporting", Modifier.widthIn(min = 88.dp)) { onKeepExporting() }
+            LowRamActionButton("Cancel export", Modifier.widthIn(min = 88.dp), accent = true) { onConfirmCancel() }
         }
     }
 }
 
 /** Persistent completion card: Success (Open/Share/Done) or Failure (Retry/Done). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LowRamCompletionLeaf(
     exportStateFlow: StateFlow<ExportState>,
@@ -237,11 +255,17 @@ private fun LowRamCompletionLeaf(
                     color = colors.inkPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LowRamActionButton("Open", Modifier.weight(1f)) { onOpen(current.uri) }
-                    LowRamActionButton("Share", Modifier.weight(1f)) { onShare(current.uri) }
-                    LowRamActionButton("Done", Modifier.weight(1f), accent = true) { onDone() }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LowRamActionButton("Open", Modifier.widthIn(min = 88.dp)) { onOpen(current.uri) }
+                    LowRamActionButton("Share", Modifier.widthIn(min = 88.dp)) { onShare(current.uri) }
+                    LowRamActionButton("Done", Modifier.widthIn(min = 88.dp), accent = true) { onDone() }
                 }
             }
         }
@@ -258,9 +282,14 @@ private fun LowRamCompletionLeaf(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LowRamActionButton("Retry", Modifier.weight(1f), accent = true) { onRetry() }
-                    LowRamActionButton("Done", Modifier.weight(1f)) { onDone() }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LowRamActionButton("Retry", Modifier.widthIn(min = 88.dp), accent = true) { onRetry() }
+                    LowRamActionButton("Done", Modifier.widthIn(min = 88.dp)) { onDone() }
                 }
             }
         }
@@ -359,7 +388,10 @@ private fun LowRamProgressReadout(
             Modifier
                 .fillMaxWidth()
                 .height(6.dp)
-                .background(colors.dividerHairline, RoundedCornerShape(StudioShapeTokens.radiusSm)),
+                .semantics {
+                    contentDescription = "Export progress"
+                    progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
+                }.background(colors.dividerHairline, RoundedCornerShape(StudioShapeTokens.radiusSm)),
         ) {
             Box(
                 Modifier
@@ -377,7 +409,11 @@ private fun LowRamProgressReadout(
                 text = statusLabel(state, isThermalPaused),
                 color = if (state is ExportState.Failure) colors.semanticDanger else colors.inkSecondary,
                 fontSize = 11.sp,
-                modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
+                modifier =
+                    Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = 8.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -430,6 +466,7 @@ private fun CancelExportButton(
     val colors = LocalKinetixColors.current
     val state by exportStateFlow.collectAsState()
     val enabled = state is ExportState.Running || state is ExportState.Idle
+    if (!enabled) return
     Box(
         modifier =
             Modifier
