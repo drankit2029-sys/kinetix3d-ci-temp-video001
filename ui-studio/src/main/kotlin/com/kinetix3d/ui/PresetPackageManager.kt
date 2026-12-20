@@ -17,6 +17,7 @@ package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -30,10 +31,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +45,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.model.BuiltInTransitions
@@ -50,9 +58,11 @@ import com.kinetix3d.model.PresetKind
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
+import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import kotlinx.coroutines.delay
 
 // ----------------------------------------------------------------------
 // Pure helpers (pure-JVM testable)
@@ -171,15 +181,34 @@ fun PresetPackageManager(
     var importError by remember { mutableStateOf<String?>(null) }
     var imported by remember { mutableStateOf<List<PresetBundle>>(emptyList()) }
     var lastProcessedImport by remember { mutableStateOf<ByteArray?>(null) }
+    var selectedKindIndex by rememberSaveable { mutableIntStateOf(0) }
+    var appliedFeedback by remember { mutableStateOf<String?>(null) }
+    var appliedNonce by remember { mutableIntStateOf(0) }
+    var duplicateNotice by remember { mutableStateOf<String?>(null) }
+    var duplicateNonce by remember { mutableIntStateOf(0) }
+    AutoClearFeedback(appliedFeedback, appliedNonce) { appliedFeedback = null }
+    AutoClearFeedback(duplicateNotice, duplicateNonce) { duplicateNotice = null }
+    DisposableEffect(Unit) {
+        onDispose {
+            appliedFeedback = null
+            duplicateNotice = null
+        }
+    }
 
-    // decode host-supplied import bytes; surface inline Obsidian error banner on failure
     LaunchedEffect(pendingImportBytes) {
         val bytes = pendingImportBytes ?: return@LaunchedEffect
         if (bytes === lastProcessedImport) return@LaunchedEffect
         lastProcessedImport = bytes
         when (val result = decodePresetBundle(bytes)) {
             is PresetImportResult.Success -> {
-                imported = imported + result.bundle
+                val bundle = result.bundle
+                val isDuplicate = imported.any { it == bundle } || userPresets.any { it == bundle }
+                if (isDuplicate) {
+                    duplicateNotice = "Preset ${bundle.name} already imported"
+                    duplicateNonce++
+                } else {
+                    imported = imported + bundle
+                }
                 importError = null
             }
 
@@ -202,11 +231,7 @@ fun PresetPackageManager(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                title,
-                color = LocalKinetixColors.current.inkPrimary,
-                style = MaterialTheme.typography.titleMedium,
-            )
+            Text(title, color = LocalKinetixColors.current.inkPrimary, style = MaterialTheme.typography.titleMedium)
             ObsidianIconButton(
                 icon = PresetImportIcon,
                 contentDescription = "Import preset",
@@ -219,29 +244,42 @@ fun PresetPackageManager(
             )
         }
 
-        // inline Obsidian error banner
+        ObsidianSegmentedBar(
+            items = listOf("All", "Rack", "Node Graph", "Transition"),
+            selectedIndex = selectedKindIndex,
+            onSelect = { selectedKindIndex = it },
+            modifier = Modifier.fillMaxWidth(),
+            minTouchTarget = 48.dp,
+        )
+
         importError?.let { message -> ObsidianErrorBanner(message = message, onDismiss = { importError = null }) }
+        appliedFeedback?.let { LiveRegionText("Applied $it", LocalKinetixColors.current.accentPrimary) }
+        duplicateNotice?.let { LiveRegionText(it, LocalKinetixColors.current.semanticWarn) }
 
-        if (builtInPresets.isEmpty() && userPresets.isEmpty() && imported.isEmpty()) {
-            Text(
-                text = "No presets yet. Import a .kpreset file to get started.",
-                color = LocalKinetixColors.current.inkMuted,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(vertical = 12.dp),
-            )
-        }
-        if (builtInPresets.isNotEmpty()) {
-            PresetSectionHeader("Built-in")
-            builtInPresets.forEach { preset ->
-                PresetRow(preset = preset, onApplyPreset = onApplyPreset, onExportPresetBytes = onExportPresetBytes)
-            }
+        val selectedKind = PresetKind.entries.getOrNull(selectedKindIndex - 1)
+        val allUserPresets = userPresets + imported
+        val filteredBuiltIns = builtInPresets.filter { selectedKind == null || it.kind == selectedKind }
+        val filteredUserPresets = allUserPresets.filter { selectedKind == null || it.kind == selectedKind }
+        val hasAnyPresets = builtInPresets.isNotEmpty() || allUserPresets.isNotEmpty()
+        val applyPreset: (PresetBundle) -> Unit = { preset ->
+            onApplyPreset(preset)
+            appliedFeedback = preset.name
+            appliedNonce++
         }
 
-        if (userPresets.isNotEmpty() || imported.isNotEmpty()) {
-            PresetSectionHeader("My Presets")
-            (userPresets + imported).forEach { preset ->
-                PresetRow(preset = preset, onApplyPreset = onApplyPreset, onExportPresetBytes = onExportPresetBytes)
+        val emptyMessage =
+            when {
+                !hasAnyPresets -> "No presets yet. Import a .kpreset file to get started."
+                filteredBuiltIns.isEmpty() && filteredUserPresets.isEmpty() -> "No presets match this filter."
+                else -> null
             }
+        emptyMessage?.let {
+            Text(it, color = LocalKinetixColors.current.inkMuted, style = MaterialTheme.typography.bodySmall)
+        }
+        listOf("Built-in" to filteredBuiltIns, "My Presets" to filteredUserPresets).forEach { (label, presets) ->
+            if (presets.isEmpty()) return@forEach
+            PresetSectionHeader(label)
+            presets.forEach { PresetRow(it, applyPreset, onExportPresetBytes) }
         }
     }
 }
@@ -252,7 +290,6 @@ private fun PresetSectionHeader(label: String) {
         text = label,
         color = LocalKinetixColors.current.inkSecondary,
         style = MaterialTheme.typography.labelMedium,
-        modifier = Modifier.padding(top = 4.dp),
     )
 }
 
@@ -263,43 +300,95 @@ private fun PresetRow(
     onExportPresetBytes: (PresetBundle, ByteArray) -> Unit,
 ) {
     StudioCard(modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = preset.name,
-                    color = LocalKinetixColors.current.inkPrimary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${preset.graph.nodes.size} node(s)",
-                    color = LocalKinetixColors.current.inkMuted,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val stacked = maxWidth < 400.dp || LocalDensity.current.fontScale >= 1.5f
+            val rowModifier = Modifier.fillMaxWidth()
+            val rowAlignment = Alignment.CenterVertically
+            val rowArrangement = Arrangement.spacedBy(8.dp)
+            if (stacked) {
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = rowModifier,
+                        verticalAlignment = rowAlignment,
+                        horizontalArrangement = rowArrangement,
+                    ) {
+                        PresetName(preset, Modifier.weight(1f), maxLines = 2)
+                        ObsidianPillBadge(text = presetKindLabel(preset.kind))
+                    }
+                    Row(
+                        modifier = rowModifier,
+                        verticalAlignment = rowAlignment,
+                        horizontalArrangement = rowArrangement,
+                    ) {
+                        PresetNodeCount(preset, Modifier.weight(1f))
+                        PresetRowButtons(preset, onApplyPreset, onExportPresetBytes)
+                    }
+                }
+            } else {
+                Row(modifier = rowModifier, verticalAlignment = rowAlignment, horizontalArrangement = rowArrangement) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        PresetName(preset, Modifier, maxLines = 1)
+                        PresetNodeCount(preset, Modifier)
+                    }
+                    ObsidianPillBadge(text = presetKindLabel(preset.kind))
+                    PresetRowButtons(preset, onApplyPreset, onExportPresetBytes)
+                }
             }
-            ObsidianPillBadge(text = presetKindLabel(preset.kind))
-            ObsidianIconButton(
-                icon = StudioIcons.Check,
-                contentDescription = "Apply preset ${preset.name}",
-                onClick = { onApplyPreset(preset) },
-                minTouchTarget = 48.dp,
-                tint = LocalKinetixColors.current.accentPrimary,
-            )
-            ObsidianIconButton(
-                icon = StudioIcons.ExportShare,
-                contentDescription = "Export preset ${preset.name}",
-                onClick = { onExportPresetBytes(preset, encodePresetBundle(preset)) },
-                minTouchTarget = 48.dp,
-                tint = LocalKinetixColors.current.inkPrimary,
-            )
         }
     }
+}
+
+@Composable
+private fun PresetName(
+    preset: PresetBundle,
+    modifier: Modifier,
+    maxLines: Int,
+) {
+    Text(
+        preset.name,
+        color = LocalKinetixColors.current.inkPrimary,
+        style = MaterialTheme.typography.bodyMedium,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun PresetNodeCount(
+    preset: PresetBundle,
+    modifier: Modifier,
+) {
+    Text(
+        "${preset.graph.nodes.size} node(s)",
+        color = LocalKinetixColors.current.inkMuted,
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun PresetRowButtons(
+    preset: PresetBundle,
+    onApplyPreset: (PresetBundle) -> Unit,
+    onExportPresetBytes: (PresetBundle, ByteArray) -> Unit,
+) {
+    ObsidianIconButton(
+        icon = StudioIcons.Check,
+        contentDescription = "Apply preset ${preset.name}",
+        onClick = { onApplyPreset(preset) },
+        minTouchTarget = 48.dp,
+        tint = LocalKinetixColors.current.accentPrimary,
+    )
+    ObsidianIconButton(
+        icon = StudioIcons.ExportShare,
+        contentDescription = "Export preset ${preset.name}",
+        onClick = { onExportPresetBytes(preset, encodePresetBundle(preset)) },
+        minTouchTarget = 48.dp,
+        tint = LocalKinetixColors.current.inkPrimary,
+    )
 }
 
 /** Clean inline Obsidian error banner. */
@@ -377,4 +466,35 @@ val PresetImportIcon: ImageVector by lazy {
                 close()
             }
         }.build()
+}
+
+@Composable
+private fun AutoClearFeedback(
+    feedback: String?,
+    nonce: Int,
+    clear: () -> Unit,
+) {
+    LaunchedEffect(feedback, nonce) {
+        if (feedback != null) {
+            delay(2_000L)
+            clear()
+        }
+    }
+}
+
+@Composable
+private fun LiveRegionText(
+    text: String,
+    color: Color,
+) {
+    Text(
+        text,
+        color = color,
+        style = MaterialTheme.typography.labelMedium,
+        modifier =
+            Modifier.semantics {
+                liveRegion =
+                    LiveRegionMode.Polite
+            },
+    )
 }

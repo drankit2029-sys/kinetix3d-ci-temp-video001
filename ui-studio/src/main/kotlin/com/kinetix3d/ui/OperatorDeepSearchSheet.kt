@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -31,11 +33,14 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -53,11 +58,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,6 +73,7 @@ import com.kinetix3d.model.OperatorCategory
 import com.kinetix3d.model.OperatorSearchHit
 import com.kinetix3d.model.OperatorSearchIndex
 import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioBottomSheet
@@ -137,6 +146,8 @@ fun OperatorDeepSearchSheet(
     var query by rememberSaveable { mutableStateOf("") }
     var fieldFocused by remember { mutableStateOf(false) }
     var categoryFilter by rememberSaveable { mutableStateOf<OperatorCategory?>(null) }
+    // TASK-049 §4.1: reopening after dismiss starts clean; an initial visible = true mount keeps state.
+    var prevVisible by remember { mutableStateOf(visible) }
 
     fun emitActive() {
         activeChangeState.value(visible || fieldFocused)
@@ -144,6 +155,11 @@ fun OperatorDeepSearchSheet(
 
     // true while sheet active
     LaunchedEffect(visible) {
+        if (visible && !prevVisible) {
+            query = ""
+            categoryFilter = null
+        }
+        prevVisible = visible
         activeChangeState.value(visible || fieldFocused)
     }
     // false on dispose
@@ -152,6 +168,8 @@ fun OperatorDeepSearchSheet(
     }
 
     fun dismiss() {
+        query = ""
+        categoryFilter = null
         activeChangeState.value(false)
         onDismiss()
     }
@@ -187,19 +205,32 @@ fun OperatorDeepSearchSheet(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            Box(modifier = Modifier.fillMaxWidth()) {
+                            Box(modifier = Modifier.weight(1f)) {
                                 if (query.isEmpty()) {
                                     Text(
                                         "Search operators…",
                                         color = LocalKinetixColors.current.inkMuted,
                                         fontSize = 13.sp,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 BasicTextField(
                                     value = query,
                                     onValueChange = { query = it },
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions =
+                                        KeyboardActions(
+                                            onSearch = {
+                                                results.firstOrNull()?.let {
+                                                    onInsertOperator(
+                                                        it.schema.id,
+                                                        it.matchedModeId,
+                                                    )
+                                                }
+                                            },
+                                        ),
                                     textStyle =
                                         TextStyle(
                                             color = LocalKinetixColors.current.inkPrimary,
@@ -216,6 +247,14 @@ fun OperatorDeepSearchSheet(
                                             },
                                 )
                             }
+                            if (query.isNotEmpty()) {
+                                ObsidianIconButton(
+                                    icon = StudioIcons.Close,
+                                    contentDescription = "Clear operator search",
+                                    minTouchTarget = 48.dp,
+                                    onClick = { query = "" },
+                                )
+                            }
                         }
                     }
 
@@ -226,6 +265,15 @@ fun OperatorDeepSearchSheet(
                         onSelect = { index -> categoryFilter = filters[index].category },
                         modifier = Modifier.fillMaxWidth(),
                         minTouchTarget = 48.dp,
+                    )
+                    // TASK-049 §4.1: TalkBack announces filtered result counts.
+                    Text(
+                        text = if (results.size == 1) "1 operator" else "${results.size} operators",
+                        color = LocalKinetixColors.current.inkSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             }
@@ -322,6 +370,7 @@ fun OperatorDeepSearchSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OperatorResultRow(
     hit: OperatorSearchHit,
@@ -336,12 +385,15 @@ private fun OperatorResultRow(
                 .semantics(mergeDescendants = true) {}
                 .clickable(role = Role.Button, onClickLabel = "Insert ${hit.schema.displayName}", onClick = onInsert),
     ) {
-        Row(
+        // TASK-049 §4.1: FlowRow lets the mode badge wrap under the title at narrow widths
+        // and large font scales instead of crushing displayName.
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.widthIn(min = 120.dp)) {
                 Text(
                     text = hit.schema.displayName,
                     color = LocalKinetixColors.current.inkPrimary,
