@@ -121,7 +121,10 @@ class Task051SilenceDeadAirDetectorTest {
     @Test
     fun `short transient click is suppressed`() {
         val plan = detect(silence(500), tone(10, -12f), silence(500))
-        assertTrue("kept ${plan.keptRangesUs}", plan.keptRangesUs.isEmpty())
+        assertTrue(
+            plan.keptRangesUs.isEmpty(),
+            "kept ${plan.keptRangesUs}",
+        )
     }
 
     @Test
@@ -137,7 +140,10 @@ class Task051SilenceDeadAirDetectorTest {
             )
         assertEquals(1, plan.keptRangesUs.size)
         val range = plan.keptRangesUs[0]
-        assertTrue("start ${range.startUs}", abs(range.startUs - 210_000L) <= 7_000L)
+        assertTrue(
+            abs(range.startUs - 210_000L) <= 7_000L,
+            "start ${range.startUs}",
+        )
         assertEquals(plan.totalDurationUs, range.endUs)
     }
 
@@ -147,8 +153,14 @@ class Task051SilenceDeadAirDetectorTest {
         val range = plan.keptRangesUs.single()
         val expectedStart = 500_000L - 90_000L
         val expectedEnd = 700_000L + 140_000L
-        assertTrue("start ${range.startUs}", abs(range.startUs - expectedStart) <= 6_000L)
-        assertTrue("end ${range.endUs}", abs(range.endUs - expectedEnd) <= 6_000L)
+        assertTrue(
+            abs(range.startUs - expectedStart) <= 6_000L,
+            "start ${range.startUs}",
+        )
+        assertTrue(
+            abs(range.endUs - expectedEnd) <= 6_000L,
+            "end ${range.endUs}",
+        )
     }
 
     @Test
@@ -165,8 +177,8 @@ class Task051SilenceDeadAirDetectorTest {
         val breaths = plan.segments.filter { it.kind == AudioSegmentKind.BREATH }
         assertEquals(1, breaths.size)
         assertTrue(
-            "breath duration ${breaths[0].endUs - breaths[0].startUs}",
             breaths[0].endUs - breaths[0].startUs in 200_000L..300_000L,
+            "breath duration ${breaths[0].endUs - breaths[0].startUs}",
         )
         val silences = plan.segments.filter { it.kind == AudioSegmentKind.SILENCE }
         assertTrue(silences.isNotEmpty())
@@ -196,16 +208,25 @@ class Task051SilenceDeadAirDetectorTest {
     @Test
     fun `adaptive noise floor tracks down fast and up slowly`() {
         val down = detect(constant(2_000, 1e-3f), constant(2_000, 1e-4f))
-        assertTrue("down floor ${down.estimatedNoiseFloorDbfs}", down.estimatedNoiseFloorDbfs <= -78f)
+        assertTrue(
+            down.estimatedNoiseFloorDbfs <= -78f,
+            "down floor ${down.estimatedNoiseFloorDbfs}",
+        )
         val up = detect(constant(2_000, 1e-4f), constant(2_000, 1e-3f))
-        assertTrue("up floor ${up.estimatedNoiseFloorDbfs}", up.estimatedNoiseFloorDbfs in -77f..-69f)
+        assertTrue(
+            up.estimatedNoiseFloorDbfs in -77f..-69f,
+            "up floor ${up.estimatedNoiseFloorDbfs}",
+        )
         assertTrue(down.estimatedNoiseFloorDbfs in -90f..-45f)
     }
 
     @Test
     fun `static thresholds used when adaptive floor is disabled`() {
         val plan = detect(alternating(600, -38f), config = SilenceDetectorConfig(adaptiveNoiseFloor = false))
-        assertTrue("kept ${plan.keptRangesUs}", plan.keptRangesUs.isEmpty())
+        assertTrue(
+            plan.keptRangesUs.isEmpty(),
+            "kept ${plan.keptRangesUs}",
+        )
     }
 
     @Test
@@ -402,7 +423,10 @@ class Task051SilenceDeadAirDetectorTest {
         } catch (e: CancellationException) {
             thrown = true
         }
-        assertTrue("expected CancellationException", thrown)
+        assertTrue(
+            thrown,
+            "expected CancellationException",
+        )
     }
 
     @Test
@@ -421,7 +445,10 @@ class Task051SilenceDeadAirDetectorTest {
                 config = SilenceDetectorConfig(minSpeechDurationMs = 0),
             )
         val speech = plan.segments.filter { it.kind == AudioSegmentKind.SPEECH }
-        assertTrue("segments ${plan.segments}", speech.isNotEmpty())
+        assertTrue(
+            speech.isNotEmpty(),
+            "segments ${plan.segments}",
+        )
         assertEquals(plan.totalDurationUs, plan.keptDurationUs)
     }
 }
