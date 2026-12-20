@@ -225,10 +225,12 @@ fun PrecisionValuePill(
         val compactLandscape = LocalConfiguration.current.screenHeightDp < 480
         val canCommit = isCommittableNumericDraft(draft)
         val errorText =
-            when {
-                canCommit -> null
-                draft.isEmpty() || draft == "-" || draft == "." || draft == "-." -> "Enter a number"
-                else -> "Enter a finite number"
+            if (canCommit) {
+                null
+            } else if (draft.isEmpty() || draft == "-" || draft == "." || draft == "-.") {
+                "Enter a number"
+            } else {
+                "Enter a finite number"
             }
         val commitDraft = {
             if (canCommit) {
@@ -424,11 +426,12 @@ private fun NumericKeypad(
         keys.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 row.forEach { key ->
+                    val keyTag = if (key == ".") "dot" else if (key == "-") "neg" else key
                     KeypadButton(
                         label = key,
                         modifier = Modifier.weight(1f),
                         textStyle = textStyle,
-                        testTag = "precision_key_${when (key) { "." -> "dot"; "-" -> "neg"; else -> key }}",
+                        testTag = "precision_key_$keyTag",
                         onClickLabel = if (key == "-") "Toggle sign" else "Enter $key",
                         onClick = {
                             when (key) {

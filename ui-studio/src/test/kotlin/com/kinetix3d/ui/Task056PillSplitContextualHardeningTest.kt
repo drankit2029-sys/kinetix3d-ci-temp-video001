@@ -92,7 +92,11 @@ class Task056PillSplitContextualHardeningTest {
         }
 
     private fun editableText(): String =
-        rule.onNodeWithTag("precision_dialog_input").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        rule
+            .onNodeWithTag("precision_dialog_input")
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.EditableText]
+            .text
 
     private fun setPill(
         valueText: String = "0.500",
@@ -321,7 +325,9 @@ class Task056PillSplitContextualHardeningTest {
                 useUnmergedTree = true,
             )
             .assert(singleLineNoEllipsis())
-        rule.onNodeWithTag("bsp_split_mode_overlay").performTouchInput { up() }
+        rule
+            .onNodeWithTag("bsp_split_mode_overlay")
+            .performTouchInput { up() }
     }
 
     @Test

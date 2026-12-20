@@ -93,14 +93,7 @@ object EasingCurveCodec {
         return when (easing) {
             is Easing.Linear -> "linear"
             is Easing.Hold -> "step-end"
-            is Easing.CubicBezier -> {
-                val x1 = unitOrZero(easing.x1)
-                val y1 = finiteOr(easing.y1, 0f)
-                val x2 = unitOrZero(easing.x2)
-                val y2 = finiteOr(easing.y2, 0f)
-                val args = listOf(x1, y1, x2, y2)
-                "cubic-bezier(${args.joinToString(", ") { formatNumber(it, p) }})"
-            }
+            is Easing.CubicBezier -> bezierCss(easing, p)
             is Easing.Spring -> "spring(${springNumber(easing.stiffness, p)}, ${springNumber(easing.damping, p)})"
         }
     }
@@ -126,13 +119,7 @@ object EasingCurveCodec {
         when (easing) {
             is Easing.Linear -> LottieTangent(0f, 0f) to LottieTangent(1f, 1f)
             is Easing.Hold -> LottieTangent(0f, 0f) to LottieTangent(0f, 0f)
-            is Easing.CubicBezier -> {
-                val x1 = unitOrZero(easing.x1)
-                val y1 = normalizeZero(finiteOr(easing.y1, 0f))
-                val x2 = unitOrZero(easing.x2)
-                val y2 = normalizeZero(finiteOr(easing.y2, 0f))
-                LottieTangent(x1, y1) to LottieTangent(x2, y2)
-            }
+            is Easing.CubicBezier -> bezierTangents(easing)
             is Easing.Spring -> LottieTangent(0.25f, 0.1f) to LottieTangent(0.25f, 1f)
         }
 
@@ -262,6 +249,26 @@ object EasingCurveCodec {
         return t.toFloatOrNull()
     }
 
+    private fun bezierCss(
+        easing: Easing.CubicBezier,
+        p: Int,
+    ): String {
+        val x1 = unitOrZero(easing.x1)
+        val y1 = finiteOr(easing.y1, 0f)
+        val x2 = unitOrZero(easing.x2)
+        val y2 = finiteOr(easing.y2, 0f)
+        val args = listOf(x1, y1, x2, y2)
+        return "cubic-bezier(${args.joinToString(", ") { formatNumber(it, p) }})"
+    }
+
+    private fun bezierTangents(easing: Easing.CubicBezier): Pair<LottieTangent, LottieTangent> {
+        val x1 = unitOrZero(easing.x1)
+        val y1 = normalizeZero(finiteOr(easing.y1, 0f))
+        val x2 = unitOrZero(easing.x2)
+        val y2 = normalizeZero(finiteOr(easing.y2, 0f))
+        return LottieTangent(x1, y1) to LottieTangent(x2, y2)
+    }
+
     private fun unitOrZero(v: Float): Float = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
 
     private fun finiteOr(
@@ -300,8 +307,7 @@ object EasingCurveCodec {
         line: Int,
         message: String,
         prior: List<EasingCurveDiagnostic> = emptyList(),
-    ): KeyframeCurveParseResult =
-        KeyframeCurveParseResult(null, prior + EasingCurveDiagnostic(code, line, message))
+    ): KeyframeCurveParseResult = KeyframeCurveParseResult(null, prior + EasingCurveDiagnostic(code, line, message))
 }
 
 private fun exceedsUtf8ByteLimit(

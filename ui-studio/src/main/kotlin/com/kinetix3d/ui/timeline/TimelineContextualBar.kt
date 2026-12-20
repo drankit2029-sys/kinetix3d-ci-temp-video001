@@ -55,6 +55,7 @@ import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.LocalLargeTouchTargets
 import com.kinetix3d.ui.theme.StudioIcons
 import java.math.BigInteger
+
 private const val TRIM_STEP_US = 500_000L
 /** Overflow-safe split predicate: exact across the whole Long range with zero allocations. */
 internal fun canSplitClipAt(
@@ -69,15 +70,16 @@ internal fun canSplitClipAt(
     val beforeEnd = clipEndUs >= Long.MIN_VALUE + minDur && playheadUs < clipEndUs - minDur
     return afterStart && beforeEnd
 }
+
 /** Strict minimum duration: an exact-minimum clip cannot be trimmed further. */
 internal fun safeHasMinDuration(
     startUs: Long,
     endUs: Long,
     minDur: Long,
 ): Boolean {
-    val d = minDur.coerceAtLeast(0L)
-    return endUs > startUs && (endUs.toBigInteger() - startUs.toBigInteger()) > d.toBigInteger()
+    return endUs > startUs && (endUs.toBigInteger() - startUs.toBigInteger()) > minDur.coerceAtLeast(0L).toBigInteger()
 }
+
 /** Trim-in target clamped inside [startUs, endUs] using BigInteger arithmetic. */
 internal fun safeTrimInTarget(
     startUs: Long,
@@ -86,10 +88,8 @@ internal fun safeTrimInTarget(
     stepUs: Long,
 ): Long {
     if (endUs <= startUs) return startUs
-    val d = minDur.coerceAtLeast(0L)
-    val step = stepUs.coerceAtLeast(0L)
-    val proposed = startUs.toBigInteger() + step.toBigInteger()
-    val limit = endUs.toBigInteger() - d.toBigInteger()
+    val proposed = startUs.toBigInteger() + stepUs.coerceAtLeast(0L).toBigInteger()
+    val limit = endUs.toBigInteger() - minDur.coerceAtLeast(0L).toBigInteger()
     return maxOf(startUs.toBigInteger(), minOf(endUs.toBigInteger(), proposed.min(limit))).toLong()
 }
 
@@ -101,13 +101,10 @@ internal fun safeTrimOutTarget(
     stepUs: Long,
 ): Long {
     if (endUs <= startUs) return endUs
-    val d = minDur.coerceAtLeast(0L)
-    val step = stepUs.coerceAtLeast(0L)
-    val proposed = endUs.toBigInteger() - step.toBigInteger()
-    val limit = startUs.toBigInteger() + d.toBigInteger()
+    val proposed = endUs.toBigInteger() - stepUs.coerceAtLeast(0L).toBigInteger()
+    val limit = startUs.toBigInteger() + minDur.coerceAtLeast(0L).toBigInteger()
     return maxOf(startUs.toBigInteger(), minOf(endUs.toBigInteger(), proposed.max(limit))).toLong()
 }
-
 
 /**
  * Bottom-pinned contextual clip bar. [playheadUsProvider] is only evaluated
@@ -397,8 +394,7 @@ private fun ContextMoreMenu(
             ContextMenuRow(pasteLabel, StudioIcons.Paste, enabled = !locked) { commit(paste) }
         }
         if (onTrimCommit != null && clipId.isNotEmpty()) {
-            val hasMin = safeHasMinDuration(clipStartUs, clipEndUs, minClipDurationUs)
-            val canTrim = !locked && hasMin
+            val canTrim = !locked && safeHasMinDuration(clipStartUs, clipEndUs, minClipDurationUs)
             val inTarget = safeTrimInTarget(clipStartUs, clipEndUs, minClipDurationUs, TRIM_STEP_US)
             val outTarget = safeTrimOutTarget(clipStartUs, clipEndUs, minClipDurationUs, TRIM_STEP_US)
             ContextMenuRow("Trim In", StudioIcons.TrimIn, enabled = canTrim, testTag = "contextual_menu_trim_in") {
