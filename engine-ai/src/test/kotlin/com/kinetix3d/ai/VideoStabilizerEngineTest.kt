@@ -59,18 +59,37 @@ class VideoStabilizerEngineTest {
         val result = VideoStabilizerEngine().stabilize(shakySequence())
         assertEquals(12, result.samples.size)
         assertTrue("autoCropScale ${result.autoCropScale}", result.autoCropScale in 1.0f..1.5f)
-        val raw = rms(result.samples.map { it.dx })
-        val corrected = rms(result.samples.map { it.dx + it.correctionDx })
+        fun jitter(values: List<Float>): Double {
+            // High-pass: remove the intentional pan trend with a 5-tap moving average.
+            val window = 5
+            val trend =
+                values.indices.map { i ->
+                    values.subList(maxOf(0, i - window / 2), minOf(values.size, i + window / 2 + 1)).average().toFloat()
+                }
+            return rms(values.indices.map { values[it] - trend[it] })
+        }
+        val raw = jitter(result.samples.map { it.dx })
+        var rawPos = 0.0
+        var lastStabilized = 0.0
+        val stabilizedDeltas =
+            result.samples.map {
+                rawPos += it.dx
+                val stabilized = rawPos + it.correctionDx
+                val delta = stabilized - lastStabilized
+                lastStabilized = stabilized
+                delta.toFloat()
+            }
+        val corrected = jitter(stabilizedDeltas)
         assertTrue("raw rms $raw corrected rms $corrected", raw > 0.0)
         assertTrue("jitter reduction below 70%: raw=$raw corrected=$corrected", corrected <= raw * 0.3)
     }
 
     @Test
     fun `rolling shutter shear is estimated only when enabled`() {
-        val sheared = (0 until 8).map { i -> frameWithShift(i * 0.5, 0.0, shear = 12.0) }
+        val sheared = (0 until 8).map { i -> frameWithShift(i * 0.5, 0.0, shear = 0.05 * i) }
         val corrected = VideoStabilizerEngine().stabilize(sheared).samples
         assertTrue(
-            "expected non-zero skewX estimation",
+            "expected non-zero skewX estimation, got ${corrected.map { it.skewX }}",
             corrected.any { abs(it.skewX) > 0.005f && it.skewX.isFinite() },
         )
         val disabled =

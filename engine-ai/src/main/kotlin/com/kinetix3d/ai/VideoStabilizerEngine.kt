@@ -414,7 +414,7 @@ class VideoStabilizerEngine(
         radius: Int,
     ): DoubleArray {
         if (radius <= 0 || values.isEmpty()) return values.copyOf()
-        val sigma = max(1.0, radius / 2.0)
+        val sigma = max(1.0, radius.toDouble())
         val weights = DoubleArray(radius + 1) { k -> exp(-0.5 * (k / sigma).pow(2)) }
         return DoubleArray(values.size) { i ->
             var sum = 0.0
@@ -435,6 +435,7 @@ class VideoStabilizerEngine(
     private fun solveAutoCropScale(corrections: List<DoubleArray>): Float {
         var required = 1.0
         for (c in corrections) {
+            if (warpedCornersInside(c, 1.0)) continue
             var lo = 1.0
             var hi = MAX_AUTO_CROP.toDouble()
             if (warpedCornersInside(c, hi)) {

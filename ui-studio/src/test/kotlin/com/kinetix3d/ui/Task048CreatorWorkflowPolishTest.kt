@@ -152,7 +152,7 @@ class Task048CreatorWorkflowPolishTest {
         }
         composeRule.onNodeWithTag("export_preset_youtube_1080p60").performScrollTo().performClick()
         composeRule.onNodeWithTag("export_preset_youtube_1080p60").assertIsSelected()
-        composeRule.onNodeWithText("24 fps").performScrollTo().performClick()
+        composeRule.onNodeWithText("720p").performClick()
         composeRule.onNodeWithTag("export_preset_youtube_1080p60").assertIsNotSelected()
     }
 
@@ -184,7 +184,7 @@ class Task048CreatorWorkflowPolishTest {
             }
         }
         composeRule.onNodeWithText("Copy Link").performScrollTo().performClick()
-        composeRule.onNodeWithText("Copied", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Copied", substring = true).performScrollTo().assertIsDisplayed()
         assertEquals("Kinetix3D Studio Preset", clipboard.primaryClip?.description?.label)
 
         clipboard.setPrimaryClip(ClipData.newPlainText("preset", shareUrl))
@@ -214,19 +214,19 @@ class Task048CreatorWorkflowPolishTest {
                 )
             }
         }
-        composeRule.onNodeWithText("CAMERA").performScrollTo().performClick()
-        composeRule.onNodeWithTag("stage3d_lens_preset_50mm").performScrollTo().performClick()
+        composeRule.onNodeWithText("CAMERA").performClick()
+        composeRule.onNodeWithTag("stage3d_lens_preset_50mm").performClick()
         assertEquals(1, commits.size)
         assertEquals(27.0f, commits.last().fovDeg)
 
-        composeRule.onNodeWithText("PBR LIGHT RIG").performScrollTo().performClick()
-        composeRule.onNodeWithTag("stage3d_light_preset_rim_light").performScrollTo().performClick()
+        composeRule.onNodeWithText("PBR LIGHT RIG").performClick()
+        composeRule.onNodeWithTag("stage3d_light_preset_rim_light").performClick()
         assertEquals(2, commits.size)
         assertEquals(1.45f, commits.last().rimLight)
         assertEquals(0.85f, commits.last().keyLight)
 
         composeRule.runOnIdle { locked = true }
-        composeRule.onNodeWithTag("stage3d_lens_preset_24mm").performScrollTo().performClick()
+        composeRule.onNodeWithTag("stage3d_lens_preset_24mm").performClick()
         assertEquals(2, commits.size)
         assertEquals(1, lockedAttempts)
     }
@@ -245,10 +245,7 @@ class Task048CreatorWorkflowPolishTest {
             }
         }
         composeRule.onNodeWithText("Audio engine:", substring = true).assertIsDisplayed()
-        composeRule
-            .onNodeWithText("Android 8.0–17 · 16-bit float color pipeline")
-            .performScrollTo()
-            .assertIsDisplayed()
+        composeRule.onNodeWithText("Android 8.0–17 · 16-bit float color pipeline").assertIsDisplayed()
         composeRule.onAllNodesWithText("rust audio core", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("minSdk 26", substring = true).assertCountEquals(0)
     }
