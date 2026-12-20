@@ -95,10 +95,10 @@ class Task048UiSmokeAndroidTest {
                 Stage3DInspectorPanel(onStateCommit = { commits += it })
             }
         }
-        rule.onNodeWithText("CAMERA").performScrollTo().performClick()
-        rule.onNodeWithTag("stage3d_lens_preset_50mm").performScrollTo().performClick()
-        rule.onNodeWithText("PBR LIGHT RIG").performScrollTo().performClick()
-        rule.onNodeWithTag("stage3d_light_preset_rim_light").performScrollTo().performClick()
+        rule.onNodeWithText("CAMERA").performClick()
+        rule.onNodeWithTag("stage3d_lens_preset_50mm").performClick()
+        rule.onNodeWithText("PBR LIGHT RIG").performClick()
+        rule.onNodeWithTag("stage3d_light_preset_rim_light").performClick()
         assertTrue("expected 2 commits, got ${commits.size}", commits.size == 2)
         assertTrue("expected 50mm FOV 27.0, got ${commits[0].fovDeg}", commits[0].fovDeg == 27.0f)
         assertTrue("expected rim 1.45, got ${commits[1].rimLight}", commits[1].rimLight == 1.45f)
