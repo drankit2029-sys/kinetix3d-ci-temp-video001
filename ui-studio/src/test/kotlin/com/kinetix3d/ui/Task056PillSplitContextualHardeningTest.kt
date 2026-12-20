@@ -323,8 +323,7 @@ class Task056PillSplitContextualHardeningTest {
             .onNode(
                 hasAnyAncestor(hasTestTag("bsp_split_mode_ratio_badge")) and hasText("%", substring = true),
                 useUnmergedTree = true,
-            )
-            .assert(singleLineNoEllipsis())
+            ).assert(singleLineNoEllipsis())
         rule
             .onNodeWithTag("bsp_split_mode_overlay")
             .performTouchInput { up() }
