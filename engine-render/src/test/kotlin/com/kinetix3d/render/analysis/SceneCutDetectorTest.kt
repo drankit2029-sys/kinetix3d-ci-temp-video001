@@ -113,14 +113,20 @@ class SceneCutDetectorTest {
         val cut = result.cuts[0]
         assertEquals(6, cut.frameIndex)
         assertEquals(0f, cut.histogramDistance)
-        assertTrue("block distance ${cut.blockLumaDistance}", cut.blockLumaDistance > 0f)
+        assertTrue(
+            cut.blockLumaDistance > 0f,
+            "block distance ${cut.blockLumaDistance}",
+        )
     }
 
     @Test
     fun `smooth gradual drift stays below the adaptive threshold`() {
         val frames = (0 until 16).map { i -> gradientFrame(16, 16, offset = i * 4) }
         val result = detect(frames)
-        assertTrue("cuts ${result.cuts}", result.cuts.isEmpty())
+        assertTrue(
+            result.cuts.isEmpty(),
+            "cuts ${result.cuts}",
+        )
         assertEquals(1, result.shots.size)
     }
 
@@ -131,7 +137,10 @@ class SceneCutDetectorTest {
                 listOf(lumaFrame(16, 16, 255)) +
                 List(5) { lumaFrame(16, 16, 0) }
         val result = detect(frames, config = SceneCutConfig(suppressFlashFrames = true, flashLookaheadFrames = 2))
-        assertTrue("cuts ${result.cuts}", result.cuts.isEmpty())
+        assertTrue(
+            result.cuts.isEmpty(),
+            "cuts ${result.cuts}",
+        )
     }
 
     @Test
@@ -141,7 +150,10 @@ class SceneCutDetectorTest {
                 List(2) { lumaFrame(16, 16, 255) } +
                 List(5) { lumaFrame(16, 16, 0) }
         val result = detect(frames, config = SceneCutConfig(suppressFlashFrames = true, flashLookaheadFrames = 2))
-        assertTrue("cuts ${result.cuts}", result.cuts.isEmpty())
+        assertTrue(
+            result.cuts.isEmpty(),
+            "cuts ${result.cuts}",
+        )
     }
 
     @Test
@@ -184,10 +196,13 @@ class SceneCutDetectorTest {
                 } + listOf(bright, bright)
         val result = detect(frames, config = SceneCutConfig(minShotDurationUs = 0L))
         val dissolve = result.cuts.firstOrNull { it.cutType == CutType.DISSOLVE_TRANSITION }
-        assertTrue("no dissolve in ${result.cuts}", dissolve != null)
         assertTrue(
-            "start ${dissolve.transitionStartFrame} < end ${dissolve.transitionEndFrame}",
+            dissolve != null,
+            "no dissolve in ${result.cuts}",
+        )
+        assertTrue(
             dissolve.transitionStartFrame < dissolve.transitionEndFrame,
+            "start ${dissolve.transitionStartFrame} < end ${dissolve.transitionEndFrame}",
         )
     }
 
@@ -370,8 +385,8 @@ class SceneCutDetectorTest {
         assertEquals(starts.sorted(), starts)
         nonMonotonic.shots.forEach { shot ->
             assertTrue(
-                "end ${shot.endTimestampUs} >= start ${shot.startTimestampUs}",
                 shot.endTimestampUs >= shot.startTimestampUs,
+                "end ${shot.endTimestampUs} >= start ${shot.startTimestampUs}",
             )
         }
         assertTrue(abs(shortList.frameScores[2]) >= 0f)

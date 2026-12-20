@@ -91,16 +91,22 @@ class Task050SecondarySheetsA11yTest {
         val toggle = composeRule.onNodeWithContentDescription("Mute Dialogue")
         toggle.assertHeightIsAtLeast(48.dp)
         val node = toggle.fetchSemanticsNode()
-        assertEquals("Off", node.config[SemanticsProperties.StateDescription])
-        assertEquals("Toggle Mute Dialogue", node.config[SemanticsActions.OnClick].label)
+        assertEquals(
+            node.config[SemanticsProperties.StateDescription],
+            "Off",
+        )
+        assertEquals(
+            node.config[SemanticsActions.OnClick].label,
+            "Toggle Mute Dialogue",
+        )
         toggle.performClick()
         assertEquals(
-            "On",
             composeRule
                 .onNodeWithContentDescription(
                     "Mute Dialogue",
                 ).fetchSemanticsNode()
                 .config[SemanticsProperties.StateDescription],
+            "On",
         )
     }
 
@@ -142,7 +148,10 @@ class Task050SecondarySheetsA11yTest {
     @Config(sdk = [35], qualifiers = "w840dp-h600dp-420dpi")
     fun `wide screen caps the mixer sheet at 640dp`() {
         composeRule.setContent { Mixer() }
-        assertTrue("Reset left ${leftDp("Reset")}dp should be inset by the 640dp cap", leftDp("Reset") >= 100f)
+        assertTrue(
+            leftDp("Reset") >= 100f,
+            "Reset left ${leftDp("Reset")}dp should be inset by the 640dp cap",
+        )
     }
 
     // ---- 2. LowRamExportProgressScreen --------------------------------------
@@ -263,7 +272,10 @@ class Task050SecondarySheetsA11yTest {
         listOf("Zero Network Permissions", "100% On-Device Processing", "User-Controlled Diagnostics")
             .forEach { title ->
                 val node = composeRule.onNodeWithText(title).fetchSemanticsNode()
-                assertTrue("$title is not a heading", node.config.contains(SemanticsProperties.Heading))
+                assertTrue(
+                    node.config.contains(SemanticsProperties.Heading),
+                    "$title is not a heading",
+                )
             }
     }
 
@@ -305,8 +317,8 @@ class Task050SecondarySheetsA11yTest {
     fun `wide screen caps the privacy sheet at 640dp`() {
         privacy()
         assertTrue(
-            "Share left ${leftDp("Share PII-Redacted Diagnostics")}dp should be inset by the 640dp cap",
             leftDp("Share PII-Redacted Diagnostics") >= 100f,
+            "Share left ${leftDp("Share PII-Redacted Diagnostics")}dp should be inset by the 640dp cap",
         )
     }
 }
