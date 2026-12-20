@@ -35,8 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -360,7 +360,9 @@ private fun TimingCard(
                         }
                         if (targetClipId == null) {
                             holder.postStatusBanner("Select a video clip first")
-                        } else if (holder.timeline.insertFreezeFrame(targetClipId, holder.playheadUsState.longValue) != null) {
+                        } else if (holder.timeline.insertFreezeFrame(targetClipId, holder.playheadUsState.longValue) !=
+                            null
+                        ) {
                             timingFeedback = "Freeze frame inserted"
                             feedbackNonce++
                         }
@@ -405,7 +407,13 @@ private fun TimingCard(
                             }
                             if (pairSel == null) {
                                 holder.postStatusBanner("Place two adjacent video clips to add a transition")
-                            } else if (holder.timeline.applyCutTransition(pairSel.first.clipId, pairSel.second.clipId, preset) != null) {
+                            } else if (holder.timeline.applyCutTransition(
+                                    pairSel.first.clipId,
+                                    pairSel.second.clipId,
+                                    preset,
+                                ) !=
+                                null
+                            ) {
                                 timingFeedback = "Transition: ${preset.name}"
                                 feedbackNonce++
                             }
