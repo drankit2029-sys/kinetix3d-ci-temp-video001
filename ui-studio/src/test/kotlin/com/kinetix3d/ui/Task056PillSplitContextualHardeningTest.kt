@@ -11,12 +11,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
-import androidx.compose.ui.test.assertHeightIsAtMost
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -49,6 +49,10 @@ import com.kinetix3d.ui.workspace.WorkspaceBspController
 import com.kinetix3d.ui.workspace.WorkspaceBspNode
 import com.kinetix3d.ui.workspace.WorkspaceFormFactor
 import com.kinetix3d.ui.workspace.WorkspacePaneType
+import com.kinetix3d.ui.timeline.canSplitClipAt
+import com.kinetix3d.ui.timeline.safeHasMinDuration
+import com.kinetix3d.ui.timeline.safeTrimInTarget
+import com.kinetix3d.ui.timeline.safeTrimOutTarget
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -232,7 +236,9 @@ class Task056PillSplitContextualHardeningTest {
         rule.onNodeWithTag("bsp_merge_absorption_scrim").assertExists()
         val text = rule.onNodeWithText("Release to Merge", useUnmergedTree = true)
         text.assert(singleLine())
-        text.assertHeightIsAtMost(28.dp)
+        val textHeight = text.fetchSemanticsNode().size.height
+        val maxHeight = with(rule.density) { 28.dp.roundToPx() }
+        assertTrue(textHeight <= maxHeight, "text height $textHeight > $maxHeight")
     }
 
     @Test
@@ -310,7 +316,7 @@ class Task056PillSplitContextualHardeningTest {
         }
         val status = rule.onNode(hasContentDescription("Split Mode — Drag any pane"))
         status.assertExists()
-        status.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.CustomActions))
+        status.assert(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
         rule.onNodeWithTag("bsp_split_mode_overlay").performTouchInput {
             down(Offset(width * 0.15f, height * 0.5f))
             moveTo(Offset(width * 0.85f, height * 0.5f))
