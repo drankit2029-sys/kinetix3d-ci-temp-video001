@@ -24,7 +24,10 @@ class Task052SubtitleTrackCodecTest {
     @Test
     fun `detectFormat identifies WEBVTT with and without BOM and title versus SRT`() {
         assertEquals(SubtitleFormat.WEBVTT, SubtitleTrackCodec.detectFormat("WEBVTT"))
-        assertEquals(SubtitleFormat.WEBVTT, SubtitleTrackCodec.detectFormat("\uFEFFWEBVTT Some title\n\n00:01.000 --> 00:02.000\nHi"))
+        assertEquals(
+            SubtitleFormat.WEBVTT,
+            SubtitleTrackCodec.detectFormat("\uFEFFWEBVTT Some title\n\n00:01.000 --> 00:02.000\nHi"),
+        )
         assertEquals(SubtitleFormat.WEBVTT, SubtitleTrackCodec.detectFormat("\n\nWEBVTT\tTabbed title\n"))
         assertEquals(SubtitleFormat.SRT, SubtitleTrackCodec.detectFormat("1\n00:00:01,000 --> 00:00:02,000\nHi"))
         assertEquals(SubtitleFormat.SRT, SubtitleTrackCodec.detectFormat(""))
@@ -52,7 +55,9 @@ class Task052SubtitleTrackCodecTest {
 
     @Test
     fun `parseSrt handles BOM and mixed line endings`() {
-        val raw = "\uFEFF1\r\n00:00:01,000 --> 00:00:02,000\rLine one\r\nLine two\n\n2\r\n00:00:03,000 --> 00:00:04,000\nLast\n"
+        val raw =
+            "\uFEFF1\r\n00:00:01,000 --> 00:00:02,000\rLine one\r\nLine two\n\n" +
+                "2\r\n00:00:03,000 --> 00:00:04,000\nLast\n"
         val result = SubtitleTrackCodec.parseSrt(raw)
         assertEquals(2, result.track.cues.size)
         assertEquals("Line one\nLine two", result.track.cues[0].text)
@@ -114,13 +119,23 @@ class Task052SubtitleTrackCodecTest {
             "1\n00:00:01,000 --> 00:00:02,000\n" +
                 "<i>Hi</i> <b>there</b> <u>under</u> <c.yellow>color</c> <v Speaker>voice</v> <00:01.250>tail\n"
         val result = SubtitleTrackCodec.parseSrt(raw)
-        assertEquals("Hi there under color voice tail", result.track.cues.single().text)
+        assertEquals(
+            "Hi there under color voice tail",
+            result.track.cues
+                .single()
+                .text,
+        )
     }
 
     @Test
     fun `html entities unescape in a single pass after tag stripping`() {
         val raw = "1\n00:00:01,000 --> 00:00:02,000\nA&amp;B &lt;i&gt; &amp;lt; &nbsp;X &quot;Q&quot; &#39;S&#39;\n"
-        val text = SubtitleTrackCodec.parseSrt(raw).track.cues.single().text
+        val text =
+            SubtitleTrackCodec
+                .parseSrt(raw)
+                .track.cues
+                .single()
+                .text
         assertEquals("A&B <i> &lt;  X \"Q\" 'S'", text)
     }
 
@@ -141,8 +156,18 @@ class Task052SubtitleTrackCodecTest {
     @Test
     fun `empty and whitespace only input return empty cues`() {
         listOf("", "   \n\t\n  ").forEach { raw ->
-            assertTrue(SubtitleTrackCodec.parseSrt(raw).track.cues.isEmpty())
-            assertTrue(SubtitleTrackCodec.parseWebVtt(raw).track.cues.isEmpty())
+            assertTrue(
+                SubtitleTrackCodec
+                    .parseSrt(raw)
+                    .track.cues
+                    .isEmpty(),
+            )
+            assertTrue(
+                SubtitleTrackCodec
+                    .parseWebVtt(raw)
+                    .track.cues
+                    .isEmpty(),
+            )
         }
     }
 
@@ -181,7 +206,12 @@ class Task052SubtitleTrackCodecTest {
                 headerTitle = "Demo title",
             )
         val out = SubtitleTrackCodec.toWebVtt(track)
-        assertTrue(out.startsWith("WEBVTT Demo title\n\nintro\n00:00:01.250 --> 00:00:03.000 align:start position:20%\nHello world"), out)
+        assertTrue(
+            out.startsWith(
+                "WEBVTT Demo title\n\nintro\n00:00:01.250 --> 00:00:03.000 align:start position:20%\nHello world",
+            ),
+            out,
+        )
         val roundTrip = SubtitleTrackCodec.parseWebVtt(out)
         assertEquals(track.headerTitle, roundTrip.track.headerTitle)
         assertEquals(track.cues, roundTrip.track.cues)
@@ -189,7 +219,13 @@ class Task052SubtitleTrackCodecTest {
 
     @Test
     fun `validate detects NON_POSITIVE_DURATION`() {
-        val diagnostics = SubtitleTrackCodec.validate(SubtitleTrack(SubtitleFormat.SRT, listOf(cue(1, 1_000_000L, 1_000_000L), cue(2, 3_000_000L, 2_000_000L))))
+        val diagnostics =
+            SubtitleTrackCodec.validate(
+                SubtitleTrack(
+                    SubtitleFormat.SRT,
+                    listOf(cue(1, 1_000_000L, 1_000_000L), cue(2, 3_000_000L, 2_000_000L)),
+                ),
+            )
         assertEquals(2, diagnostics.count { it.code == SubtitleDiagnosticCode.NON_POSITIVE_DURATION })
     }
 
@@ -200,13 +236,20 @@ class Task052SubtitleTrackCodecTest {
                 SubtitleFormat.SRT,
                 listOf(cue(1, 0L, 10_000_000L), cue(2, 1_000_000L, 2_000_000L), cue(3, 5_000_000L, 6_000_000L)),
             )
-        assertEquals(2, SubtitleTrackCodec.validate(overlapping).count { it.code == SubtitleDiagnosticCode.OVERLAPPING_CUES })
+        assertEquals(
+            2,
+            SubtitleTrackCodec.validate(overlapping).count {
+                it.code ==
+                    SubtitleDiagnosticCode.OVERLAPPING_CUES
+            },
+        )
 
         val gapped = SubtitleTrack(SubtitleFormat.SRT, listOf(cue(1, 0L, 1_000_000L), cue(2, 1_000_500L, 2_000_000L)))
         assertTrue(SubtitleTrackCodec.validate(gapped).none { it.code == SubtitleDiagnosticCode.OVERLAPPING_CUES })
         assertEquals(
             1,
-            SubtitleTrackCodec.validate(gapped, SubtitleValidationConfig(minGapUs = 10_000L))
+            SubtitleTrackCodec
+                .validate(gapped, SubtitleValidationConfig(minGapUs = 10_000L))
                 .count { it.code == SubtitleDiagnosticCode.OVERLAPPING_CUES },
         )
 
@@ -217,7 +260,8 @@ class Task052SubtitleTrackCodecTest {
             )
         assertEquals(
             1,
-            SubtitleTrackCodec.validate(saturated, SubtitleValidationConfig(minGapUs = 10L))
+            SubtitleTrackCodec
+                .validate(saturated, SubtitleValidationConfig(minGapUs = 10L))
                 .count { it.code == SubtitleDiagnosticCode.OVERLAPPING_CUES },
         )
     }
@@ -233,16 +277,24 @@ class Task052SubtitleTrackCodecTest {
     @Test
     fun `validate detects DURATION_TOO_SHORT and DURATION_TOO_LONG`() {
         val short = SubtitleTrack(SubtitleFormat.SRT, listOf(cue(1, 0L, 100_000L)))
-        assertEquals(1, SubtitleTrackCodec.validate(short).count { it.code == SubtitleDiagnosticCode.DURATION_TOO_SHORT })
+        assertEquals(
+            1,
+            SubtitleTrackCodec.validate(short).count { it.code == SubtitleDiagnosticCode.DURATION_TOO_SHORT },
+        )
         val long = SubtitleTrack(SubtitleFormat.SRT, listOf(cue(1, 0L, 10_000_000L)))
         assertEquals(1, SubtitleTrackCodec.validate(long).count { it.code == SubtitleDiagnosticCode.DURATION_TOO_LONG })
     }
 
     @Test
     fun `validate detects EMPTY_CUE_TEXT and sanitizes adversarial config`() {
-        val track = SubtitleTrack(SubtitleFormat.SRT, listOf(cue(1, 0L, 1_000_000L, " \n "), cue(2, 2_000_000L, 3_000_000L, "x".repeat(100))))
+        val track =
+            SubtitleTrack(
+                SubtitleFormat.SRT,
+                listOf(cue(1, 0L, 1_000_000L, " \n "), cue(2, 2_000_000L, 3_000_000L, "x".repeat(100))),
+            )
         val hostile = SubtitleValidationConfig(Float.NaN, minDurationUs = -5L, maxDurationUs = -1L, minGapUs = -10L)
-        val sanitized = SubtitleValidationConfig(maxCharsPerSecond = 20f, minDurationUs = 0L, maxDurationUs = 0L, minGapUs = 0L)
+        val sanitized =
+            SubtitleValidationConfig(maxCharsPerSecond = 20f, minDurationUs = 0L, maxDurationUs = 0L, minGapUs = 0L)
         assertEquals(SubtitleTrackCodec.validate(track, sanitized), SubtitleTrackCodec.validate(track, hostile))
         val defaults = SubtitleTrackCodec.validate(track)
         assertEquals(1, defaults.count { it.code == SubtitleDiagnosticCode.EMPTY_CUE_TEXT })
@@ -305,7 +357,11 @@ class Task052SubtitleTrackCodecTest {
     fun `normalizeAndResolveOverlaps wraps long lines and caps lines per cue`() {
         val track = SubtitleTrack(SubtitleFormat.SRT, listOf(cue(1, 0L, 1_000_000L, "one two three four five six")))
         val result = SubtitleTrackCodec.normalizeAndResolveOverlaps(track, maxLineChars = 10, maxLinesPerCue = 2)
-        val lines = result.track.cues.single().text.split('\n')
+        val lines =
+            result.track.cues
+                .single()
+                .text
+                .split('\n')
         assertEquals(2, lines.size)
         assertTrue(lines[0].length <= 10, "line '${lines[0]}'")
         assertEquals("one two", lines[0])
@@ -323,7 +379,8 @@ class Task052SubtitleTrackCodecTest {
                 fillColor = Color4f(1f, 0.5f, 0.25f, 1f),
                 rangeMode = TextRangeMode.WORD,
             )
-        val track = SubtitleTrack(SubtitleFormat.SRT, listOf(cue(1, 0L, 1_000_000L, "A"), cue(2, 1_000_000L, 2_000_000L, "B")))
+        val track =
+            SubtitleTrack(SubtitleFormat.SRT, listOf(cue(1, 0L, 1_000_000L, "A"), cue(2, 1_000_000L, 2_000_000L, "B")))
         val sources = SubtitleTrackCodec.toTextSources(track, template)
         assertEquals(2, sources.size)
         assertEquals(template.copy(text = "A"), sources[0].second)
@@ -362,7 +419,11 @@ class Task052SubtitleTrackCodecTest {
     fun `adversarial fuzz input completes deterministically without throwing`() {
         val junk = StringBuilder()
         for (k in 0 until 300) {
-            junk.append(k).append("\n00:00:0").append(k % 10).append(",000 --> \n")
+            junk
+                .append(k)
+                .append("\n00:00:0")
+                .append(k % 10)
+                .append(",000 --> \n")
             junk.append("text <i>&amp; \u0000 \u0007\n\n")
             if (k % 7 == 0) junk.append("-->\n")
         }
@@ -389,6 +450,9 @@ class Task052SubtitleTrackCodecTest {
         val exported = SubtitleTrackCodec.toSrt(result.track)
         val reparsed = SubtitleTrackCodec.parseSrt(exported)
         assertEquals(500, reparsed.track.cues.size)
-        assertEquals(result.track.cues.map { it.startUs to it.endUs }, reparsed.track.cues.map { it.startUs to it.endUs })
+        assertEquals(
+            result.track.cues.map { it.startUs to it.endUs },
+            reparsed.track.cues.map { it.startUs to it.endUs },
+        )
     }
 }
