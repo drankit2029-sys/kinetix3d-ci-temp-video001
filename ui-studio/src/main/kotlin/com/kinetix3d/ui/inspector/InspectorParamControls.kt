@@ -29,6 +29,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -38,10 +41,12 @@ import com.kinetix3d.model.UnitType
 import com.kinetix3d.ui.OperatorInspectorModel
 import com.kinetix3d.ui.PrecisionValuePill
 import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.LocalLargeTouchTargets
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import com.kinetix3d.ui.theme.studioTouchTarget
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.pow
@@ -62,7 +67,7 @@ internal fun wcagRelativeLuminance(
     b: Float,
 ): Float {
     fun linear(channel: Float): Float {
-        val c = channel.coerceIn(0f, 1f)
+        val c = if (channel.isFinite()) channel.coerceIn(0f, 1f) else 0f
         return if (c <= 0.04045f) c / 12.92f else ((c + 0.055f) / 1.055f).pow(2.4f)
     }
     return 0.2126f * linear(r) + 0.7152f * linear(g) + 0.0722f * linear(b)
@@ -73,8 +78,10 @@ internal fun contrastRatio(
     firstLuminance: Float,
     secondLuminance: Float,
 ): Float {
-    val lighter = maxOf(firstLuminance, secondLuminance)
-    val darker = minOf(firstLuminance, secondLuminance)
+    val a = if (firstLuminance.isFinite()) firstLuminance.coerceIn(0f, 1f) else 0f
+    val b = if (secondLuminance.isFinite()) secondLuminance.coerceIn(0f, 1f) else 0f
+    val lighter = maxOf(a, b)
+    val darker = minOf(a, b)
     return (lighter + 0.05f) / (darker + 0.05f)
 }
 
@@ -164,6 +171,14 @@ internal fun InspectorParamSlider(
     keyframeSlot: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalKinetixColors.current
+    val effectiveMinTouchTarget =
+        if (LocalLargeTouchTargets.current) {
+            minTouchTarget.coerceAtLeast(
+                48.dp,
+            )
+        } else {
+            minTouchTarget
+        }
     val safeMin = if (min.isFinite()) min else 0f
     val safeMax = if (max.isFinite()) max else safeMin
     val lo = minOf(safeMin, safeMax)
@@ -203,7 +218,7 @@ internal fun InspectorParamSlider(
             onValueChangeFinished = {
                 if (dragging) {
                     dragging = false
-                    liveCommit(draft)
+                    liveCommit(normalizeSliderValue(draft, isInt, min, max))
                 }
             },
             onValueChangeCancelled = {
@@ -217,11 +232,11 @@ internal fun InspectorParamSlider(
             PrecisionValuePill(
                 label = label,
                 valueText = displayText,
-                minTouchTarget = minTouchTarget,
+                minTouchTarget = effectiveMinTouchTarget,
                 showLabel = false,
                 onTextInputOrModalActiveChange = liveActiveChange,
                 onCommit = { text ->
-                    text.toFloatOrNull()?.let { raw ->
+                    text.toFloatOrNull()?.takeIf { it.isFinite() }?.let { raw ->
                         liveCommit(normalizeSliderValue(raw, isInt, min, max))
                     }
                 },
@@ -232,7 +247,7 @@ internal fun InspectorParamSlider(
                 icon = StudioIcons.Reset,
                 contentDescription = "Reset $label",
                 onClick = { liveReset() },
-                minTouchTarget = minTouchTarget,
+                minTouchTarget = effectiveMinTouchTarget,
                 enabled = enabled && !dragging,
                 tint = colors.inkSecondary,
                 modifier = Modifier.testTag("inspector_reset_$tagKey"),
@@ -251,9 +266,10 @@ internal fun InspectorParamSlider(
                 icon = StudioIcons.KeyframeDiamond,
                 contentDescription = "Toggle keyframe for $label",
                 onClick = onToggleKeyframe,
-                minTouchTarget = minTouchTarget,
+                minTouchTarget = effectiveMinTouchTarget,
                 enabled = enabled,
                 tint = tint,
+                modifier = Modifier.testTag("inspector_keyframe_$tagKey"),
             )
         }
     }
@@ -319,10 +335,11 @@ internal fun InspectorLockedTrackBanner(
         modifier =
             modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 44.dp)
+                .defaultMinSize(minHeight = studioTouchTarget(44.dp))
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag("inspector_locked_track_banner")
                 .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusSm))
-                .padding(horizontal = 10.dp, vertical = 8.dp)
-                .testTag("inspector_locked_track_banner"),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
