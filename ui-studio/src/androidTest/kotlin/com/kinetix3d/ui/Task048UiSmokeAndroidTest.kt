@@ -92,36 +92,32 @@ class Task048UiSmokeAndroidTest {
     @Test
     fun stage3d_lens_and_light_presets_apply() {
         val commits = mutableListOf<Stage3DInspectorState>()
-        val changes = mutableListOf<Stage3DInspectorState>()
         rule.setContent {
             KinetixTheme {
-                Stage3DInspectorPanel(
-                    onStateChange = { changes += it },
-                    onStateCommit = { commits += it },
-                )
+                Stage3DInspectorPanel(onStateCommit = { commits += it })
             }
+        }
+        // Deterministic click: run the node's OnClick action on the UI thread and wait for it.
+        fun clickTag(tag: String) {
+            rule.waitForIdle()
+            val action =
+                rule.onAllNodesWithTag(tag).fetchSemanticsNodes().single()
+                    .config[SemanticsActions.OnClick]
+            rule.runOnUiThread { action.action?.invoke() }
+            rule.waitForIdle()
         }
         rule.onNodeWithText("CAMERA").performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("stage3d_lens_preset_50mm").performClick()
-        rule.waitForIdle()
+        clickTag("stage3d_lens_preset_50mm")
         assertTrue(
             "lens preset did not commit: commits=${commits.size} fov=${commits.map { it.fovDeg }}",
             commits.size == 1 && commits[0].fovDeg == 27.0f,
         )
         rule.onNodeWithText("PBR LIGHT RIG").performClick()
         rule.waitForIdle()
-        val rimNodes = rule.onAllNodesWithTag("stage3d_light_preset_rim_light").fetchSemanticsNodes()
-        val rimAction = rimNodes.single().config[SemanticsActions.OnClick]
-        var returned: Boolean? = null
-        rule.runOnUiThread { returned = rimAction.action?.invoke() }
-        rule.waitForIdle()
-        val afterFirst = "nodes=${rimNodes.size} returned=$returned changes=${changes.size} commits=${commits.size}"
-        rule.runOnUiThread { returned = rimAction.action?.invoke() }
-        rule.waitForIdle()
+        clickTag("stage3d_light_preset_rim_light")
         assertTrue(
-            "light preset did not commit: $afterFirst | afterSecond returned=$returned " +
-                "changes=${changes.size} commits=${commits.size} " +
+            "light preset did not commit: commits=${commits.size} " +
                 "rim=${commits.map { it.rimLight }} key=${commits.map { it.keyLight }}",
             commits.size == 2 && commits[1].rimLight == 1.45f && commits[1].keyLight == 0.85f,
         )
