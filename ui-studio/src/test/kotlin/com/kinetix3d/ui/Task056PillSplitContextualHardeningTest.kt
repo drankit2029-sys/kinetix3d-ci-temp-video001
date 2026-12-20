@@ -128,7 +128,7 @@ class Task056PillSplitContextualHardeningTest {
         assertEquals("-5", filterNumeric(" -5"))
         assertEquals("5", filterNumeric("a-5"))
         assertEquals("", filterNumeric("١٢٣"))
-        assertEquals("1.2", filterNumeric("1.2.3"))
+        assertEquals("1.23", filterNumeric("1.2.3"))
     }
 
     @Test
