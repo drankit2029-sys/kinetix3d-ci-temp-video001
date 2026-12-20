@@ -152,14 +152,35 @@ class Task048CreatorWorkflowPolishTest {
         }
         composeRule.onNodeWithTag("export_preset_youtube_1080p60").performScrollTo().performClick()
         composeRule.onNodeWithTag("export_preset_youtube_1080p60").assertIsSelected()
-        composeRule.onNodeWithText("720p").performClick()
+        composeRule.onNodeWithText("720p").performScrollTo().performClick()
         composeRule.onNodeWithTag("export_preset_youtube_1080p60").assertIsNotSelected()
     }
 
     // ---- 3. Preset share card copy / paste -----------------------------------
 
     @Test
-    fun `preset share card copy link shows feedback and paste fills import`() {
+    fun `preset share card copy link shows Copied feedback and copies to clipboard`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val graph = demoKernelGraph(listOf("glitch"))
+        composeRule.setContent {
+            KinetixTheme {
+                PresetShareCardSheet(
+                    visible = true,
+                    graph = graph,
+                    onDismiss = {},
+                    onImportPayload = {},
+                    qrEncoder = { null },
+                )
+            }
+        }
+        composeRule.onNodeWithText("Copy Link").performScrollTo().performClick()
+        composeRule.onNodeWithText("Copied", substring = true).performScrollTo().assertIsDisplayed()
+        assertEquals("Kinetix3D Studio Preset", clipboard.primaryClip?.description?.label)
+    }
+
+    @Test
+    fun `preset share card paste fills import from clipboard and empty clipboard shows hint`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         val graph = demoKernelGraph(listOf("glitch"))
@@ -183,13 +204,10 @@ class Task048CreatorWorkflowPolishTest {
                 )
             }
         }
-        composeRule.onNodeWithText("Copy Link").performScrollTo().performClick()
-        composeRule.onNodeWithText("Copied", substring = true).performScrollTo().assertIsDisplayed()
-        assertEquals("Kinetix3D Studio Preset", clipboard.primaryClip?.description?.label)
-
         clipboard.setPrimaryClip(ClipData.newPlainText("preset", shareUrl))
         composeRule.onNodeWithText("Import Link").performClick()
-        composeRule.onNodeWithText("Paste").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Preset link").assertExists()
+        composeRule.onNodeWithText("Paste").performClick()
         composeRule.onNodeWithText("Import Preset").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithContentDescription("Preset link").performTextClearance()
