@@ -503,10 +503,7 @@ fun PresetShareCardSheet(
                             }
                             pngError?.let { err ->
                                 Row(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .semantics { liveRegion = LiveRegionMode.Polite },
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
@@ -516,7 +513,10 @@ fun PresetShareCardSheet(
                                         maxLines = 3,
                                         softWrap = true,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
+                                        modifier =
+                                            Modifier
+                                                .weight(1f)
+                                                .semantics { liveRegion = LiveRegionMode.Polite },
                                     )
                                     DismissButton { pngError = null }
                                 }
@@ -839,8 +839,7 @@ private fun PresetErrorBanner(
                 .background(
                     LocalKinetixColors.current.semanticDanger.copy(alpha = 0.14f),
                     RoundedCornerShape(StudioShapeTokens.radiusMd),
-                ).padding(10.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite },
+                ).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -850,7 +849,10 @@ private fun PresetErrorBanner(
             maxLines = 3,
             softWrap = true,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
         )
         if (onDismiss != null) {
             DismissButton(onDismiss)

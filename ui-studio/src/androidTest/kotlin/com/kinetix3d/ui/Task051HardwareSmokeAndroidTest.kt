@@ -6,9 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kinetix3d.media.AudioSegmentKind
 import com.kinetix3d.media.SilenceDeadAirDetector
-import com.kinetix3d.media.SilenceDetectorConfig
 import com.kinetix3d.model.KinetixPluginRegistry
-import com.kinetix3d.model.QrMatrix
 import com.kinetix3d.render.demoKernelGraph
 import org.json.JSONArray
 import org.json.JSONObject
@@ -143,7 +141,7 @@ class Task051HardwareSmokeAndroidTest {
         val preview = PresetShareCardUiHelper.parseImportInput(shareUrl, KinetixPluginRegistry.default)
         assertTrue("import not previewed: $preview", preview is PresetDecodeState.Preview)
         val materialized = (preview as PresetDecodeState.Preview).payload
-        assertTrue(materialized.graph.nodes.isNotEmpty())
+        assertTrue(materialized.nodes.isNotEmpty())
         verifiedChecks += "preset_share_card_codec_and_materialization"
     }
 

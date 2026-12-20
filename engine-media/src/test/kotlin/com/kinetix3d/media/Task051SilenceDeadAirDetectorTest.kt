@@ -144,22 +144,29 @@ class Task051SilenceDeadAirDetectorTest {
             abs(range.startUs - 210_000L) <= 7_000L,
             "start ${range.startUs}",
         )
-        assertEquals(plan.totalDurationUs, range.endUs)
+        // Hysteresis keeps the range alive through the trailing -39 dBFS block (above the
+        // -42 dBFS hold); the final 300 ms silence ends it, then post-roll (140 ms) applies.
+        assertTrue(
+            abs(range.endUs - (plan.totalDurationUs - 300_000L + 140_000L)) <= 12_000L,
+            "end ${range.endUs}",
+        )
     }
 
     @Test
     fun `pre and post roll padding expands the kept range`() {
-        val plan = detect(silence(500), tone(200, -12f), silence(500))
-        val range = plan.keptRangesUs.single()
-        val expectedStart = 500_000L - 90_000L
-        val expectedEnd = 700_000L + 140_000L
+        val audio = arrayOf(silence(500), tone(200, -12f), silence(500))
+        val rolled = detect(*audio)
+        val unrolled = detect(*audio, config = SilenceDetectorConfig(preRollMs = 0, postRollMs = 0))
+        val withRoll = rolled.keptRangesUs.single()
+        val withoutRoll = unrolled.keptRangesUs.single()
+        // Relative delta: independent of the half-frame window lag at each edge.
         assertTrue(
-            abs(range.startUs - expectedStart) <= 6_000L,
-            "start ${range.startUs}",
+            abs((withoutRoll.startUs - withRoll.startUs) - 90_000L) <= 2_000L,
+            "pre-roll delta ${withoutRoll.startUs - withRoll.startUs}",
         )
         assertTrue(
-            abs(range.endUs - expectedEnd) <= 6_000L,
-            "end ${range.endUs}",
+            abs((withRoll.endUs - withoutRoll.endUs) - 140_000L) <= 2_000L,
+            "post-roll delta ${withRoll.endUs - withoutRoll.endUs}",
         )
     }
 

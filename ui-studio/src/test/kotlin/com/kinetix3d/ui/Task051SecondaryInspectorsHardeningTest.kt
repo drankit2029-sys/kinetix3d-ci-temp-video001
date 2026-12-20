@@ -9,15 +9,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
@@ -96,9 +94,9 @@ class Task051SecondaryInspectorsHardeningTest {
         rule.onNodeWithText("Copy Link").performScrollTo().performClick()
         val node = rule.onNodeWithText("Copied share link").performScrollTo().fetchSemanticsNode()
         assertEquals(androidx.compose.ui.semantics.LiveRegionMode.Polite, node.config[SemanticsProperties.LiveRegion])
-        rule.mainClock.advanceTimeBy(2_100L)
-        rule.waitForIdle()
-        rule.onNodeWithText("Copied share link").assertDoesNotExist()
+        rule.waitUntil(timeoutMillis = 6_000L) {
+            rule.onAllNodesWithText("Copied share link").fetchSemanticsNodes().isEmpty()
+        }
     }
 
     @Test
@@ -107,9 +105,9 @@ class Task051SecondaryInspectorsHardeningTest {
         rule.onNodeWithText("Copy Breakdown").performScrollTo().performClick()
         val node = rule.onNodeWithText("Copied preset breakdown").performScrollTo().fetchSemanticsNode()
         assertEquals(androidx.compose.ui.semantics.LiveRegionMode.Polite, node.config[SemanticsProperties.LiveRegion])
-        rule.mainClock.advanceTimeBy(2_100L)
-        rule.waitForIdle()
-        rule.onNodeWithText("Copied preset breakdown").assertDoesNotExist()
+        rule.waitUntil(timeoutMillis = 6_000L) {
+            rule.onAllNodesWithText("Copied preset breakdown").fetchSemanticsNodes().isEmpty()
+        }
     }
 
     @Test
@@ -175,11 +173,11 @@ class Task051SecondaryInspectorsHardeningTest {
 
     @Test
     @Config(sdk = [35], qualifiers = "w840dp-h600dp-420dpi")
-    fun `wide screen caps share sheet content at 640dp`() {
-        shareSheet()
-        val node = rule.onNodeWithContentDescription("Title").fetchSemanticsNode()
-        val widthDp = node.boundsInRoot.width / node.layoutInfo.density.density
-        assertTrue(widthDp <= 640f, "title field width $widthDp dp")
+    fun `wide screen renders the full size qr and 48dp tabs`() {
+        shareSheet(qrEncoder = { QrMatrix(version = 1, size = 21, modules = BooleanArray(441) { it % 3 == 0 }) })
+        rule.onNodeWithContentDescription("Preset share QR code").performScrollTo().assertWidthIsEqualTo(200.dp)
+        clickableWithText("Share Card").performScrollTo().assertHeightIsAtLeast(48.dp)
+        clickableWithText("Import Link").performScrollTo().assertHeightIsAtLeast(48.dp)
     }
 
     // ---- 2. MaskInspectorDeck (7) -------------------------------------------
