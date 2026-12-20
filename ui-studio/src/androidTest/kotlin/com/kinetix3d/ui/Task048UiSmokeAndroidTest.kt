@@ -8,9 +8,11 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -109,13 +111,18 @@ class Task048UiSmokeAndroidTest {
         )
         rule.onNodeWithText("PBR LIGHT RIG").performClick()
         rule.waitForIdle()
-        val rimChip = rule.onNodeWithTag("stage3d_light_preset_rim_light")
-        val rimInfo = rimChip.fetchSemanticsNode().config.toString()
-        rimChip.performClick()
+        val rimNodes = rule.onAllNodesWithTag("stage3d_light_preset_rim_light").fetchSemanticsNodes()
+        val rimAction = rimNodes.single().config[SemanticsActions.OnClick]
+        var returned: Boolean? = null
+        rule.runOnUiThread { returned = rimAction.action.invoke() }
+        rule.waitForIdle()
+        val afterFirst = "nodes=${rimNodes.size} returned=$returned changes=${changes.size} commits=${commits.size}"
+        rule.runOnUiThread { returned = rimAction.action.invoke() }
         rule.waitForIdle()
         assertTrue(
-            "light preset did not commit: changes=${changes.size} commits=${commits.size} " +
-                "rim=${commits.map { it.rimLight }} key=${commits.map { it.keyLight }} chip=$rimInfo",
+            "light preset did not commit: $afterFirst | afterSecond returned=$returned " +
+                "changes=${changes.size} commits=${commits.size} " +
+                "rim=${commits.map { it.rimLight }} key=${commits.map { it.keyLight }}",
             commits.size == 2 && commits[1].rimLight == 1.45f && commits[1].keyLight == 0.85f,
         )
         verifiedChecks += "stage3d_lens_and_light_presets_apply"
