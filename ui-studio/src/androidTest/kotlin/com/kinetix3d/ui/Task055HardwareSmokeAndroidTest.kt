@@ -95,9 +95,8 @@ class Task055HardwareSmokeAndroidTest {
                 .vertices
         val p0 = semicircle[0]
         val p1 = semicircle[1]
-        val p2 = semicircle[2]
-        val mx = (p0.x + 3 * (p0.x + p0.outX) + 3 * (p2.x + p1.inX) + p2.x) / 8f
-        val my = (p0.y + 3 * (p0.y + p0.outY) + 3 * (p2.y + p1.inY) + p2.y) / 8f
+        val mx = (p0.x + 3 * (p0.x + p0.outX) + 3 * (p1.x + p1.inX) + p1.x) / 8f
+        val my = (p0.y + 3 * (p0.y + p0.outY) + 3 * (p1.y + p1.inY) + p1.y) / 8f
         assertTrue("midpoint radius ${hypot(mx, my)}", abs(hypot(mx, my) - 1f) < 1e-3f)
         verifiedChecks += "svg_path_elliptical_arc_and_flags"
     }
