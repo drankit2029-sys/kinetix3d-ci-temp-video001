@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,9 +32,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,9 +50,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -75,6 +81,7 @@ import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioSurfaceClickable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.pow
 
@@ -96,6 +103,17 @@ fun AudioMixerSheet(
     clipDuckingByClipId: Map<String, ClipAudioDuckingConfig> = emptyMap(),
     onClipDuckingChange: (String, ClipAudioDuckingConfig) -> Unit = { _, _ -> },
 ) {
+    var resetFeedback by remember { mutableStateOf<String?>(null) }
+    var resetNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(resetFeedback, resetNonce) {
+        if (resetFeedback != null) {
+            delay(2_000L)
+            resetFeedback = null
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { resetFeedback = null }
+    }
     StudioBottomSheet(
         show = visible,
         onDismiss = onDismiss,
@@ -107,23 +125,37 @@ fun AudioMixerSheet(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 MixerActionButton(
                     label = "Reset",
-                    onClick = onReset,
-                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onReset()
+                        resetFeedback = "Mixer reset to defaults"
+                        resetNonce++
+                    },
+                    modifier = Modifier.widthIn(min = 120.dp),
                     minTouchTarget = minTouchTarget,
                 )
                 MixerActionButton(
                     label = "Done",
                     onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.widthIn(min = 120.dp),
                     accent = true,
                     minTouchTarget = minTouchTarget,
+                )
+            }
+            resetFeedback?.let { feedback ->
+                Text(
+                    text = feedback,
+                    color = LocalKinetixColors.current.accentPrimary,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
             Box(
@@ -248,12 +280,13 @@ private fun TrackStripCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            val trackFontScale = LocalDensity.current.fontScale
             Text(
                 text = track.name.ifBlank { track.trackId },
                 color = colors.inkPrimary,
                 style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                softWrap = false,
+                maxLines = if (trackFontScale >= 1.5f) 2 else 1,
+                softWrap = trackFontScale >= 1.5f,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
@@ -384,6 +417,7 @@ private fun SelectedClipAudioCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             MixerChoiceChip(
                 label = "Smooth",
@@ -414,6 +448,7 @@ private fun SelectedClipAudioCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             MixerChoiceChip(
                 label = "Off",
@@ -443,6 +478,7 @@ private fun SelectedClipAudioCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MasterBusCard(
     master: AudioBusSpec,
@@ -489,10 +525,11 @@ private fun MasterBusCard(
             format = { "${it.toInt()} dB" },
             onFinished = { onMasterChange(master.copy(eqHighDb = it)) },
         )
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             MixerToggleButton(
                 label = "HPF 80 Hz",
@@ -783,6 +820,7 @@ private fun MixerToggleButton(
                 .semantics(mergeDescendants = true) {
                     this.contentDescription = contentDescription
                     this.selected = active
+                    this.stateDescription = if (active) "On" else "Off"
                     onClick(label = "Toggle $contentDescription") {
                         onClick()
                         true
@@ -884,9 +922,10 @@ private fun MixerActionButton(
             text = label,
             color = if (accent) colors.onAccent else colors.inkPrimary,
             style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = 2,
+            softWrap = true,
             overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
         )
     }
 }

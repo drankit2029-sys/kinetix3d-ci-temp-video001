@@ -10,14 +10,18 @@
 
 package com.kinetix3d.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,14 +30,28 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import kotlinx.coroutines.delay
 
 private data class PrivacyCommitment(
     val title: String,
@@ -73,6 +91,17 @@ fun PrivacyComplianceSheet(
 ) {
     val colors = LocalKinetixColors.current
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    var diagnosticsFeedback by remember { mutableStateOf<String?>(null) }
+    var diagnosticsNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(diagnosticsFeedback, diagnosticsNonce) {
+        if (diagnosticsFeedback != null) {
+            delay(2_000L)
+            diagnosticsFeedback = null
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { diagnosticsFeedback = null }
+    }
     StudioBottomSheet(
         show = visible,
         onDismiss = onDismiss,
@@ -108,6 +137,7 @@ fun PrivacyComplianceSheet(
                             text = commitment.title,
                             color = colors.inkPrimary,
                             style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.semantics { heading() },
                         )
                         Text(
                             text = commitment.body,
@@ -118,23 +148,54 @@ fun PrivacyComplianceSheet(
                 }
             }
             ObsidianPillBadge(text = "NO NETWORK PERMISSIONS", statusColor = colors.accentPrimary)
-            Button(
-                onClick = onShareDiagnostics,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp),
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = colors.accentPrimary,
-                        contentColor = colors.onAccent,
-                    ),
-            ) {
+            diagnosticsFeedback?.let { feedback ->
                 Text(
-                    text = "Share PII-Redacted Diagnostics",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    text = feedback,
+                    color = colors.accentPrimary,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
+            }
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = {
+                        onShareDiagnostics()
+                        diagnosticsFeedback = "Preparing redacted diagnostics…"
+                        diagnosticsNonce++
+                    },
+                    modifier = Modifier.widthIn(min = 96.dp).defaultMinSize(minHeight = 48.dp),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = colors.accentPrimary,
+                            contentColor = colors.onAccent,
+                        ),
+                ) {
+                    Text(
+                        text = "Share PII-Redacted Diagnostics",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.widthIn(min = 96.dp).defaultMinSize(minHeight = 48.dp),
+                    border = BorderStroke(1.dp, colors.dividerHairline),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = colors.surfaceControl,
+                            contentColor = colors.inkPrimary,
+                        ),
+                ) {
+                    Text(text = "Close", style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
     }
