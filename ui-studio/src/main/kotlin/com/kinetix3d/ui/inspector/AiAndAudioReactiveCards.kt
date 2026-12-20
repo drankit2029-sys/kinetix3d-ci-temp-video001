@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -42,6 +43,12 @@ import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioCard
 import kotlinx.coroutines.CoroutineScope
+
+/** Clamps finite values to 0..1 and maps non-finite values to [fallback] (NaN.coerceIn is NaN). */
+private fun finiteUnit(
+    value: Float,
+    fallback: Float = 0f,
+): Float = if (value.isFinite()) value.coerceIn(0f, 1f) else fallback
 
 /** Shared >= 44.dp tonal action button used by the AI and audio-reactive cards. */
 @Composable
@@ -93,6 +100,8 @@ internal fun AiTrackingCutoutCard(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() },
         )
         if (!hasClip) {
             Text(
@@ -141,11 +150,21 @@ internal fun AiTrackingCutoutCard(
         if (aiBusy) {
             if (isTracking) {
                 LinearProgressIndicator(
-                    progress = { holder.trackingProgressState.floatValue.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
+                    progress = { finiteUnit(holder.trackingProgressState.floatValue) },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "Motion tracking progress" }
+                            .testTag("ai_tracking_progress"),
                 )
             } else {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "Generating cutout matte" }
+                            .testTag("ai_matte_progress"),
+                )
             }
         }
         holder.trackingStatusMessageState.value?.takeIf { it.isNotBlank() }?.let { message ->
@@ -192,6 +211,8 @@ internal fun AudioReactiveCard(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() },
         )
         if (!hasClip) {
             Text(
@@ -287,9 +308,18 @@ internal fun BeatDetectionCard(
     val context = LocalContext.current
     val isDetecting = holder.isDetectingBeatsState.value
     val bpm = holder.detectedBpmState.value
+    val safeBpm = if (bpm.isFinite() && bpm > 0f) bpm else 0f
     val tnumStyle = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Beat Detection", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+        Text(
+            "Beat Detection",
+            color = colors.inkSecondary,
+            fontSize = 11.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() },
+        )
         Button(
             onClick = { holder.launchBeatDetection(effectiveScope, context) },
             enabled = !isDetecting,
@@ -297,8 +327,14 @@ internal fun BeatDetectionCard(
                 Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .semantics(mergeDescendants = true) { contentDescription = "Detect audio beats" }
-                    .testTag("btn_detect_beats"),
+                    .semantics(mergeDescendants = true) {
+                        contentDescription =
+                            when {
+                                isDetecting -> "Detecting audio beats"
+                                safeBpm > 0f -> "Detect audio beats, current ${safeBpm.toInt()} BPM"
+                                else -> "Detect audio beats"
+                            }
+                    }.testTag("btn_detect_beats"),
             colors =
                 ButtonDefaults.buttonColors(
                     containerColor = colors.surfaceElevated,
@@ -308,7 +344,7 @@ internal fun BeatDetectionCard(
             Text(
                 when {
                     isDetecting -> "Detecting\u2026"
-                    bpm > 0f -> "Detect Beats (${bpm.toInt()} BPM)"
+                    safeBpm > 0f -> "Detect Beats (${safeBpm.toInt()} BPM)"
                     else -> "Detect Beats"
                 },
                 maxLines = 1,
@@ -335,12 +371,13 @@ internal fun BeatDetectionCard(
                 Text("Cancel", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
         }
+        val safeSensitivity = finiteUnit(holder.beatSensitivityState.floatValue)
         StudioCapsuleSlider(
             label = "Beat sensitivity",
-            value = holder.beatSensitivityState.floatValue,
+            value = safeSensitivity,
             valueRange = 0f..1f,
-            formattedValue = "${(holder.beatSensitivityState.floatValue * 100).toInt()}%",
-            onValueChange = { holder.beatSensitivityState.floatValue = it },
+            formattedValue = "${(safeSensitivity * 100).toInt()}%",
+            onValueChange = { holder.beatSensitivityState.floatValue = finiteUnit(it) },
             onValueChangeFinished = {},
             modifier = Modifier.fillMaxWidth().testTag("slider_beat_sensitivity"),
         )
@@ -416,8 +453,14 @@ internal fun BeatDetectionCard(
         if (statusMessage.isNotEmpty()) {
             Text(
                 statusMessage,
+                color = colors.inkSecondary,
                 fontSize = 11.sp,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                    Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("beat_detect_status_message"),
             )
         }
     }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -43,11 +44,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +65,7 @@ import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import com.kinetix3d.ui.theme.studioTouchTarget
 import java.util.Locale
 
 /** One insertable operator row rendered by [AddFxBrowserSheetHost]. */
@@ -180,8 +186,10 @@ internal fun AddFxBrowserSheetBody(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .semantics { testTagsAsResourceId = true }
-                    .testTag("add_fx_browser_sheet")
+                    .semantics {
+                        testTagsAsResourceId = true
+                        if (isLocked) stateDescription = "Locked"
+                    }.testTag("add_fx_browser_sheet")
                     .then(if (compactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -234,6 +242,10 @@ internal fun AddFxBrowserSheetBody(
                                 fontSize = 12.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier =
+                                    Modifier
+                                        .testTag("add_fx_empty_state")
+                                        .semantics { liveRegion = LiveRegionMode.Polite },
                             )
                         }
                     }
@@ -254,9 +266,10 @@ private fun AddFxSearchField(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 44.dp)
+                .defaultMinSize(minHeight = studioTouchTarget(44.dp))
                 .background(colors.surfaceChrome, RoundedCornerShape(StudioShapeTokens.radiusMd))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .testTag("add_fx_search_container")
+                .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -267,7 +280,7 @@ private fun AddFxSearchField(
                 modifier = Modifier.size(18.dp),
             )
             Box(modifier = Modifier.width(8.dp))
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
                 if (query.isEmpty()) {
                     Text(
                         text = "Search effects",
@@ -292,6 +305,24 @@ private fun AddFxSearchField(
                             .onFocusChanged { onFocusChange(it.isFocused) },
                 )
             }
+            if (query.isNotEmpty()) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(studioTouchTarget(36.dp))
+                            .clickable(role = Role.Button) { onQueryChange("") }
+                            .semantics { contentDescription = "Clear search" }
+                            .testTag("add_fx_search_clear"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = StudioIcons.Close,
+                        contentDescription = null,
+                        tint = colors.inkSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -312,12 +343,14 @@ private fun AddFxCategoryPills(
             Box(
                 modifier =
                     Modifier
-                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                        .clickable(role = Role.Tab) { onCategorySelected(label) }
+                        .defaultMinSize(
+                            minWidth = studioTouchTarget(44.dp),
+                            minHeight = studioTouchTarget(44.dp),
+                        ).clickable(role = Role.Tab) { onCategorySelected(label) }
                         .semantics {
                             selected = isSelected
                             contentDescription = "$label effects"
-                        },
+                        }.testTag("add_fx_category_${label.lowercase(Locale.US)}"),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -355,7 +388,7 @@ private fun AddFxOperatorCard(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
+                .heightIn(min = studioTouchTarget(44.dp))
                 .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .clickable(role = Role.Button, onClick = onActivate)
                 .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -391,7 +424,12 @@ private fun AddFxOperatorCard(
                 )
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        val fontScale = LocalDensity.current.fontScale
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = if (fontScale > 1.5f) Modifier.widthIn(max = 120.dp) else Modifier,
+        ) {
             Text(
                 text = "Edit Parameters",
                 color = colors.accentPrimary,
@@ -399,6 +437,8 @@ private fun AddFxOperatorCard(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (fontScale > 1.5f) Modifier.weight(1f, fill = false) else Modifier,
             )
             Icon(
                 imageVector = StudioIcons.ArrowRight,

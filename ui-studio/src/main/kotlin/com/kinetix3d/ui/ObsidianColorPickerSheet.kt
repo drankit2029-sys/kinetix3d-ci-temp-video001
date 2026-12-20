@@ -47,15 +47,21 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.Color4f
@@ -68,6 +74,7 @@ import com.kinetix3d.ui.theme.StudioBottomSheet
 import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -201,6 +208,17 @@ fun ObsidianColorPickerSheet(
     var oklC by remember(safeInitial) { mutableFloatStateOf(oklchOf(safeInitial).c) }
     var oklH by remember(safeInitial) { mutableFloatStateOf(oklchOf(safeInitial).h) }
     var hexText by remember(safeInitial) { mutableStateOf(color4fToHex(safeInitial)) }
+    var feedbackMessage by remember(safeInitial) { mutableStateOf<String?>(null) }
+    var feedbackNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(feedbackMessage, feedbackNonce) {
+        if (feedbackMessage != null) {
+            delay(2_000L)
+            feedbackMessage = null
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { feedbackMessage = null }
+    }
 
     fun currentColor(): Color4f =
         if (mode == 0) {
@@ -242,7 +260,7 @@ fun ObsidianColorPickerSheet(
         onDismiss = ::dismiss,
         title = "Color",
         sheetGesturesEnabled = false,
-        maxHeightFraction = 0.50f,
+        maxHeightFraction = if (screenHeightDp < 480) 0.90f else 0.50f,
     ) {
         Column(modifier = modifier.fillMaxWidth().semantics { testTagsAsResourceId = true }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -286,15 +304,38 @@ fun ObsidianColorPickerSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (mode == 0) {
-                    val hueColor = composeColorToCompose(color4fFromHsv(HsvColor(hue, 1f, 1f, 1f)))
+                    val safeHue = if (hue.isFinite()) ((hue % 360f) + 360f) % 360f else 0f
+                    val hueColor = composeColorToCompose(color4fFromHsv(HsvColor(safeHue, 1f, 1f, 1f)))
                     Box(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .height(padHeight)
                                 .testTag("color_picker_sv_pad")
-                                .semantics { contentDescription = "Saturation and brightness pad" }
-                                .pointerInput(Unit) {
+                                .semantics {
+                                    contentDescription = "Saturation and brightness pad"
+                                    stateDescription =
+                                        "Saturation ${(sat * 100).roundToInt()}%, Brightness ${(value * 100).roundToInt()}%"
+                                    customActions =
+                                        listOf(
+                                            CustomAccessibilityAction("Increase saturation") {
+                                                sat = (sat + 0.05f).coerceIn(0f, 1f)
+                                                true
+                                            },
+                                            CustomAccessibilityAction("Decrease saturation") {
+                                                sat = (sat - 0.05f).coerceIn(0f, 1f)
+                                                true
+                                            },
+                                            CustomAccessibilityAction("Increase brightness") {
+                                                value = (value + 0.05f).coerceIn(0f, 1f)
+                                                true
+                                            },
+                                            CustomAccessibilityAction("Decrease brightness") {
+                                                value = (value - 0.05f).coerceIn(0f, 1f)
+                                                true
+                                            },
+                                        )
+                                }.pointerInput(Unit) {
                                     awaitPointerEventScope {
                                         while (true) {
                                             val event = awaitPointerEvent()
@@ -339,8 +380,7 @@ fun ObsidianColorPickerSheet(
                                 .testTag("color_picker_hue_bar")
                                 .semantics {
                                     contentDescription = "Hue slider"
-                                    progressBarRangeInfo =
-                                        ProgressBarRangeInfo(if (hue.isFinite()) hue / 360f else 0f, 0f..1f)
+                                    progressBarRangeInfo = ProgressBarRangeInfo(safeHue / 360f, 0f..1f)
                                     setProgress { p ->
                                         hue = p.coerceIn(0f, 1f) * 360f
                                         true
@@ -376,7 +416,7 @@ fun ObsidianColorPickerSheet(
                             )
                             drawRect(
                                 color = Color.White,
-                                topLeft = Offset((hue / 360f) * size.width - 2f, 0f),
+                                topLeft = Offset((safeHue / 360f) * size.width - 2f, 0f),
                                 size =
                                     androidx.compose.ui.geometry
                                         .Size(4f, size.height),
@@ -432,13 +472,20 @@ fun ObsidianColorPickerSheet(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
+                                .testTag("color_picker_hex_field")
                                 .semantics { contentDescription = "Hex color" }
                                 .onFocusChanged { focus ->
                                     fieldFocused = focus.isFocused
                                     activeChange.value(visible || focus.isFocused)
                                     if (!focus.isFocused) {
                                         val parsed = hexToColor4f(hexText)
-                                        if (parsed != null) syncFromColor(parsed) else syncFromColor(currentColor())
+                                        if (parsed != null) {
+                                            syncFromColor(parsed)
+                                        } else {
+                                            syncFromColor(currentColor())
+                                            feedbackMessage = "Invalid hex — reverted"
+                                            feedbackNonce++
+                                        }
                                     }
                                 },
                     )
@@ -454,7 +501,16 @@ fun ObsidianColorPickerSheet(
                                             .background(
                                                 composeColorToCompose(preset),
                                                 RoundedCornerShape(StudioShapeTokens.radiusMd),
-                                            ).clickable(role = Role.Button) { syncFromColor(preset) },
+                                            ).clickable(role = Role.Button) {
+                                                syncFromColor(preset)
+                                                feedbackMessage = "Selected $name"
+                                                feedbackNonce++
+                                            }.testTag(
+                                                "color_picker_swatch_${name.lowercase(Locale.US).replace(' ', '_')}",
+                                            ).semantics(mergeDescendants = true) {
+                                                contentDescription =
+                                                    "Preset color: $name"
+                                            },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -469,6 +525,20 @@ fun ObsidianColorPickerSheet(
                     }
                 }
             }
+            feedbackMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    color = LocalKinetixColors.current.accentPrimary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier
+                            .padding(top = if (screenHeightDp < 480) 2.dp else 6.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("color_picker_feedback"),
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -476,16 +546,18 @@ fun ObsidianColorPickerSheet(
                 PickerFooterButton(
                     label = "Reset",
                     accent = false,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).testTag("color_picker_reset"),
                     onClick = {
                         syncFromColor(safeInitial)
                         previewState.value(safeInitial)
+                        feedbackMessage = "Color reset"
+                        feedbackNonce++
                     },
                 )
                 PickerFooterButton(
                     label = "Apply",
                     accent = true,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).testTag("color_picker_apply"),
                     onClick = {
                         onApply(currentColor())
                         dismiss()
@@ -551,6 +623,7 @@ private fun PickerFooterButton(
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
