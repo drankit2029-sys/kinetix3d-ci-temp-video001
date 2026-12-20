@@ -96,13 +96,22 @@ class Task048UiSmokeAndroidTest {
             }
         }
         rule.onNodeWithText("CAMERA").performClick()
+        rule.waitForIdle()
         rule.onNodeWithTag("stage3d_lens_preset_50mm").performClick()
+        rule.waitForIdle()
+        assertTrue(
+            "lens preset did not commit: commits=${commits.size} fov=${commits.map { it.fovDeg }}",
+            commits.size == 1 && commits[0].fovDeg == 27.0f,
+        )
         rule.onNodeWithText("PBR LIGHT RIG").performClick()
+        rule.waitForIdle()
         rule.onNodeWithTag("stage3d_light_preset_rim_light").performClick()
-        assertTrue("expected 2 commits, got ${commits.size}", commits.size == 2)
-        assertTrue("expected 50mm FOV 27.0, got ${commits[0].fovDeg}", commits[0].fovDeg == 27.0f)
-        assertTrue("expected rim 1.45, got ${commits[1].rimLight}", commits[1].rimLight == 1.45f)
-        assertTrue("expected key 0.85, got ${commits[1].keyLight}", commits[1].keyLight == 0.85f)
+        rule.waitForIdle()
+        assertTrue(
+            "light preset did not commit: commits=${commits.size} " +
+                "rim=${commits.map { it.rimLight }} key=${commits.map { it.keyLight }}",
+            commits.size == 2 && commits[1].rimLight == 1.45f && commits[1].keyLight == 0.85f,
+        )
         verifiedChecks += "stage3d_lens_and_light_presets_apply"
     }
 
