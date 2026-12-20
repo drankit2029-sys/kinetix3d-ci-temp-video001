@@ -65,7 +65,11 @@ class Task054EdlAndMarkerCodecTest {
         listOf(24.0, 25.0, 30.0, 60.0).forEach { fps ->
             val tc = SmpteTimecode(1, 2, 3, round(fps).toInt() / 2)
             val pts = EdlAndMarkerCodec.timecodeToPtsUs(tc, fps)
-            assertEquals(tc, EdlAndMarkerCodec.parseTimecode(EdlAndMarkerCodec.formatTimecode(pts, fps), fps), "fps $fps")
+            assertEquals(
+                tc,
+                EdlAndMarkerCodec.parseTimecode(EdlAndMarkerCodec.formatTimecode(pts, fps), fps),
+                "fps $fps",
+            )
         }
     }
 
@@ -166,7 +170,11 @@ class Task054EdlAndMarkerCodecTest {
     fun `exportEdl sanitizes reel names and falls back to AX`() {
         val p =
             project(
-                clips = listOf(clip("with", inUs = 0L, outUs = 1_000_000L, assetId = "a1"), clip("without", inUs = 2_000_000L, outUs = 3_000_000L)),
+                clips =
+                    listOf(
+                        clip("with", inUs = 0L, outUs = 1_000_000L, assetId = "a1"),
+                        clip("without", inUs = 2_000_000L, outUs = 3_000_000L),
+                    ),
                 media = listOf(asset("a1", "my very long clip name!!")),
             )
         val out = EdlAndMarkerCodec.exportEdl(p)
@@ -183,7 +191,11 @@ class Task054EdlAndMarkerCodecTest {
                         TrackNode("V1", TrackType.VIDEO),
                         TrackNode("F1", TrackType.FOLDER),
                     ),
-                clips = listOf(clip("v", inUs = 0L, outUs = 1_000_000L), clip("f", track = "F1", inUs = 0L, outUs = 1_000_000L)),
+                clips =
+                    listOf(
+                        clip("v", inUs = 0L, outUs = 1_000_000L),
+                        clip("f", track = "F1", inUs = 0L, outUs = 1_000_000L),
+                    ),
             )
         val out = EdlAndMarkerCodec.exportEdl(p)
         assertEquals(1, Regex("""^00\d  """, RegexOption.MULTILINE).findAll(out).count())
@@ -198,7 +210,11 @@ class Task054EdlAndMarkerCodecTest {
         val p =
             project(
                 fps = fps,
-                clips = listOf(clip("first", inUs = 0L, outUs = 2_000_000L), clip("second", track = "A1", inUs = 2_000_000L, outUs = 4_000_000L)),
+                clips =
+                    listOf(
+                        clip("first", inUs = 0L, outUs = 2_000_000L),
+                        clip("second", track = "A1", inUs = 2_000_000L, outUs = 4_000_000L),
+                    ),
             )
         val exported = EdlAndMarkerCodec.exportEdl(p)
         val result = EdlAndMarkerCodec.parseEdl(exported, fps)
@@ -210,12 +226,26 @@ class Task054EdlAndMarkerCodecTest {
         assertEquals(listOf("AX", "AX"), doc.events.map { it.reelName })
         assertEquals(listOf("V", "A"), doc.events.map { it.trackCode })
         assertEquals(listOf("first", "second"), doc.events.map { it.clipName })
-        val firstLine = exported.lines().first { it.startsWith("001") }.trim().split(Regex("""\s+"""))
+        val firstLine =
+            exported
+                .lines()
+                .first { it.startsWith("001") }
+                .trim()
+                .split(Regex("""\s+"""))
         doc.events.forEach { event ->
-            assertEquals("00:00:00:00", EdlAndMarkerCodec.formatTimecode(EdlAndMarkerCodec.timecodeToPtsUs(event.sourceIn, fps), fps))
+            assertEquals(
+                "00:00:00:00",
+                EdlAndMarkerCodec.formatTimecode(EdlAndMarkerCodec.timecodeToPtsUs(event.sourceIn, fps), fps),
+            )
         }
-        assertEquals("00:00:02:00", EdlAndMarkerCodec.formatTimecode(EdlAndMarkerCodec.timecodeToPtsUs(doc.events[0].sourceOut, fps), fps))
-        assertEquals(firstLine[4], EdlAndMarkerCodec.formatTimecode(EdlAndMarkerCodec.timecodeToPtsUs(doc.events[0].sourceIn, fps), fps))
+        assertEquals(
+            "00:00:02:00",
+            EdlAndMarkerCodec.formatTimecode(EdlAndMarkerCodec.timecodeToPtsUs(doc.events[0].sourceOut, fps), fps),
+        )
+        assertEquals(
+            firstLine[4],
+            EdlAndMarkerCodec.formatTimecode(EdlAndMarkerCodec.timecodeToPtsUs(doc.events[0].sourceIn, fps), fps),
+        )
     }
 
     @Test
@@ -240,9 +270,21 @@ class Task054EdlAndMarkerCodecTest {
     @Test
     fun `parseEdl rejects oversized input before parsing`() {
         val manyLines = (0..EdlAndMarkerCodec.MAX_INPUT_LINES).joinToString("\n") { "x" }
-        assertTrue(EdlAndMarkerCodec.parseEdl(manyLines, 24.0).diagnostics.any { it.code == EdlDiagnosticCode.INPUT_TOO_LARGE })
+        assertTrue(
+            EdlAndMarkerCodec.parseEdl(manyLines, 24.0).diagnostics.any {
+                it.code ==
+                    EdlDiagnosticCode.INPUT_TOO_LARGE
+            },
+        )
         val manyBytes = "x".repeat(EdlAndMarkerCodec.MAX_INPUT_BYTES + 1)
-        assertEquals(EdlDiagnosticCode.INPUT_TOO_LARGE, EdlAndMarkerCodec.parseEdl(manyBytes, 24.0).diagnostics.first().code)
+        assertEquals(
+            EdlDiagnosticCode.INPUT_TOO_LARGE,
+            EdlAndMarkerCodec
+                .parseEdl(manyBytes, 24.0)
+                .diagnostics
+                .first()
+                .code,
+        )
     }
 
     @Test
@@ -276,17 +318,29 @@ class Task054EdlAndMarkerCodecTest {
         val codes = EdlAndMarkerCodec.validate(bad, 24.0).map { it.code }
         assertTrue(EdlDiagnosticCode.INVALID_RANGE in codes)
         assertTrue(EdlDiagnosticCode.MALFORMED_EVENT in codes)
-        assertTrue(EdlAndMarkerCodec.validate(EdlDocument("T", false, emptyList()), Double.NaN).any { it.code == EdlDiagnosticCode.INVALID_FPS })
+        assertTrue(
+            EdlAndMarkerCodec.validate(EdlDocument("T", false, emptyList()), Double.NaN).any {
+                it.code ==
+                    EdlDiagnosticCode.INVALID_FPS
+            },
+        )
     }
 
     @Test
     fun `exportYouTubeChapters switches from MM SS to HH MM SS at one hour`() {
         val short = EdlAndMarkerCodec.exportYouTubeChapters(listOf(marker("a", 65_000_000L, "Intro")))
         assertEquals("01:05 Intro", short)
-        val withHour = EdlAndMarkerCodec.exportYouTubeChapters(listOf(marker("a", 65_000_000L, "Intro"), marker("b", 3_600_000_000L, "Hour")))
+        val withHour =
+            EdlAndMarkerCodec.exportYouTubeChapters(
+                listOf(marker("a", 65_000_000L, "Intro"), marker("b", 3_600_000_000L, "Hour")),
+            )
         assertTrue(withHour.startsWith("00:01:05 Intro"), withHour)
         assertTrue(withHour.contains("01:00:00 Hour"), withHour)
-        val forced = EdlAndMarkerCodec.exportYouTubeChapters(listOf(marker("a", 65_000_000L, "Intro")), includeHours = true)
+        val forced =
+            EdlAndMarkerCodec.exportYouTubeChapters(
+                listOf(marker("a", 65_000_000L, "Intro")),
+                includeHours = true,
+            )
         assertEquals("00:01:05 Intro", forced)
     }
 
@@ -301,7 +355,10 @@ class Task054EdlAndMarkerCodecTest {
 
     @Test
     fun `parseYouTubeChapters round-trips with unique ids`() {
-        val exported = EdlAndMarkerCodec.exportYouTubeChapters(listOf(marker("a", 0L, "One"), marker("b", 61_000_000L, "Two")))
+        val exported =
+            EdlAndMarkerCodec.exportYouTubeChapters(
+                listOf(marker("a", 0L, "One"), marker("b", 61_000_000L, "Two")),
+            )
         val result = EdlAndMarkerCodec.parseYouTubeChapters(exported)
         assertTrue(result.isValid, "diagnostics ${result.diagnostics}")
         assertEquals(2, result.markers.size)
@@ -370,9 +427,19 @@ class Task054EdlAndMarkerCodecTest {
         val markers = listOf(marker("a", 61_500_000L, "One"))
         try {
             Locale.setDefault(Locale.US)
-            val us = Triple(EdlAndMarkerCodec.exportEdl(p), EdlAndMarkerCodec.exportYouTubeChapters(markers), EdlAndMarkerCodec.exportFfmpegMetadata(markers))
+            val us =
+                Triple(
+                    EdlAndMarkerCodec.exportEdl(p),
+                    EdlAndMarkerCodec.exportYouTubeChapters(markers),
+                    EdlAndMarkerCodec.exportFfmpegMetadata(markers),
+                )
             Locale.setDefault(Locale.FRANCE)
-            val fr = Triple(EdlAndMarkerCodec.exportEdl(p), EdlAndMarkerCodec.exportYouTubeChapters(markers), EdlAndMarkerCodec.exportFfmpegMetadata(markers))
+            val fr =
+                Triple(
+                    EdlAndMarkerCodec.exportEdl(p),
+                    EdlAndMarkerCodec.exportYouTubeChapters(markers),
+                    EdlAndMarkerCodec.exportFfmpegMetadata(markers),
+                )
             assertEquals(us, fr)
         } finally {
             Locale.setDefault(original)
