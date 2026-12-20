@@ -19,7 +19,7 @@ import org.junit.runner.RunWith
 import kotlin.math.round
 
 /**
- * TASK-049 WS-2: Wave-049 hardware smoke (Compose-rule-free and Espresso-free).
+ * TASK-049 WS-2: Wave-049 hardware smoke (no Compose test rules, no UI-test framework).
  * Pure-JVM-deterministic checks for scopes, preset codec and the starter catalog
  * plus the platform/PSS budgets.
  */
