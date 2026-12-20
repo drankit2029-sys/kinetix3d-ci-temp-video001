@@ -38,8 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -448,13 +448,13 @@ fun ClipFxStackPanel(
                             if (node.schemaId == Stage3DAndSimSchemas.GLSL_SANDBOX_ID) {
                                 DropdownMenuItem(
                                     text = {
-                                    Text(
-                                        "GLSL Code",
-                                        maxLines = 2,
-                                        softWrap = true,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
+                                        Text(
+                                            "GLSL Code",
+                                            maxLines = 2,
+                                            softWrap = true,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
                                     onClick = {
                                         moreMenuNodeId = null
                                         holder.nodeGraph.showGlslEditorState.value = true

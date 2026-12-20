@@ -84,7 +84,12 @@ class Task052FxColorInspectorsHardeningTest {
     private fun clipGraph(
         holder: StudioStateHolder,
         clipId: String = "Winter Olympics",
-    ): NodeGraph = holder.timeline.demoState.activeComposition().clips.getValue(clipId).nodeGraph
+    ): NodeGraph =
+        holder.timeline.demoState
+            .activeComposition()
+            .clips
+            .getValue(clipId)
+            .nodeGraph
 
     private fun setFxPanel(holder: StudioStateHolder) {
         val graph = clipGraph(holder)
@@ -185,7 +190,11 @@ class Task052FxColorInspectorsHardeningTest {
         rule.onNodeWithText("Blend: Screen").assertExists()
         assertEquals(
             com.kinetix3d.model.BlendMode.SCREEN,
-            holder.timeline.demoState.activeComposition().clips.getValue("Winter Olympics").blendMode,
+            holder.timeline.demoState
+                .activeComposition()
+                .clips
+                .getValue("Winter Olympics")
+                .blendMode,
         )
     }
 
@@ -357,8 +366,10 @@ class Task052FxColorInspectorsHardeningTest {
         header.performClick()
         assertEquals(
             "Expanded",
-            rule.onNode(hasContentDescription("Clip timing and transition", substring = true))
-                .fetchSemanticsNode().config[SemanticsProperties.StateDescription],
+            rule
+                .onNode(hasContentDescription("Clip timing and transition", substring = true))
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.StateDescription],
         )
     }
 
@@ -367,7 +378,11 @@ class Task052FxColorInspectorsHardeningTest {
         val holder = newHolder()
         holder.timeline.selectedClipIdState.value = "Winter Olympics"
         setExtras(holder)
-        rule.onNode(hasContentDescription("Clip timing and transition", substring = true)).performScrollTo().performClick()
+        rule
+            .onNode(
+                hasContentDescription("Clip timing and transition", substring = true),
+            ).performScrollTo()
+            .performClick()
         rule.onNodeWithContentDescription("Reverse clip playback").performScrollTo().performClick()
         val feedback = rule.onNodeWithText("Clip playback toggled").fetchSemanticsNode()
         assertEquals(
@@ -384,7 +399,11 @@ class Task052FxColorInspectorsHardeningTest {
         val holder = newHolder()
         holder.timeline.selectedClipIdState.value = "Winter Olympics"
         setExtras(holder)
-        rule.onNode(hasContentDescription("Clip timing and transition", substring = true)).performScrollTo().performClick()
+        rule
+            .onNode(
+                hasContentDescription("Clip timing and transition", substring = true),
+            ).performScrollTo()
+            .performClick()
         rule.onNodeWithContentDescription("Insert freeze frame").performScrollTo().performClick()
         rule.onNodeWithText("Freeze frame inserted").assertExists()
     }
@@ -396,7 +415,11 @@ class Task052FxColorInspectorsHardeningTest {
         holder.timeline.toggleTrackLock("V1")
         setExtras(holder)
         assertTrue(rule.onAllNodes(hasStateDescription("Locked")).fetchSemanticsNodes().isNotEmpty())
-        rule.onNode(hasContentDescription("Clip timing and transition", substring = true)).performScrollTo().performClick()
+        rule
+            .onNode(
+                hasContentDescription("Clip timing and transition", substring = true),
+            ).performScrollTo()
+            .performClick()
         rule.onNodeWithContentDescription("Reverse clip playback").performScrollTo().performClick()
         assertEquals("Unlock track to edit", holder.statusBannerEventState.value?.message)
         rule.onNodeWithContentDescription("Insert freeze frame").performScrollTo().performClick()
@@ -412,7 +435,11 @@ class Task052FxColorInspectorsHardeningTest {
         holder.timeline.selectedClipIdState.value = "Winter Olympics"
         holder.timeline.toggleTrackLock("V2")
         setExtras(holder)
-        rule.onNode(hasContentDescription("Clip timing and transition", substring = true)).performScrollTo().performClick()
+        rule
+            .onNode(
+                hasContentDescription("Clip timing and transition", substring = true),
+            ).performScrollTo()
+            .performClick()
         val chip = rule.onAllNodes(hasContentDescription("Transition:", substring = true)).onFirst()
         chip.performScrollTo().performClick()
         assertEquals("Unlock track to edit", holder.statusBannerEventState.value?.message)
@@ -427,7 +454,11 @@ class Task052FxColorInspectorsHardeningTest {
         setExtras(holder)
         rule.onNodeWithContentDescription("Open OmniTrackpad").assertExists()
         rule.onNodeWithContentDescription("Open Presets").assertExists()
-        rule.onNode(hasContentDescription("Clip timing and transition", substring = true)).performScrollTo().performClick()
+        rule
+            .onNode(
+                hasContentDescription("Clip timing and transition", substring = true),
+            ).performScrollTo()
+            .performClick()
         rule.onNodeWithContentDescription("Reverse clip playback").performScrollTo().assertExists()
         rule.onNodeWithContentDescription("Insert freeze frame").performScrollTo().assertExists()
     }
