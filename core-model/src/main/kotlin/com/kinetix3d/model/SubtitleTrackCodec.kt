@@ -260,7 +260,13 @@ object SubtitleTrackCodec {
         config: SubtitleValidationConfig = SubtitleValidationConfig(),
     ): List<SubtitleDiagnostic> {
         val cpsLimit =
-            if (!config.maxCharsPerSecond.isFinite() || config.maxCharsPerSecond <= 0f) 20f else config.maxCharsPerSecond
+            if (!config.maxCharsPerSecond.isFinite() ||
+                config.maxCharsPerSecond <= 0f
+            ) {
+                20f
+            } else {
+                config.maxCharsPerSecond
+            }
         val minDuration = config.minDurationUs.coerceAtLeast(0L)
         val maxDuration = config.maxDurationUs.coerceAtLeast(0L)
         val minGap = config.minGapUs.coerceAtLeast(0L)
@@ -283,22 +289,14 @@ object SubtitleTrackCodec {
             if (duration > 0L) {
                 val visible = cue.text.count { it != '\n' && it != '\r' }
                 val cps = visible / (duration / 1_000_000.0)
-                if (cps > cpsLimit) {
-                    out += diag(SubtitleDiagnosticCode.EXCESSIVE_CPS, line, cue, "cps %.2f > %.2f".format(cps, cpsLimit))
-                }
+                if (cps > cpsLimit) out += diag(SubtitleDiagnosticCode.EXCESSIVE_CPS, line, cue, "cps $cps > $cpsLimit")
             }
         }
         val sorted = track.cues.sortedWith(compareBy({ it.startUs }, { it.endUs }, { it.index }))
         var runningMaxEndUs = Long.MIN_VALUE
         sorted.forEachIndexed { pos, cue ->
             if (runningMaxEndUs != Long.MIN_VALUE && cue.startUs < saturatingAdd(runningMaxEndUs, minGap)) {
-                out +=
-                    diag(
-                        SubtitleDiagnosticCode.OVERLAPPING_CUES,
-                        pos + 1,
-                        cue,
-                        "start ${cue.startUs} < previous end + gap",
-                    )
+                out += diag(SubtitleDiagnosticCode.OVERLAPPING_CUES, pos + 1, cue, "overlap")
             }
             runningMaxEndUs = maxOf(runningMaxEndUs, cue.endUs)
         }
@@ -395,13 +393,8 @@ object SubtitleTrackCodec {
         line == "WEBVTT" || line.startsWith("WEBVTT ") || line.startsWith("WEBVTT\t")
 
     private fun isWebVttMetaBlock(lead: String): Boolean =
-        lead == "NOTE" ||
-            lead.startsWith("NOTE ") ||
-            lead.startsWith("NOTE\t") ||
-            lead == "STYLE" ||
-            lead.startsWith("STYLE ") ||
-            lead == "REGION" ||
-            lead.startsWith("REGION ")
+        listOf("NOTE", "STYLE", "REGION")
+            .any { lead == it || lead.startsWith("$it ") || lead.startsWith("$it\t") }
 
     private fun parseCueTiming(
         line: String,
@@ -410,7 +403,8 @@ object SubtitleTrackCodec {
     ): Pair<Long?, Long?> {
         val arrow = line.indexOf("-->")
         val startToken = line.substring(0, arrow).trim()
-        val endToken = line.substring(arrow + 3).trim().split(WHITESPACE).firstOrNull().orEmpty()
+        val endPart = line.substring(arrow + 3).trim()
+        val endToken = endPart.split(WHITESPACE).firstOrNull().orEmpty()
         return parseTimestampUs(startToken, lineNumber, diagnostics) to
             parseTimestampUs(endToken, lineNumber, diagnostics)
     }
@@ -482,7 +476,12 @@ object SubtitleTrackCodec {
             .trim()
 
     private fun sanitizeMetadata(value: String?): String? =
-        value?.replace("\r\n", " ")?.replace('\r', ' ')?.replace('\n', ' ')?.trim()?.ifEmpty { null }
+        value
+            ?.replace("\r\n", " ")
+            ?.replace('\r', ' ')
+            ?.replace('\n', ' ')
+            ?.trim()
+            ?.ifEmpty { null }
 
     private fun formatTimestamp(
         us: Long,
@@ -506,11 +505,12 @@ object SubtitleTrackCodec {
     private fun saturatingAdd(
         a: Long,
         b: Long,
-    ): Long = when {
-        b > 0L && a > Long.MAX_VALUE - b -> Long.MAX_VALUE
-        b < 0L && a < Long.MIN_VALUE - b -> Long.MIN_VALUE
-        else -> a + b
-    }
+    ): Long =
+        when {
+            b > 0L && a > Long.MAX_VALUE - b -> Long.MAX_VALUE
+            b < 0L && a < Long.MIN_VALUE - b -> Long.MIN_VALUE
+            else -> a + b
+        }
 
     private fun wrapText(
         text: String,
@@ -521,15 +521,14 @@ object SubtitleTrackCodec {
         for (paragraph in text.replace("\r\n", "\n").replace('\r', '\n').split('\n')) {
             var current = ""
             for (word in paragraph.trim().split(WHITESPACE).filter { it.isNotEmpty() }) {
-                current =
-                    when {
-                        current.isEmpty() -> word
-                        current.length + 1 + word.length <= maxChars -> "$current $word"
-                        else -> {
-                            lines += current
-                            word
-                        }
-                    }
+                if (current.isEmpty()) {
+                    current = word
+                } else if (current.length + 1 + word.length <= maxChars) {
+                    current = "$current $word"
+                } else {
+                    lines += current
+                    current = word
+                }
             }
             if (current.isNotEmpty()) lines += current
         }
