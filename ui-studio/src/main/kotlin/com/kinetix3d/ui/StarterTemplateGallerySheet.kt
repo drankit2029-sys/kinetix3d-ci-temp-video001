@@ -295,7 +295,7 @@ fun StarterTemplateGallerySheet(
                     Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .heightIn(max = minOf(360.dp, (screenHeightDp * bodyFraction).dp))
+                        .heightIn(max = minOf(320.dp, (screenHeightDp * bodyFraction).dp))
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
