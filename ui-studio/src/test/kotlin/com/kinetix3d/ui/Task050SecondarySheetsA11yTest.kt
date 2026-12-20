@@ -2,10 +2,10 @@ package com.kinetix3d.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -101,7 +101,10 @@ class Task050SecondarySheetsA11yTest {
                 AudioMixerSheet(
                     visible = true,
                     onDismiss = {},
-                    tracks = listOf(TrackNode(trackId = "t1", type = TrackType.AUDIO, name = "Dialogue", isMuted = muted)),
+                    tracks =
+                        listOf(
+                            TrackNode(trackId = "t1", type = TrackType.AUDIO, name = "Dialogue", isMuted = muted),
+                        ),
                     masterAudio = AudioBusSpec(),
                     selectedClip = null,
                     onTrackMutedChange = { _, value -> muted = value },
@@ -120,7 +123,11 @@ class Task050SecondarySheetsA11yTest {
         toggle.performClick()
         assertEquals(
             "On",
-            composeRule.onNodeWithContentDescription("Mute Dialogue").fetchSemanticsNode().config[SemanticsProperties.StateDescription],
+            composeRule
+                .onNodeWithContentDescription(
+                    "Mute Dialogue",
+                ).fetchSemanticsNode()
+                .config[SemanticsProperties.StateDescription],
         )
     }
 
