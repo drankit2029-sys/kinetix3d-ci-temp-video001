@@ -1,11 +1,15 @@
 package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,16 +21,23 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,7 +52,9 @@ import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.workspace.WorkspacePaneType
+import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MaskInspectorDeck(
     modifier: Modifier = Modifier,
@@ -62,6 +75,17 @@ fun MaskInspectorDeck(
 ) {
     val fallbackId = if (clipId.isNotEmpty()) "mask-$clipId" else "mask-1"
     val id = currentShape?.polygonId ?: fallbackId
+    val fontScale = LocalDensity.current.fontScale
+    var clearedFeedback by remember { mutableStateOf(false) }
+    LaunchedEffect(clearedFeedback) {
+        if (clearedFeedback) {
+            delay(2_000L)
+            clearedFeedback = false
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { clearedFeedback = false }
+    }
     var feather by remember(clipId, currentShape?.polygonId, currentShape?.feather) {
         mutableFloatStateOf(currentShape?.feather ?: 0f)
     }
@@ -87,6 +111,7 @@ fun MaskInspectorDeck(
             modifier
                 .fillMaxWidth()
                 .then(if (enableScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .semantics { if (isLocked) stateDescription = "Locked" }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -94,13 +119,15 @@ fun MaskInspectorDeck(
             text = "Mask",
             color = LocalKinetixColors.current.inkPrimary,
             fontSize = 13.sp,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = if (fontScale >= 1.5f) 2 else 1,
+            softWrap = fontScale >= 1.5f,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() },
         )
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             MaskPresetPill("Rect") {
                 guardedPreset(
@@ -158,10 +185,11 @@ fun MaskInspectorDeck(
             onValueChangeFinished = { guardedOpacity(opacity, true) },
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier
@@ -177,7 +205,10 @@ fun MaskInspectorDeck(
                                 guardedInvert(next)
                             }
                         },
-                    ).semantics(mergeDescendants = true) { contentDescription = "Invert mask" }
+                    ).semantics(mergeDescendants = true) {
+                        contentDescription = "Invert mask"
+                        stateDescription = if (invert) "On" else "Off"
+                    }
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -191,6 +222,7 @@ fun MaskInspectorDeck(
                         },
                     maxLines = 1,
                     softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                     fontSize = 11.sp,
                 )
             }
@@ -207,7 +239,12 @@ fun MaskInspectorDeck(
                     guardedMode(mode)
                 },
                 minTouchTarget = 48.dp,
-                modifier = Modifier.weight(1f),
+                modifier =
+                    if (fontScale >= 1.5f) {
+                        Modifier.fillMaxWidth()
+                    } else {
+                        Modifier.widthIn(min = 180.dp).weight(1f, fill = true)
+                    },
                 equalWeight = true,
             )
         }
@@ -215,18 +252,32 @@ fun MaskInspectorDeck(
             Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 48.dp)
-                .semantics(mergeDescendants = true) {}
+                .border(
+                    1.dp,
+                    LocalKinetixColors.current.semanticDanger.copy(alpha = 0.5f),
+                    RoundedCornerShape(StudioShapeTokens.radiusMd),
+                ).semantics(mergeDescendants = true) {}
                 .clickable(role = Role.Button, onClickLabel = "Clear mask") {
                     guardedClear()
+                    if (!isLocked) clearedFeedback = true
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "Clear Mask",
-                color = LocalKinetixColors.current.inkPrimary,
-                maxLines = 1,
-                softWrap = false,
+                color = LocalKinetixColors.current.semanticDanger,
+                maxLines = if (fontScale >= 1.5f) 2 else 1,
+                softWrap = fontScale >= 1.5f,
+                overflow = TextOverflow.Ellipsis,
                 fontSize = 12.sp,
+            )
+        }
+        if (clearedFeedback && !isLocked) {
+            Text(
+                text = "Mask cleared",
+                color = LocalKinetixColors.current.accentPrimary,
+                fontSize = 11.sp,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
     }
@@ -247,12 +298,13 @@ private fun MaskPresetPill(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
+        val pillFontScale = LocalDensity.current.fontScale
         Text(
             text = label,
             color = LocalKinetixColors.current.inkPrimary,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip,
+            maxLines = if (pillFontScale >= 1.5f) 2 else 1,
+            softWrap = pillFontScale >= 1.5f,
+            overflow = TextOverflow.Ellipsis,
             fontSize = 11.sp,
         )
     }

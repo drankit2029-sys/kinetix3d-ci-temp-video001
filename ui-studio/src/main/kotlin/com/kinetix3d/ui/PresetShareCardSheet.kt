@@ -17,8 +17,11 @@ import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -56,8 +60,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -242,6 +248,7 @@ object PresetShareCardUiHelper {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PresetShareCardSheet(
     visible: Boolean,
@@ -275,23 +282,30 @@ fun PresetShareCardSheet(
         onDismiss()
     }
 
-    // TASK-048 §4.3: inline "Copied" confirmation, auto-cleared after 2 s.
-    var copiedFeedback by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(copiedFeedback) {
+    // TASK-048 §4.3 / TASK-051 §4.1: single "Copied" feedback with a nonce so repeated
+    // copies restart the 2 s auto-clear timer.
+    var copiedFeedback by remember(visible) { mutableStateOf<String?>(null) }
+    var copyNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(copiedFeedback, copyNonce) {
         if (copiedFeedback != null) {
             delay(2_000L)
             copiedFeedback = null
         }
     }
+    DisposableEffect(Unit) {
+        onDispose { copiedFeedback = null }
+    }
 
     fun copyText(
         label: String,
         text: String,
+        feedbackLabel: String,
     ) {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         if (clipboard != null) {
             clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
-            copiedFeedback = "Copied"
+            copiedFeedback = feedbackLabel
+            copyNonce++
         }
     }
 
@@ -318,6 +332,14 @@ fun PresetShareCardSheet(
         }
 
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    var dismissedEncodeError by remember { mutableStateOf<String?>(null) }
+    var dismissedDecodeError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(encodeState) {
+        if (encodeState !is PresetEncodeState.Error) dismissedEncodeError = null
+    }
+    LaunchedEffect(decodeState) {
+        if (decodeState !is PresetDecodeState.Error) dismissedDecodeError = null
+    }
     var pngError by rememberSaveable(visible) { mutableStateOf<String?>(null) }
     var isExportingPng by remember(visible) { mutableStateOf(false) }
     var activeExportJob by remember { mutableStateOf<Job?>(null) }
@@ -332,6 +354,7 @@ fun PresetShareCardSheet(
             activeExportJob?.cancel()
             activeExportJob = null
             isExportingPng = false
+            copiedFeedback = null
         }
     }
     StudioBottomSheet(
@@ -359,12 +382,23 @@ fun PresetShareCardSheet(
                         .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (screenHeightDp >= 500) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ObsidianIconButton(
+                            icon = StudioIcons.Close,
+                            contentDescription = "Close",
+                            onClick = ::dismiss,
+                            minTouchTarget = 48.dp,
+                        )
+                    }
+                }
                 ObsidianSegmentedBar(
                     items = listOf("Share Card", "Import Link"),
                     selectedIndex = selectedTab,
                     onSelect = { selectedTab = it },
                     modifier = Modifier.fillMaxWidth(),
                     minTouchTarget = 48.dp,
+                    equalWeight = true,
                 )
 
                 if (selectedTab == 0) {
@@ -392,20 +426,23 @@ fun PresetShareCardSheet(
 
                     when (val state = encodeState) {
                         is PresetEncodeState.Ready -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 ObsidianPillBadge(
                                     text = "${state.payloadBytes} / ${PresetShareCardCodec.MAX_PAYLOAD_BYTES} B",
                                     statusColor = LocalKinetixColors.current.accentPrimary,
                                 )
-                                Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "Scan to import this preset",
                                     color = LocalKinetixColors.current.inkSecondary,
                                     style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    softWrap = false,
+                                    maxLines = 2,
+                                    softWrap = true,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
                                 )
                             }
                             val qrMatrix = remember(state.shareUrl, qrEncoder) { qrEncoder(state.shareUrl) }
@@ -415,7 +452,7 @@ fun PresetShareCardSheet(
                                     modifier = Modifier.fillMaxWidth(),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Canvas(modifier = Modifier.size(qrSize)) {
+                                    Canvas(modifier = Modifier.size(qrSize).semantics { contentDescription = "Preset share QR code" }) {
                                         drawRect(Color.White)
                                         val quiet = 4
                                         val total = qrMatrix.size + 2 * quiet
@@ -459,12 +496,24 @@ fun PresetShareCardSheet(
                                 }
                             }
                             pngError?.let { err ->
-                                Text(
-                                    text = err,
-                                    color = LocalKinetixColors.current.semanticDanger,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2,
-                                )
+                                Row(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .semantics { liveRegion = LiveRegionMode.Polite },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = err,
+                                        color = LocalKinetixColors.current.semanticDanger,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 3,
+                                        softWrap = true,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    DismissButton { pngError = null }
+                                }
                             }
                             PresetSheetButton(
                                 label = "Share Card PNG",
@@ -507,20 +556,31 @@ fun PresetShareCardSheet(
                                         }
                                     }
                                 },
-                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !isExportingPng,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .semantics { stateDescription = if (isExportingPng) "Exporting PNG" else "Ready" },
                                 accent = true,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 PresetSheetButton(
                                     label = "Copy Link",
-                                    onClick = { copyText("Kinetix3D Studio Preset", state.shareUrl) },
-                                    modifier = Modifier.weight(1f),
+                                    onClick = { copyText("Kinetix3D Studio Preset", state.shareUrl, "Copied share link") },
+                                    modifier = Modifier.widthIn(min = 120.dp),
                                     accent = true,
                                 )
                                 PresetSheetButton(
                                     label = "Copy Breakdown",
-                                    onClick = { copyText("Kinetix3D Studio Preset Breakdown", state.breakdownText) },
-                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        copyText("Kinetix3D Studio Preset Breakdown", state.breakdownText, "Copied preset breakdown")
+                                    },
+                                    modifier = Modifier.widthIn(min = 120.dp),
                                 )
                             }
                             copiedFeedback?.let { feedback ->
@@ -555,7 +615,12 @@ fun PresetShareCardSheet(
                                 text = "0 / ${PresetShareCardCodec.MAX_PAYLOAD_BYTES} B",
                                 statusColor = LocalKinetixColors.current.semanticWarn,
                             )
-                            PresetErrorBanner(message = state.message)
+                            if (dismissedEncodeError != state.message) {
+                                PresetErrorBanner(
+                                    message = state.message,
+                                    onDismiss = { dismissedEncodeError = state.message },
+                                )
+                            }
                             Text(
                                 text = "Add a title and a creator handle such as @ankit to build a share link.",
                                 color = LocalKinetixColors.current.inkMuted,
@@ -640,7 +705,12 @@ fun PresetShareCardSheet(
                         }
 
                         is PresetDecodeState.Error -> {
-                            PresetErrorBanner(message = state.message)
+                            if (dismissedDecodeError != state.message) {
+                                PresetErrorBanner(
+                                    message = state.message,
+                                    onDismiss = { dismissedDecodeError = state.message },
+                                )
+                            }
                         }
                     }
                 }
@@ -681,6 +751,7 @@ private fun PresetSheetTextField(
                     color = LocalKinetixColors.current.inkMuted,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = if (singleLine) 1 else 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             BasicTextField(
@@ -705,9 +776,11 @@ private fun PresetSheetButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     accent: Boolean = false,
+    enabled: Boolean = true,
 ) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
         modifier = modifier.defaultMinSize(minHeight = 48.dp),
         colors =
@@ -737,20 +810,50 @@ private fun PresetSheetButton(
 }
 
 @Composable
-private fun PresetErrorBanner(message: String) {
-    Box(
+private fun PresetErrorBanner(
+    message: String,
+    onDismiss: (() -> Unit)? = null,
+) {
+    Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .background(
                     LocalKinetixColors.current.semanticDanger.copy(alpha = 0.14f),
                     RoundedCornerShape(StudioShapeTokens.radiusMd),
-                ).padding(10.dp),
+                ).padding(10.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = message,
             color = LocalKinetixColors.current.semanticDanger,
             style = MaterialTheme.typography.bodySmall,
+            maxLines = 3,
+            softWrap = true,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (onDismiss != null) {
+            DismissButton(onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun DismissButton(onClick: () -> Unit) {
+    Box(
+        modifier =
+            Modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "Dismiss",
+            color = LocalKinetixColors.current.accentPrimary,
+            style = MaterialTheme.typography.labelMedium,
         )
     }
 }

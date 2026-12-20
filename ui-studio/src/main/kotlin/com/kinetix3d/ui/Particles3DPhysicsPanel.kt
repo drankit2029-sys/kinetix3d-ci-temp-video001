@@ -7,8 +7,12 @@
 
 package com.kinetix3d.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -21,15 +25,23 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.ui.theme.LocalKinetixColors
 import com.kinetix3d.ui.theme.ObsidianPillBadge
@@ -37,6 +49,7 @@ import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioDensityTokens
 import com.kinetix3d.ui.theme.StudioShapeTokens
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /** Tier-3 preview particle cap. */
@@ -90,6 +103,7 @@ private fun finiteOrDefault(
  * Obsidian particle & physics inspector. Self-contained state initialized from
  * [initial] and reported through [onStateChange].
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Particles3DPhysicsPanel(
     modifier: Modifier = Modifier,
@@ -124,6 +138,16 @@ fun Particles3DPhysicsPanel(
     latestState[0] = state
     val currentOnStateCommit by rememberUpdatedState(onStateCommit)
     val currentOnLockedAttempt by rememberUpdatedState(onLockedAttempt)
+    var resetFeedback by remember { mutableStateOf(false) }
+    var resetNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(resetFeedback, resetNonce) {
+        if (resetFeedback) {
+            delay(2_000L)
+            resetFeedback = false
+        }
+    }
+    val sectionGap =
+        if (LocalConfiguration.current.screenHeightDp < 480) 6.dp else StudioDensityTokens.sectionGap
 
     fun update(next: Particles3DPhysicsState) {
         if (isLocked) {
@@ -150,13 +174,20 @@ fun Particles3DPhysicsPanel(
     val safeTurbulence = finiteOrDefault(state.turbulence, 0.25f)
 
     Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.sectionGap),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .semantics { if (isLocked) stateDescription = "Locked" },
+        verticalArrangement = Arrangement.spacedBy(sectionGap),
     ) {
         StudioCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ParticleSectionLabel("PARTICLES 3D")
-                Spacer(Modifier.weight(1f))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                ParticleSectionLabel("PARTICLES 3D", Modifier.padding(end = 6.dp))
                 ObsidianPillBadge(
                     text = if (isTier3) "TIER-3" else "TIER-1",
                     statusColor =
@@ -186,12 +217,24 @@ fun Particles3DPhysicsPanel(
                 color = LocalKinetixColors.current.inkSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
+            if (overPreviewCap) {
+                Text(
+                    text = "Preview capped at $previewCap particles",
+                    color = LocalKinetixColors.current.semanticWarn,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
         }
 
         StudioCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ParticleSectionLabel("EMITTER")
-                Spacer(Modifier.weight(1f))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                ParticleSectionLabel("EMITTER", Modifier.padding(end = 6.dp))
                 ObsidianPillBadge(
                     text = "$liveParticles live",
                     statusColor =
@@ -283,16 +326,63 @@ fun Particles3DPhysicsPanel(
                 },
                 minTouchTarget = touchTarget,
             )
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
+                        .clickable {
+                            if (isLocked) {
+                                currentOnLockedAttempt?.invoke()
+                            } else {
+                                val defaults = Particles3DPhysicsState()
+                                state = defaults
+                                latestState[0] = defaults
+                                onStateChange(defaults)
+                                currentOnStateCommit(defaults)
+                                resetFeedback = true
+                                resetNonce++
+                            }
+                        }.padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Reset Defaults",
+                    color =
+                        if (isLocked) {
+                            LocalKinetixColors.current.inkMuted
+                        } else {
+                            LocalKinetixColors.current.accentPrimary
+                        },
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 2,
+                    softWrap = true,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (resetFeedback) {
+                Text(
+                    text = "Particles reset to defaults",
+                    color = LocalKinetixColors.current.accentPrimary,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ParticleSectionLabel(text: String) {
+private fun ParticleSectionLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
     Text(
         text = text,
         color = LocalKinetixColors.current.inkSecondary,
         style = MaterialTheme.typography.labelMedium,
+        modifier = modifier.semantics { heading() },
     )
 }
 
@@ -310,6 +400,7 @@ private fun ParticleToggleRow(
                 .defaultMinSize(minHeight = minTouchTarget)
                 .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+                .semantics(mergeDescendants = true) { stateDescription = if (checked) "On" else "Off" }
                 .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -318,6 +409,9 @@ private fun ParticleToggleRow(
             text = label,
             color = LocalKinetixColors.current.inkPrimary,
             style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            softWrap = true,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         ObsidianPillBadge(
