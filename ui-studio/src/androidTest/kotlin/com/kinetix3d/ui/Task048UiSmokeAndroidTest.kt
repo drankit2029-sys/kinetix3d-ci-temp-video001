@@ -90,9 +90,13 @@ class Task048UiSmokeAndroidTest {
     @Test
     fun stage3d_lens_and_light_presets_apply() {
         val commits = mutableListOf<Stage3DInspectorState>()
+        val changes = mutableListOf<Stage3DInspectorState>()
         rule.setContent {
             KinetixTheme {
-                Stage3DInspectorPanel(onStateCommit = { commits += it })
+                Stage3DInspectorPanel(
+                    onStateChange = { changes += it },
+                    onStateCommit = { commits += it },
+                )
             }
         }
         rule.onNodeWithText("CAMERA").performClick()
@@ -105,11 +109,13 @@ class Task048UiSmokeAndroidTest {
         )
         rule.onNodeWithText("PBR LIGHT RIG").performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("stage3d_light_preset_rim_light").performClick()
+        val rimChip = rule.onNodeWithTag("stage3d_light_preset_rim_light")
+        val rimInfo = rimChip.fetchSemanticsNode().config.toString()
+        rimChip.performClick()
         rule.waitForIdle()
         assertTrue(
-            "light preset did not commit: commits=${commits.size} " +
-                "rim=${commits.map { it.rimLight }} key=${commits.map { it.keyLight }}",
+            "light preset did not commit: changes=${changes.size} commits=${commits.size} " +
+                "rim=${commits.map { it.rimLight }} key=${commits.map { it.keyLight }} chip=$rimInfo",
             commits.size == 2 && commits[1].rimLight == 1.45f && commits[1].keyLight == 0.85f,
         )
         verifiedChecks += "stage3d_lens_and_light_presets_apply"
