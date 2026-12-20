@@ -426,7 +426,12 @@ private fun NumericKeypad(
         keys.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 row.forEach { key ->
-                    val keyTag = if (key == ".") "dot" else if (key == "-") "neg" else key
+                    val keyTag =
+                        when (key) {
+                            "." -> "dot"
+                            "-" -> "neg"
+                            else -> key
+                        }
                     KeypadButton(
                         label = key,
                         modifier = Modifier.weight(1f),
@@ -510,12 +515,18 @@ internal fun filterNumeric(text: String): String {
     for ((idx, c) in trimmed.withIndex()) {
         if (out.length >= MAX_PRECISION_INPUT_CHARS) break
         when {
-            c in '0'..'9' -> out.append(c)
+            c in '0'..'9' -> {
+                out.append(c)
+            }
+
             c == '.' && !seenDot -> {
                 seenDot = true
                 out.append(c)
             }
-            c == '-' && idx == 0 -> out.append(c)
+
+            c == '-' && idx == 0 -> {
+                out.append(c)
+            }
         }
     }
     return out.toString()

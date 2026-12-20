@@ -319,12 +319,10 @@ class Task056PillSplitContextualHardeningTest {
         val badge = rule.onNodeWithTag("bsp_split_mode_ratio_badge").fetchSemanticsNode().boundsInRoot
         assertTrue(badge.left >= 0f, "left ${badge.left}")
         assertTrue(badge.right <= rule.density.run { 320.dp.toPx() } + 0.5f, "right ${badge.right}")
-        rule
-            .onNode(
-                hasAnyAncestor(hasTestTag("bsp_split_mode_ratio_badge")) and hasText("%", substring = true),
-                useUnmergedTree = true,
-            )
-            .assert(singleLineNoEllipsis())
+        rule.onNode(
+            hasAnyAncestor(hasTestTag("bsp_split_mode_ratio_badge")) and hasText("%", substring = true),
+            useUnmergedTree = true,
+        ).assert(singleLineNoEllipsis())
         rule
             .onNodeWithTag("bsp_split_mode_overlay")
             .performTouchInput { up() }

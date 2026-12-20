@@ -57,6 +57,7 @@ import com.kinetix3d.ui.theme.StudioIcons
 import java.math.BigInteger
 
 private const val TRIM_STEP_US = 500_000L
+
 /** Overflow-safe split predicate: exact across the whole Long range with zero allocations. */
 internal fun canSplitClipAt(
     clipStartUs: Long,
@@ -76,9 +77,7 @@ internal fun safeHasMinDuration(
     startUs: Long,
     endUs: Long,
     minDur: Long,
-): Boolean {
-    return endUs > startUs && (endUs.toBigInteger() - startUs.toBigInteger()) > minDur.coerceAtLeast(0L).toBigInteger()
-}
+): Boolean = endUs > startUs && endUs.toBigInteger() - startUs.toBigInteger() > minDur.coerceAtLeast(0L).toBigInteger()
 
 /** Trim-in target clamped inside [startUs, endUs] using BigInteger arithmetic. */
 internal fun safeTrimInTarget(
