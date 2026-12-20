@@ -78,7 +78,8 @@ object EasingCurveCodec {
             "step-start", "step-end" -> return EasingParseResult(Easing.Hold, emptyList())
         }
         val open = token.indexOf('(')
-        val name = if (open >= 0) token.substring(0, open).trim().lowercase(Locale.US) else token.lowercase(Locale.US)
+        val rawName = if (open >= 0) token.substring(0, open) else token.takeWhile { it.isLetter() || it == '-' }
+        val name = rawName.trim().lowercase(Locale.US)
         if (name != "cubic-bezier" && name != "spring") {
             return easingFail(EasingCurveDiagnosticCode.UNKNOWN_EASING_FUNCTION, "Unknown easing function '$name'")
         }
@@ -98,7 +99,7 @@ object EasingCurveCodec {
             is Easing.Linear -> "linear"
             is Easing.Hold -> "step-end"
             is Easing.CubicBezier -> bezierCss(easing, p)
-            is Easing.Spring -> "spring(${springNumber(easing.stiffness, p)}, ${springNumber(easing.damping, p)})"
+            is Easing.Spring -> springCss(easing, p)
         }
     }
 
@@ -284,6 +285,15 @@ object EasingCurveCodec {
         val unsigned = t.removePrefix("+").removePrefix("-")
         if (unsigned.startsWith("0x", ignoreCase = true)) return null
         return t.toFloatOrNull()
+    }
+
+    private fun springCss(
+        easing: Easing.Spring,
+        p: Int,
+    ): String {
+        val stiffness = formatNumber(springNumber(easing.stiffness, p), p)
+        val damping = formatNumber(springNumber(easing.damping, p), p)
+        return "spring($stiffness, $damping)"
     }
 
     private fun bezierCss(
