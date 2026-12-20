@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -19,7 +20,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kinetix3d.model.QrMatrix
@@ -56,10 +56,21 @@ class Task051UiSmokeAndroidTest {
             }
 
             override fun finished(description: Description) {
-                peakPssKb = maxOf(peakPssKb, Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss)
-                    .coerceAtLeast(1)
+                peakPssKb =
+                    maxOf(peakPssKb, Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss)
+                        .coerceAtLeast(1)
                 if (peakPssKb !in 1 until PSS_LIMIT_KB) hasFailure = true
-                val json = JSONObject().put("status", if (hasFailure || verifiedChecks.size < EXPECTED_CHECKS) "FAIL" else "PASS")
+                val json =
+                    JSONObject().put(
+                        "status",
+                        if (hasFailure ||
+                            verifiedChecks.size < EXPECTED_CHECKS
+                        ) {
+                            "FAIL"
+                        } else {
+                            "PASS"
+                        },
+                    )
                 json.put("sdk_int", Build.VERSION.SDK_INT).put("pss_mb", round(peakPssKb / 1024.0 * 10.0) / 10.0)
                 json.put("verified_checks", JSONArray(verifiedChecks.toList()))
                 val dir = ctx.filesDir.resolve("wave_051_out").apply { mkdirs() }

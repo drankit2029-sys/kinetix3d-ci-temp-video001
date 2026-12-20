@@ -16,8 +16,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -63,8 +63,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -452,7 +452,13 @@ fun PresetShareCardSheet(
                                     modifier = Modifier.fillMaxWidth(),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Canvas(modifier = Modifier.size(qrSize).semantics { contentDescription = "Preset share QR code" }) {
+                                    Canvas(
+                                        modifier =
+                                            Modifier.size(qrSize).semantics {
+                                                contentDescription =
+                                                    "Preset share QR code"
+                                            },
+                                    ) {
                                         drawRect(Color.White)
                                         val quiet = 4
                                         val total = qrMatrix.size + 2 * quiet
@@ -560,7 +566,9 @@ fun PresetShareCardSheet(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .semantics { stateDescription = if (isExportingPng) "Exporting PNG" else "Ready" },
+                                        .semantics {
+                                            stateDescription = if (isExportingPng) "Exporting PNG" else "Ready"
+                                        },
                                 accent = true,
                             )
                             FlowRow(
@@ -571,14 +579,24 @@ fun PresetShareCardSheet(
                             ) {
                                 PresetSheetButton(
                                     label = "Copy Link",
-                                    onClick = { copyText("Kinetix3D Studio Preset", state.shareUrl, "Copied share link") },
+                                    onClick = {
+                                        copyText(
+                                            "Kinetix3D Studio Preset",
+                                            state.shareUrl,
+                                            "Copied share link",
+                                        )
+                                    },
                                     modifier = Modifier.widthIn(min = 120.dp),
                                     accent = true,
                                 )
                                 PresetSheetButton(
                                     label = "Copy Breakdown",
                                     onClick = {
-                                        copyText("Kinetix3D Studio Preset Breakdown", state.breakdownText, "Copied preset breakdown")
+                                        copyText(
+                                            "Kinetix3D Studio Preset Breakdown",
+                                            state.breakdownText,
+                                            "Copied preset breakdown",
+                                        )
                                     },
                                     modifier = Modifier.widthIn(min = 120.dp),
                                 )

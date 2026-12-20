@@ -164,7 +164,10 @@ class Task051SilenceDeadAirDetectorTest {
         assertTrue(plan.keptRangesUs.isEmpty())
         val breaths = plan.segments.filter { it.kind == AudioSegmentKind.BREATH }
         assertEquals(1, breaths.size)
-        assertTrue("breath duration ${breaths[0].endUs - breaths[0].startUs}", breaths[0].endUs - breaths[0].startUs in 200_000L..300_000L)
+        assertTrue(
+            "breath duration ${breaths[0].endUs - breaths[0].startUs}",
+            breaths[0].endUs - breaths[0].startUs in 200_000L..300_000L,
+        )
         val silences = plan.segments.filter { it.kind == AudioSegmentKind.SILENCE }
         assertTrue(silences.isNotEmpty())
         assertConservation(plan)
@@ -172,7 +175,13 @@ class Task051SilenceDeadAirDetectorTest {
 
     @Test
     fun `breath detection can be disabled`() {
-        val plan = detect(silence(600), alternating(250, -42f), silence(600), config = SilenceDetectorConfig(detectBreaths = false))
+        val plan =
+            detect(
+                silence(600),
+                alternating(250, -42f),
+                silence(600),
+                config = SilenceDetectorConfig(detectBreaths = false),
+            )
         assertTrue(plan.segments.none { it.kind == AudioSegmentKind.BREATH })
     }
 
@@ -203,7 +212,13 @@ class Task051SilenceDeadAirDetectorTest {
     fun `zero crossing snap stays bounded and monotonic`() {
         val audio = { detect(silence(400), tone(300, -12f), silence(400)) }
         val snapped = audio()
-        val unsnapped = detect(silence(400), tone(300, -12f), silence(400), config = SilenceDetectorConfig(zeroCrossingSearchMs = 0))
+        val unsnapped =
+            detect(
+                silence(400),
+                tone(300, -12f),
+                silence(400),
+                config = SilenceDetectorConfig(zeroCrossingSearchMs = 0),
+            )
         val a = snapped.keptRangesUs.single()
         val b = unsnapped.keptRangesUs.single()
         assertTrue(abs(a.startUs - b.startUs) <= 6_000L)
@@ -252,6 +267,7 @@ class Task051SilenceDeadAirDetectorTest {
     @Test
     fun `chunk size does not change the plan`() {
         val audio = tone(500, -12f) + silence(600) + tone(500, -12f)
+
         fun feed(chunk: Int): SilenceCutPlan {
             val detector = SilenceDeadAirDetector()
             var i = 0
@@ -278,14 +294,15 @@ class Task051SilenceDeadAirDetectorTest {
 
     @Test
     fun `non-finite samples are sanitized`() {
-        val evil = FloatArray(2_000) { i ->
-            when (i % 5) {
-                0 -> Float.NaN
-                1 -> Float.POSITIVE_INFINITY
-                2 -> Float.NEGATIVE_INFINITY
-                else -> 0.25f
+        val evil =
+            FloatArray(2_000) { i ->
+                when (i % 5) {
+                    0 -> Float.NaN
+                    1 -> Float.POSITIVE_INFINITY
+                    2 -> Float.NEGATIVE_INFINITY
+                    else -> 0.25f
+                }
             }
-        }
         val plan = detect(evil)
         assertTrue(plan.estimatedNoiseFloorDbfs.isFinite())
         assertTrue(plan.speechRatio.isFinite())

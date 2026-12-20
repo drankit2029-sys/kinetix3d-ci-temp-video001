@@ -21,8 +21,8 @@ import org.junit.runner.Description
 import org.junit.runner.RunWith
 import kotlin.math.PI
 import kotlin.math.pow
-import kotlin.math.sin
 import kotlin.math.round
+import kotlin.math.sin
 
 /**
  * TASK-051: Wave-051 hardware smoke (no Compose test rules, no UI-test framework).
@@ -42,10 +42,21 @@ class Task051HardwareSmokeAndroidTest {
             }
 
             override fun finished(description: Description) {
-                peakPssKb = maxOf(peakPssKb, Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss)
-                    .coerceAtLeast(1)
+                peakPssKb =
+                    maxOf(peakPssKb, Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss)
+                        .coerceAtLeast(1)
                 if (peakPssKb !in 1 until PSS_LIMIT_KB) hasFailure = true
-                val json = JSONObject().put("status", if (hasFailure || verifiedChecks.size < EXPECTED_CHECKS) "FAIL" else "PASS")
+                val json =
+                    JSONObject().put(
+                        "status",
+                        if (hasFailure ||
+                            verifiedChecks.size < EXPECTED_CHECKS
+                        ) {
+                            "FAIL"
+                        } else {
+                            "PASS"
+                        },
+                    )
                 json.put("sdk_int", Build.VERSION.SDK_INT).put("pss_mb", round(peakPssKb / 1024.0 * 10.0) / 10.0)
                 json.put("verified_checks", JSONArray(verifiedChecks.toList()))
                 val dir = ctx.filesDir.resolve("wave_051_out").apply { mkdirs() }
@@ -84,14 +95,15 @@ class Task051HardwareSmokeAndroidTest {
 
     @Test
     fun silence_detector_breath_and_nan_safety() {
-        val evil = FloatArray(4_800) { i ->
-            when (i % 4) {
-                0 -> Float.NaN
-                1 -> Float.POSITIVE_INFINITY
-                2 -> Float.NEGATIVE_INFINITY
-                else -> 0.1f
+        val evil =
+            FloatArray(4_800) { i ->
+                when (i % 4) {
+                    0 -> Float.NaN
+                    1 -> Float.POSITIVE_INFINITY
+                    2 -> Float.NEGATIVE_INFINITY
+                    else -> 0.1f
+                }
             }
-        }
         val detector = SilenceDeadAirDetector()
         detector.feedPcmFloat(evil)
         val nanPlan = detector.finish()
@@ -141,8 +153,14 @@ class Task051HardwareSmokeAndroidTest {
         assertEquals(8_000, particleExportCap(isTier3 = true))
         assertEquals(20_000, particlePreviewCap(isTier3 = false))
         assertEquals(0, estimatedLiveParticles(Particles3DPhysicsState(emitterRate = Float.NaN, lifetimeSec = 2f)))
-        assertEquals(0, estimatedLiveParticles(Particles3DPhysicsState(emitterRate = Float.POSITIVE_INFINITY, lifetimeSec = 2f)))
-        val overflow = estimatedLiveParticles(Particles3DPhysicsState(emitterRate = Float.MAX_VALUE, lifetimeSec = Float.MAX_VALUE))
+        assertEquals(
+            0,
+            estimatedLiveParticles(Particles3DPhysicsState(emitterRate = Float.POSITIVE_INFINITY, lifetimeSec = 2f)),
+        )
+        val overflow =
+            estimatedLiveParticles(
+                Particles3DPhysicsState(emitterRate = Float.MAX_VALUE, lifetimeSec = Float.MAX_VALUE),
+            )
         assertTrue("overflow $overflow", overflow == 0)
         assertEquals(2_500, estimatedLiveParticles(Particles3DPhysicsState(emitterRate = 1_000f, lifetimeSec = 2.5f)))
         verifiedChecks += "particles_3d_physics_caps_and_nan_math"

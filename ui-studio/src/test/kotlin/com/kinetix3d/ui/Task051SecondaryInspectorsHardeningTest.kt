@@ -57,7 +57,9 @@ class Task051SecondaryInspectorsHardeningTest {
     ) {
         rule.setContent {
             KinetixTheme {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = fontScale)) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(LocalDensity.current.density, fontScale = fontScale),
+                ) {
                     Box(Modifier.width(width.dp)) { content() }
                 }
             }
@@ -221,8 +223,22 @@ class Task051SecondaryInspectorsHardeningTest {
         invert.assertHeightIsAtLeast(48.dp)
         assertEquals("Off", invert.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         invert.performClick()
-        assertEquals("On", rule.onNodeWithContentDescription("Invert mask").fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-        assertTrue(rule.onNodeWithContentDescription("Invert mask").fetchSemanticsNode().config.contains(SemanticsProperties.ToggleableState))
+        assertEquals(
+            "On",
+            rule
+                .onNodeWithContentDescription(
+                    "Invert mask",
+                ).fetchSemanticsNode()
+                .config[SemanticsProperties.StateDescription],
+        )
+        assertTrue(
+            rule
+                .onNodeWithContentDescription(
+                    "Invert mask",
+                ).fetchSemanticsNode()
+                .config
+                .contains(SemanticsProperties.ToggleableState),
+        )
     }
 
     @Test
@@ -251,7 +267,10 @@ class Task051SecondaryInspectorsHardeningTest {
         clear.performClick()
         assertEquals(1, cleared)
         val feedback = rule.onNodeWithText("Mask cleared").fetchSemanticsNode()
-        assertEquals(androidx.compose.ui.semantics.LiveRegionMode.Polite, feedback.config[SemanticsProperties.LiveRegion])
+        assertEquals(
+            androidx.compose.ui.semantics.LiveRegionMode.Polite,
+            feedback.config[SemanticsProperties.LiveRegion],
+        )
     }
 
     @Test
@@ -316,7 +335,10 @@ class Task051SecondaryInspectorsHardeningTest {
         val sphere = rule.onNodeWithText("Sphere collider").performScrollTo().assertHeightIsAtLeast(48.dp)
         assertEquals("Off", sphere.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         sphere.performClick()
-        assertEquals("On", rule.onNodeWithText("Sphere collider").fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertEquals(
+            "On",
+            rule.onNodeWithText("Sphere collider").fetchSemanticsNode().config[SemanticsProperties.StateDescription],
+        )
     }
 
     @Test
@@ -349,7 +371,10 @@ class Task051SecondaryInspectorsHardeningTest {
         rule.onNodeWithText("2500 live").assertExists()
         rule.onNodeWithText("≤ 2k prev · ≤ 8k exp").assertExists()
         val warning = rule.onNodeWithText("Preview capped at 2000 particles").fetchSemanticsNode()
-        assertEquals(androidx.compose.ui.semantics.LiveRegionMode.Polite, warning.config[SemanticsProperties.LiveRegion])
+        assertEquals(
+            androidx.compose.ui.semantics.LiveRegionMode.Polite,
+            warning.config[SemanticsProperties.LiveRegion],
+        )
     }
 
     @Test
@@ -359,10 +384,17 @@ class Task051SecondaryInspectorsHardeningTest {
             initial = Particles3DPhysicsState(emitterRate = 500f, gravity = 1f),
             onStateChange = { changed = it },
         )
-        rule.onNodeWithText("Reset Defaults").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        rule
+            .onNodeWithText("Reset Defaults")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
         assertEquals(Particles3DPhysicsState(), changed)
         val feedback = rule.onNodeWithText("Particles reset to defaults").fetchSemanticsNode()
-        assertEquals(androidx.compose.ui.semantics.LiveRegionMode.Polite, feedback.config[SemanticsProperties.LiveRegion])
+        assertEquals(
+            androidx.compose.ui.semantics.LiveRegionMode.Polite,
+            feedback.config[SemanticsProperties.LiveRegion],
+        )
     }
 
     @Test

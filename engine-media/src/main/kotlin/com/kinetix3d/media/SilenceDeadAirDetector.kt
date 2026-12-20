@@ -1,14 +1,9 @@
 /*
  * Kinetix3D Studio — engine-media
  * TASK-051 WS-1: streaming silence, breath and dead-air detector.
- *
- * Strict purity invariant: zero android.* imports. Memory is O(frameSamples)
- * scratch plus one compact summary per hop (RMS dBFS, peak dBFS, ZCR and the
- * first zero-crossing offset); raw PCM is never retained for the whole stream.
- *
- * Half-open timestamp convention: every range is [startUs, endUs) with exact
- * duration endUs - startUs. Adjacent ranges are contiguous or strictly
- * monotonic (prev.endUs <= next.startUs).
+ * Zero android.* imports; O(frameSamples) scratch plus one compact summary
+ * per hop (raw PCM is never retained). Every range is half-open [startUs,
+ * endUs) with exact duration endUs - startUs.
  */
 
 package com.kinetix3d.media
@@ -21,14 +16,12 @@ import kotlin.math.exp
 import kotlin.math.log10
 import kotlin.math.sqrt
 
-/** Classification of one activity segment. */
 enum class AudioSegmentKind {
     SPEECH,
     SILENCE,
     BREATH,
 }
 
-/** Half-open microsecond interval [startUs, endUs). */
 data class TimeRangeUs(
     val startUs: Long,
     val endUs: Long,
@@ -64,14 +57,20 @@ data class SilenceDetectorConfig(
         val hold = if (holdThresholdDb.isFinite()) holdThresholdDb.coerceIn(-110f, -6f) else -42f
         val onset =
             if (onsetThresholdDb.isFinite()) {
-                onsetThresholdDb.coerceIn(hold + 1f, 0f)
+                onsetThresholdDb.coerceIn(
+                    hold + 1f,
+                    0f,
+                )
             } else {
                 maxOf(-36f, hold + 1f).coerceAtMost(0f)
             }
         val breathMin = if (breathMinDb.isFinite()) breathMinDb.coerceIn(-110f, -10f) else -55f
         val breathMax =
             if (breathMaxDb.isFinite()) {
-                breathMaxDb.coerceIn(breathMin + 1f, 0f)
+                breathMaxDb.coerceIn(
+                    breathMin + 1f,
+                    0f,
+                )
             } else {
                 maxOf(-34f, breathMin + 1f).coerceAtMost(0f)
             }
@@ -91,20 +90,17 @@ data class SilenceDetectorConfig(
             breathMaxDb = breathMax,
             maxBreathDurationMs = maxBreathDurationMs.coerceIn(20, 2_000),
             zeroCrossingSearchMs = zeroCrossingSearchMs.coerceIn(0, 25),
-            noiseFloorTauDownSec =
-                if (noiseFloorTauDownSec.isFinite() && noiseFloorTauDownSec > 0f) {
-                    noiseFloorTauDownSec.coerceIn(0.02f, 10f)
-                } else {
-                    0.2f
-                },
-            noiseFloorTauUpSec =
-                if (noiseFloorTauUpSec.isFinite() && noiseFloorTauUpSec > 0f) {
-                    noiseFloorTauUpSec.coerceIn(0.1f, 30f)
-                } else {
-                    4.0f
-                },
+            noiseFloorTauDownSec = positiveTau(noiseFloorTauDownSec, 0.02f, 10f, 0.2f),
+            noiseFloorTauUpSec = positiveTau(noiseFloorTauUpSec, 0.1f, 30f, 4.0f),
         )
     }
+
+    private fun positiveTau(
+        value: Float,
+        min: Float,
+        max: Float,
+        fallback: Float,
+    ): Float = if (value.isFinite() && value > 0f) value.coerceIn(min, max) else fallback
 }
 
 /** One classified segment with aggregate features over its hops. */
@@ -138,7 +134,13 @@ class SilenceDeadAirDetector(
     private val hopSamples = (cfg.sampleRateHz.toLong() * cfg.hopDurationMs / 1000L).toInt().coerceAtLeast(1)
     private val zcSearchSamples = (cfg.sampleRateHz.toLong() * cfg.zeroCrossingSearchMs / 1000L).toInt()
 
-    private class Hop(val startSample: Long, val rmsDbfs: Float, val peakDbfs: Float, val zcr: Float, val zcOffset: Short)
+    private class Hop(
+        val startSample: Long,
+        val rmsDbfs: Float,
+        val peakDbfs: Float,
+        val zcr: Float,
+        val zcOffset: Short,
+    )
 
     private val hops = mutableListOf<Hop>()
     private val window = FloatArray(frameSamples)
@@ -393,26 +395,16 @@ class SilenceDeadAirDetector(
         totalUs: Long,
     ): List<AudioActivitySegment> =
         kinds.map { (kind, range) ->
-            var sumRms = 0.0
-            var peak = -120f
-            var sumZcr = 0.0
-            var count = 0
-            for (k in range) {
-                val hop = hops[k]
-                sumRms += hop.rmsDbfs
-                if (hop.peakDbfs > peak) peak = hop.peakDbfs
-                sumZcr += hop.zcr
-                count++
-            }
+            val segHops = range.map { hops[it] }
             val startUs = us(hops[range.first].startSample)
             val endUs = if (range.last + 1 < hops.size) us(hops[range.last + 1].startSample) else totalUs
             AudioActivitySegment(
                 kind = kind,
                 startUs = startUs,
                 endUs = endUs,
-                meanRmsDbfs = if (count > 0) (sumRms / count).toFloat() else -120f,
-                peakDbfs = peak,
-                meanZcr = if (count > 0) (sumZcr / count).toFloat() else 0f,
+                meanRmsDbfs = segHops.map { it.rmsDbfs }.average().toFloat(),
+                peakDbfs = segHops.maxOf { it.peakDbfs },
+                meanZcr = segHops.map { it.zcr }.average().toFloat(),
             )
         }
 
@@ -435,13 +427,28 @@ class SilenceDeadAirDetector(
             }
         val snapUs = msUs(cfg.zeroCrossingSearchMs)
         val snapped =
-            raw.map { range ->
-                if (snapUs <= 0L || zcTimes.isEmpty()) return@map range
-                // Clamped edges stay at the stream bounds; only interior boundaries snap.
-                val start = if (range.startUs == 0L) 0L else nearestZc(zcTimes, range.startUs, snapUs) ?: range.startUs
-                val end = if (range.endUs == totalUs) totalUs else nearestZc(zcTimes, range.endUs, snapUs) ?: range.endUs
-                if (start < end && start >= 0L && end <= totalUs) TimeRangeUs(start, end) else range
-            }.sortedBy { it.startUs }
+            raw
+                .map { range ->
+                    if (snapUs <= 0L || zcTimes.isEmpty()) return@map range
+                    // Clamped edges stay at the stream bounds; only interior boundaries snap.
+                    val start =
+                        if (range.startUs ==
+                            0L
+                        ) {
+                            0L
+                        } else {
+                            nearestZc(zcTimes, range.startUs, snapUs) ?: range.startUs
+                        }
+                    val end =
+                        if (range.endUs ==
+                            totalUs
+                        ) {
+                            totalUs
+                        } else {
+                            nearestZc(zcTimes, range.endUs, snapUs) ?: range.endUs
+                        }
+                    if (start < end && start >= 0L && end <= totalUs) TimeRangeUs(start, end) else range
+                }.sortedBy { it.startUs }
         val coalesced = mutableListOf<TimeRangeUs>()
         snapped.forEach { range ->
             val last = coalesced.lastOrNull()
