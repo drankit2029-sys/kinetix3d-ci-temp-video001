@@ -355,6 +355,7 @@ class Task049CreatorWorkflowsA11yTest {
 
     @Test
     fun `narrow 360dp at 2x font scale keeps card metadata and cta`() {
+        val visibleState = mutableStateOf(true)
         composeRule.setContent {
             KinetixTheme {
                 CompositionLocalProvider(
@@ -362,7 +363,7 @@ class Task049CreatorWorkflowsA11yTest {
                 ) {
                     Box(Modifier.width(360.dp)) {
                         StarterTemplateGallerySheet(
-                            visibleState = mutableStateOf(true),
+                            visibleState = visibleState,
                             onSelectTemplate = {},
                             onDismiss = {},
                         )
@@ -397,10 +398,11 @@ class Task049CreatorWorkflowsA11yTest {
 
     @Test
     fun `hidden sheet excludes close and cta from semantics`() {
+        val hidden = mutableStateOf(false)
         composeRule.setContent {
             KinetixTheme {
                 StarterTemplateGallerySheet(
-                    visibleState = mutableStateOf(false),
+                    visibleState = hidden,
                     onSelectTemplate = {},
                     onDismiss = {},
                 )
