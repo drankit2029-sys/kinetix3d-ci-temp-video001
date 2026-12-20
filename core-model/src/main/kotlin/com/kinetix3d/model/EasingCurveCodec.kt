@@ -64,9 +64,11 @@ object EasingCurveCodec {
     const val MAX_KEYFRAMES = 10_000
 
     fun parseCssEasing(input: String): EasingParseResult {
-        if (exceedsUtf8ByteLimit(input, MAX_INPUT_BYTES)) return easingFail(INPUT_TOO_LARGE, "Input exceeds byte limit")
+        if (exceedsUtf8ByteLimit(input, MAX_INPUT_BYTES)) {
+            return easingFail(EasingCurveDiagnosticCode.INPUT_TOO_LARGE, "Input exceeds byte limit")
+        }
         val token = input.trim()
-        if (token.isEmpty()) return easingFail(EMPTY_INPUT, "Empty easing")
+        if (token.isEmpty()) return easingFail(EasingCurveDiagnosticCode.EMPTY_INPUT, "Empty easing")
         when (token.lowercase(Locale.US)) {
             "linear" -> return EasingParseResult(Easing.Linear, emptyList())
             "ease" -> return EasingParseResult(Easing.CubicBezier(0.25f, 0.1f, 0.25f, 1f), emptyList())
@@ -78,9 +80,11 @@ object EasingCurveCodec {
         val open = token.indexOf('(')
         val name = if (open >= 0) token.substring(0, open).trim().lowercase(Locale.US) else token.lowercase(Locale.US)
         if (name != "cubic-bezier" && name != "spring") {
-            return easingFail(UNKNOWN_EASING_FUNCTION, "Unknown easing function '$name'")
+            return easingFail(EasingCurveDiagnosticCode.UNKNOWN_EASING_FUNCTION, "Unknown easing function '$name'")
         }
-        if (open < 0 || !token.endsWith(")")) return easingFail(MALFORMED_SYNTAX, "Missing parentheses")
+        if (open < 0 || !token.endsWith(")")) {
+            return easingFail(EasingCurveDiagnosticCode.MALFORMED_SYNTAX, "Missing parentheses")
+        }
         val args = token.substring(open + 1, token.length - 1).split(',').map { it.trim() }
         return if (name == "spring") parseSpringArgs(args) else parseBezierArgs(args)
     }
@@ -102,12 +106,14 @@ object EasingCurveCodec {
         outTangent: LottieTangent,
         inTangent: LottieTangent,
     ): EasingParseResult {
-        if (!outTangent.isFinite || !inTangent.isFinite) return easingFail(MALFORMED_NUMBER, "Tangents must be finite")
+        if (!outTangent.isFinite || !inTangent.isFinite) {
+            return easingFail(EasingCurveDiagnosticCode.MALFORMED_NUMBER, "Tangents must be finite")
+        }
         val ox = unitOrZero(outTangent.x)
         val ix = unitOrZero(inTangent.x)
         val diagnostics =
             if (ox != outTangent.x || ix != inTangent.x) {
-                listOf(EasingCurveDiagnostic(LOTTIE_X_CLAMPED, 1, "Lottie x clamped into [0, 1]"))
+                listOf(EasingCurveDiagnosticCode.LOTTIE_X_CLAMPED.diag(1, "Lottie x clamped into [0, 1]"))
             } else {
                 emptyList()
             }
@@ -124,8 +130,9 @@ object EasingCurveCodec {
         }
 
     fun parseCurveBlock(input: String): KeyframeCurveParseResult {
+        val diagnostics = mutableListOf<EasingCurveDiagnostic>()
         if (exceedsUtf8ByteLimit(input, MAX_INPUT_BYTES)) {
-            return curveFail(INPUT_TOO_LARGE, 1, "Input exceeds byte limit")
+            return diagnostics.curveFail(EasingCurveDiagnosticCode.INPUT_TOO_LARGE, 1, "Input exceeds byte limit")
         }
         val body =
             when {
@@ -133,9 +140,8 @@ object EasingCurveCodec {
                 input.endsWith("\n") -> input.dropLast(1)
                 else -> input
             }
-        if (body.isBlank()) return curveFail(EMPTY_INPUT, 1, "Empty curve block")
+        if (body.isBlank()) return diagnostics.curveFail(EasingCurveDiagnosticCode.EMPTY_INPUT, 1, "Empty curve block")
         val lines = body.split('\n').map { it.removeSuffix("\r") }
-        val diagnostics = mutableListOf<EasingCurveDiagnostic>()
         val keyframes = mutableListOf<Keyframe<Float>>()
         var extrapolation: Extrapolation? = null
         for (idx in lines.indices) {
@@ -143,28 +149,45 @@ object EasingCurveCodec {
             val line = lines[idx].trim()
             if (line.isEmpty()) {
                 if (idx != lines.lastIndex) {
-                    diagnostics += EasingCurveDiagnostic(BLANK_LINE_SKIPPED, lineNo, "Blank line skipped")
+                    diagnostics += EasingCurveDiagnosticCode.BLANK_LINE_SKIPPED.diag(lineNo, "Blank line skipped")
                 }
                 continue
             }
             if (line.startsWith("#")) continue
             if (line.startsWith("EXTRAPOLATION=")) {
                 if (extrapolation != null || keyframes.isNotEmpty()) {
-                    return curveFail(MALFORMED_SYNTAX, lineNo, "Unexpected EXTRAPOLATION header", diagnostics)
+                    return diagnostics.curveFail(
+                        EasingCurveDiagnosticCode.MALFORMED_SYNTAX,
+                        lineNo,
+                        "Unexpected EXTRAPOLATION header",
+                    )
                 }
                 val name = line.substringAfter('=').trim().uppercase(Locale.US)
-                extrapolation =
+                val ext =
                     Extrapolation.entries.firstOrNull { it.name == name }
-                        ?: return curveFail(INVALID_EXTRAPOLATION, lineNo, "Invalid extrapolation '$name'", diagnostics)
+                        ?: return diagnostics.curveFail(
+                            EasingCurveDiagnosticCode.INVALID_EXTRAPOLATION,
+                            lineNo,
+                            "Invalid extrapolation",
+                        )
+                extrapolation = ext
                 continue
             }
             val parts = line.split(',', limit = 3)
-            if (parts.size < 2) return curveFail(MALFORMED_SYNTAX, lineNo, "Expected timeUs,value", diagnostics)
+            if (parts.size < 2) {
+                return diagnostics.curveFail(EasingCurveDiagnosticCode.MALFORMED_SYNTAX, lineNo, "Need timeUs,value")
+            }
             val timeUs = parts[0].trim().toLongOrNull()
-            if (timeUs == null) return curveFail(MALFORMED_NUMBER, lineNo, "Bad timeUs", diagnostics)
+            if (timeUs == null) {
+                return diagnostics.curveFail(EasingCurveDiagnosticCode.MALFORMED_NUMBER, lineNo, "Bad timeUs")
+            }
             val rawValue = parseNumberToken(parts[1])
-            if (rawValue == null) return curveFail(MALFORMED_NUMBER, lineNo, "Bad value", diagnostics)
-            if (!rawValue.isFinite()) return curveFail(MALFORMED_NUMBER, lineNo, "Value must be finite", diagnostics)
+            if (rawValue == null) {
+                return diagnostics.curveFail(EasingCurveDiagnosticCode.MALFORMED_NUMBER, lineNo, "Bad value")
+            }
+            if (!rawValue.isFinite()) {
+                return diagnostics.curveFail(EasingCurveDiagnosticCode.MALFORMED_NUMBER, lineNo, "Value must be finite")
+            }
             val easingText = parts.getOrElse(2) { "" }.trim()
             val easing: Easing
             if (easingText.isEmpty()) {
@@ -178,20 +201,20 @@ object EasingCurveCodec {
                 easing = easingResult.easing!!
             }
             if (keyframes.isNotEmpty() && timeUs <= keyframes.last().timeUs) {
-                return curveFail(NON_INCREASING_TIME, lineNo, "Keyframe time must increase", diagnostics)
+                return diagnostics.curveFail(EasingCurveDiagnosticCode.NON_INCREASING_TIME, lineNo, "Not increasing")
             }
             if (keyframes.size >= MAX_KEYFRAMES) {
-                return curveFail(KEYFRAME_LIMIT_EXCEEDED, lineNo, "Too many keyframes", diagnostics)
+                return diagnostics.curveFail(EasingCurveDiagnosticCode.KEYFRAME_LIMIT_EXCEEDED, lineNo, "Too many")
             }
             keyframes += Keyframe(timeUs, normalizeZero(rawValue), easing)
         }
         if (keyframes.isEmpty()) {
-            diagnostics += EasingCurveDiagnostic(EMPTY_INPUT, 1, "No keyframe rows")
+            diagnostics += EasingCurveDiagnosticCode.EMPTY_INPUT.diag(1, "No keyframe rows")
             return KeyframeCurveParseResult(null, diagnostics.toList())
         }
         val ext =
             extrapolation ?: run {
-                diagnostics += EasingCurveDiagnostic(EXTRAPOLATION_DEFAULTED, 1, "Defaulted to HOLD")
+                diagnostics += EasingCurveDiagnosticCode.EXTRAPOLATION_DEFAULTED.diag(1, "Defaulted to HOLD")
                 Extrapolation.HOLD
             }
         return KeyframeCurveParseResult(KeyframeCurve(keyframes.toList(), ext), diagnostics.toList())
@@ -212,29 +235,43 @@ object EasingCurveCodec {
     }
 
     private fun parseBezierArgs(args: List<String>): EasingParseResult {
-        if (args.size != 4) return easingFail(MALFORMED_SYNTAX, "cubic-bezier needs 4 values")
+        if (args.size != 4) return easingFail(EasingCurveDiagnosticCode.MALFORMED_SYNTAX, "cubic-bezier needs 4 values")
         val values =
             args.map { token ->
-                parseNumberToken(token) ?: return easingFail(MALFORMED_NUMBER, "Malformed control point '$token'")
+                val parsed = parseNumberToken(token)
+                if (parsed == null) {
+                    return easingFail(EasingCurveDiagnosticCode.MALFORMED_NUMBER, "Malformed control point")
+                }
+                parsed
             }
-        if (values.any { !it.isFinite() }) return easingFail(MALFORMED_NUMBER, "Control points must be finite")
+        if (values.any { !it.isFinite() }) {
+            return easingFail(EasingCurveDiagnosticCode.MALFORMED_NUMBER, "Control points must be finite")
+        }
         val x1 = normalizeZero(values[0])
         val y1 = normalizeZero(values[1])
         val x2 = normalizeZero(values[2])
         val y2 = normalizeZero(values[3])
-        if (x1 !in 0f..1f) return easingFail(BEZIER_X_OUT_OF_RANGE, "x1 must be within [0, 1]")
-        if (x2 !in 0f..1f) return easingFail(BEZIER_X_OUT_OF_RANGE, "x2 must be within [0, 1]")
+        if (x1 !in 0f..1f) {
+            return easingFail(EasingCurveDiagnosticCode.BEZIER_X_OUT_OF_RANGE, "x1 must be within [0, 1]")
+        }
+        if (x2 !in 0f..1f) {
+            return easingFail(EasingCurveDiagnosticCode.BEZIER_X_OUT_OF_RANGE, "x2 must be within [0, 1]")
+        }
         return EasingParseResult(Easing.CubicBezier(x1, y1, x2, y2), emptyList())
     }
 
     private fun parseSpringArgs(args: List<String>): EasingParseResult {
-        if (args.size != 2) return easingFail(MALFORMED_SYNTAX, "spring needs 2 values")
+        if (args.size != 2) return easingFail(EasingCurveDiagnosticCode.MALFORMED_SYNTAX, "spring needs 2 values")
         val values =
             args.map { token ->
-                parseNumberToken(token) ?: return easingFail(MALFORMED_NUMBER, "Malformed spring value '$token'")
+                val parsed = parseNumberToken(token)
+                if (parsed == null) {
+                    return easingFail(EasingCurveDiagnosticCode.MALFORMED_NUMBER, "Malformed spring value")
+                }
+                parsed
             }
         if (values.any { !it.isFinite() || it <= 0f }) {
-            return easingFail(INVALID_SPRING_PARAMETER, "Spring values must be positive and finite")
+            return easingFail(EasingCurveDiagnosticCode.INVALID_SPRING_PARAMETER, "Spring values must be positive")
         }
         return EasingParseResult(Easing.Spring(values[0], values[1]), emptyList())
     }
@@ -297,17 +334,21 @@ object EasingCurveCodec {
         return if (trimmed == "-0" || trimmed.isEmpty()) "0" else trimmed
     }
 
+    private fun EasingCurveDiagnosticCode.diag(
+        line: Int,
+        message: String,
+    ): EasingCurveDiagnostic = EasingCurveDiagnostic(this, line, message)
+
     private fun easingFail(
         code: EasingCurveDiagnosticCode,
         message: String,
-    ): EasingParseResult = EasingParseResult(null, listOf(EasingCurveDiagnostic(code, 1, message)))
+    ): EasingParseResult = EasingParseResult(null, listOf(code.diag(1, message)))
 
-    private fun curveFail(
+    private fun List<EasingCurveDiagnostic>.curveFail(
         code: EasingCurveDiagnosticCode,
         line: Int,
         message: String,
-        prior: List<EasingCurveDiagnostic> = emptyList(),
-    ): KeyframeCurveParseResult = KeyframeCurveParseResult(null, prior + EasingCurveDiagnostic(code, line, message))
+    ): KeyframeCurveParseResult = KeyframeCurveParseResult(null, this + code.diag(line, message))
 }
 
 private fun exceedsUtf8ByteLimit(
