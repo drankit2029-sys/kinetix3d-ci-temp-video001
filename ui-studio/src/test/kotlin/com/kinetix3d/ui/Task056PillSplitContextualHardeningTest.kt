@@ -42,6 +42,10 @@ import androidx.compose.ui.unit.dp
 import com.kinetix3d.ui.theme.KinetixTheme
 import com.kinetix3d.ui.theme.LocalLargeTouchTargets
 import com.kinetix3d.ui.timeline.TimelineContextualBar
+import com.kinetix3d.ui.timeline.canSplitClipAt
+import com.kinetix3d.ui.timeline.safeHasMinDuration
+import com.kinetix3d.ui.timeline.safeTrimInTarget
+import com.kinetix3d.ui.timeline.safeTrimOutTarget
 import com.kinetix3d.ui.workspace.BspMergeAbsorptionScrim
 import com.kinetix3d.ui.workspace.BspSizeDp
 import com.kinetix3d.ui.workspace.BspSplitModeOverlay
@@ -49,10 +53,6 @@ import com.kinetix3d.ui.workspace.WorkspaceBspController
 import com.kinetix3d.ui.workspace.WorkspaceBspNode
 import com.kinetix3d.ui.workspace.WorkspaceFormFactor
 import com.kinetix3d.ui.workspace.WorkspacePaneType
-import com.kinetix3d.ui.timeline.canSplitClipAt
-import com.kinetix3d.ui.timeline.safeHasMinDuration
-import com.kinetix3d.ui.timeline.safeTrimInTarget
-import com.kinetix3d.ui.timeline.safeTrimOutTarget
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
