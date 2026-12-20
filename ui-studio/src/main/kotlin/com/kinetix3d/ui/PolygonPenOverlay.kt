@@ -38,9 +38,11 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -62,6 +64,22 @@ data class PenVertex(
     val inHandle: Offset = Offset.Zero,
     val outHandle: Offset = Offset.Zero,
 )
+
+/** TASK-055: hard cap matching SvgPathCodec.MAX_VERTICES_PER_SUBPATH. */
+internal const val MAX_PEN_VERTICES = 4_096
+
+internal fun isFiniteOffset(offset: Offset): Boolean = offset.x.isFinite() && offset.y.isFinite()
+
+/** Coerces a seeded vertex into finite space: bounded position and zeroed non-finite handles. */
+internal fun sanitizePenVertex(
+    v: PenVertex,
+    rect: Rect?,
+): PenVertex =
+    PenVertex(
+        position = clampToCompositionRect(v.position, rect),
+        inHandle = if (isFiniteOffset(v.inHandle)) v.inHandle else Offset.Zero,
+        outHandle = if (isFiniteOffset(v.outHandle)) v.outHandle else Offset.Zero,
+    )
 
 /**
  * Interactive vector pen overlay. Mount with `Modifier.matchParentSize()` inside
@@ -90,7 +108,12 @@ fun PolygonPenOverlay(
     val density = LocalDensity.current.density
     val hitRadiusPx = PEN_VERTEX_HIT_RADIUS.value * density
 
-    val vertices = remember(seedKey, enabled) { mutableStateListOf<PenVertex>().apply { addAll(initialVertices) } }
+    val vertices =
+        remember(seedKey, enabled) {
+            mutableStateListOf<PenVertex>().apply {
+                addAll(initialVertices.take(MAX_PEN_VERTICES).map { sanitizePenVertex(it, compositionRect) })
+            }
+        }
     var closed by remember(seedKey, enabled) { mutableStateOf(if (initialVertices.size < 3) false else initialClosed) }
     var bezierHandles by remember { mutableStateOf(false) }
 
@@ -138,7 +161,7 @@ fun PolygonPenOverlay(
                                                 val hit = hitTest(vertices, pos, curHitTop, curBezierTop)
                                                 drag.index = hit.first
                                                 drag.kind = hit.second
-                                                if (drag.index < 0) {
+                                                if (drag.index < 0 && vertices.size < MAX_PEN_VERTICES) {
                                                     vertices.add(PenVertex(pos))
                                                     drag.index = vertices.lastIndex
                                                     drag.kind =
@@ -214,24 +237,27 @@ fun PolygonPenOverlay(
             val w = size.width
             val h = size.height
 
-            // contour path
+            // contour path (non-finite points are replaced so Path never sees NaN)
+            fun safe(o: Offset): Offset = if (isFiniteOffset(o)) o else Offset.Zero
             if (vertices.isNotEmpty()) {
                 val path = Path()
-                val first = vertices.first().position
+                val first = safe(vertices.first().position)
                 path.moveTo(first.x, first.y)
                 for (i in 1 until vertices.size) {
                     val prev = vertices[i - 1]
                     val cur = vertices[i]
-                    val c1 = prev.position + prev.outHandle
-                    val c2 = cur.position + cur.inHandle
-                    path.cubicTo(c1.x, c1.y, c2.x, c2.y, cur.position.x, cur.position.y)
+                    val c1 = safe(prev.position + prev.outHandle)
+                    val c2 = safe(cur.position + cur.inHandle)
+                    val end = safe(cur.position)
+                    path.cubicTo(c1.x, c1.y, c2.x, c2.y, end.x, end.y)
                 }
                 if (closed && vertices.size > 1) {
                     val prev = vertices.last()
                     val cur = vertices.first()
-                    val c1 = prev.position + prev.outHandle
-                    val c2 = cur.position + cur.inHandle
-                    path.cubicTo(c1.x, c1.y, c2.x, c2.y, cur.position.x, cur.position.y)
+                    val c1 = safe(prev.position + prev.outHandle)
+                    val c2 = safe(cur.position + cur.inHandle)
+                    val end = safe(cur.position)
+                    path.cubicTo(c1.x, c1.y, c2.x, c2.y, end.x, end.y)
                     path.close()
                 }
                 drawPath(path, penColors.accentPrimary, style = Stroke(width = 2.dp.toPx()))
@@ -241,21 +267,22 @@ fun PolygonPenOverlay(
             val dotR = 5.dp.toPx()
             val handleR = 4.dp.toPx()
             vertices.forEach { v ->
+                val base = safe(v.position)
                 // incoming handle
-                if (v.inHandle != Offset.Zero) {
-                    val hp = v.position + v.inHandle
-                    drawLine(penColors.accentPrimary.copy(alpha = 0.6f), v.position, hp, strokeWidth = 1.5.dp.toPx())
+                if (isFiniteOffset(v.inHandle) && v.inHandle != Offset.Zero) {
+                    val hp = base + v.inHandle
+                    drawLine(penColors.accentPrimary.copy(alpha = 0.6f), base, hp, strokeWidth = 1.5.dp.toPx())
                     drawCircle(penColors.accentPrimary, handleR, hp)
                 }
                 // outgoing handle
-                if (v.outHandle != Offset.Zero) {
-                    val hp = v.position + v.outHandle
-                    drawLine(penColors.accentPrimary.copy(alpha = 0.6f), v.position, hp, strokeWidth = 1.5.dp.toPx())
+                if (isFiniteOffset(v.outHandle) && v.outHandle != Offset.Zero) {
+                    val hp = base + v.outHandle
+                    drawLine(penColors.accentPrimary.copy(alpha = 0.6f), base, hp, strokeWidth = 1.5.dp.toPx())
                     drawCircle(penColors.accentPrimary, handleR, hp)
                 }
                 // vertex dot
-                drawCircle(penColors.surfaceElevated, dotR + 1.5.dp.toPx(), v.position)
-                drawCircle(penColors.accentPrimary, dotR, v.position)
+                drawCircle(penColors.surfaceElevated, dotR + 1.5.dp.toPx(), base)
+                drawCircle(penColors.accentPrimary, dotR, base)
             }
 
             // transparent full-bleed background sink
@@ -273,10 +300,14 @@ fun PolygonPenOverlay(
             closed = closed,
             closeEnabled = vertices.size >= 3,
             onDropCorner = {
-                val cx = compositionRect?.center?.x ?: 200f
-                val cy = compositionRect?.center?.y ?: 200f
-                vertices.add(PenVertex(clampToCompositionRect(Offset(cx + vertices.size * 12f, cy), compositionRect)))
-                emit()
+                if (vertices.size < MAX_PEN_VERTICES) {
+                    val cx = compositionRect?.center?.x?.takeIf { it.isFinite() } ?: 200f
+                    val cy = compositionRect?.center?.y?.takeIf { it.isFinite() } ?: 200f
+                    vertices.add(
+                        PenVertex(clampToCompositionRect(Offset(cx + vertices.size * 12f, cy), compositionRect)),
+                    )
+                    emit()
+                }
             },
             onToggleBezierHandles = { bezierHandles = !bezierHandles },
             onClosePath = {
@@ -353,7 +384,12 @@ private fun hitTest(
 private fun dist(
     a: Offset,
     b: Offset,
-): Float = hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()).toFloat()
+): Float =
+    if (!isFiniteOffset(a) || !isFiniteOffset(b)) {
+        Float.POSITIVE_INFINITY
+    } else {
+        hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()).toFloat()
+    }
 
 @Composable
 private fun BoxScope.PenActionPads(
@@ -370,6 +406,7 @@ private fun BoxScope.PenActionPads(
     Row(
         modifier =
             modifier
+                .testTag("pen_action_bar")
                 .horizontalScroll(rememberScrollState())
                 .background(
                     LocalKinetixColors.current.surfaceChrome.copy(alpha = 0.92f),
@@ -378,25 +415,30 @@ private fun BoxScope.PenActionPads(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PenActionPad(label = "Corner", icon = PenIcons.DropCorner, onClick = onDropCorner)
+        PenActionPad(label = "Corner", icon = PenIcons.DropCorner, tag = "pen_pad_corner", onClick = onDropCorner)
         PenActionPad(
             label = "Bezier",
             icon = PenIcons.BezierHandles,
+            tag = "pen_pad_bezier",
             active = bezierHandles,
+            stateDescription = if (bezierHandles) "On" else "Off",
             onClick = onToggleBezierHandles,
         )
         PenActionPad(
             label = "Close",
             icon = PenIcons.ClosePath,
+            tag = "pen_pad_close",
             active = closed,
             enabled = closeEnabled,
+            stateDescription = if (closed) "Closed" else "Open",
             onClick = onClosePath,
         )
-        PenActionPad(label = "Undo", icon = StudioIcons.Undo, onClick = onUndoVertex)
+        PenActionPad(label = "Undo", icon = StudioIcons.Undo, tag = "pen_pad_undo", onClick = onUndoVertex)
         // Done with explicit Pen Done semantics
         Row(
             modifier =
                 Modifier
+                    .testTag("pen_pad_done")
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .semantics { contentDescription = "Pen Done" }
                     .background(LocalKinetixColors.current.accentSoft, RoundedCornerShape(StudioShapeTokens.radiusSm))
@@ -421,14 +463,19 @@ private fun BoxScope.PenActionPads(
 private fun PenActionPad(
     label: String,
     icon: ImageVector,
+    tag: String,
     active: Boolean = false,
     enabled: Boolean = true,
+    stateDescription: String? = null,
     onClick: () -> Unit,
 ) {
+    val sd = stateDescription
     Row(
         modifier =
             Modifier
+                .testTag(tag)
                 .defaultMinSize(minWidth = PEN_ACTION_PAD_MIN_TOUCH_TARGET, minHeight = PEN_ACTION_PAD_MIN_TOUCH_TARGET)
+                .semantics { if (sd != null) this.stateDescription = sd }
                 .alpha(if (enabled) 1f else 0.38f)
                 .background(
                     if (active) LocalKinetixColors.current.surfaceElevated else Color.Transparent,
@@ -440,7 +487,7 @@ private fun PenActionPad(
     ) {
         androidx.compose.material3.Icon(
             imageVector = icon,
-            contentDescription = label,
+            contentDescription = null,
             tint = if (active) LocalKinetixColors.current.accentPrimary else LocalKinetixColors.current.inkPrimary,
             modifier = Modifier.size(16.dp),
         )
