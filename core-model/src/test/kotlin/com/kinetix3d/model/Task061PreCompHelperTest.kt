@@ -599,6 +599,11 @@ class Task061PreCompHelperTest {
                             nodeGraph = maskGraph(targetPolygonId = "p1", booleanOtherPolygonId = "p2"),
                         ),
                     ),
+                polygons =
+                    mapOf(
+                        "p1" to PolygonShape("p1", booleanOtherPolygonId = "p2"),
+                        "p2" to PolygonShape("p2"),
+                    ),
             )
         val created = createResult(parent, setOf("moved"))
         assertTrue(created.isSuccess)
@@ -619,9 +624,9 @@ class Task061PreCompHelperTest {
         val after = result.state.activeComposition()
         assertEquals("Conflict", after.polygons.getValue("p1").name)
         val moved = after.clips.getValue("moved")
-        assertEquals(PolygonClipPayload("pc_p1"), moved.payload)
+        assertEquals(PolygonClipPayload("precomp_sub_p1"), moved.payload)
         assertEquals(
-            NodeInput.Literal("pc_p1"),
+            NodeInput.Literal("precomp_sub_p1"),
             moved.nodeGraph.nodes
                 .getValue("mask")
                 .inputs
@@ -634,7 +639,7 @@ class Task061PreCompHelperTest {
                 .inputs
                 .getValue("booleanOtherPolygonId"),
         )
-        assertEquals("p2", after.polygons.getValue("pc_p1").booleanOtherPolygonId)
+        assertEquals("p2", after.polygons.getValue("precomp_sub_p1").booleanOtherPolygonId)
     }
 
     @Test

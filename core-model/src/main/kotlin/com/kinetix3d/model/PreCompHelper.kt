@@ -238,8 +238,9 @@ object PreCompHelper {
         val remainingPolygonIds =
             remainingClips.values.flatMap { collectReferencedPolygonIds(it, pc.polygons) }.toSet()
         val parentPolygons = pc.polygons.filterKeys { it in remainingPolygonIds }.toPersistentMap()
+        val internalTransition = { t: CutTransition -> t.outgoingClipId in clipIds && t.incomingClipId in clipIds }
         val touchesSelection = { t: CutTransition -> t.outgoingClipId in clipIds || t.incomingClipId in clipIds }
-        val subTransitions = pc.transitions.filter(touchesSelection).toPersistentList()
+        val subTransitions = pc.transitions.filter(internalTransition).toPersistentList()
         val parentTransitions = pc.transitions.filterNot(touchesSelection).toPersistentList()
         val preCompClip =
             ClipNode(
