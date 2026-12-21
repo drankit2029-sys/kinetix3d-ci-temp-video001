@@ -1,4 +1,4 @@
-/* Kinetix3D Studio - ui-studio: sticky adaptive ruler, markers, snap guide and playhead cap. */
+// Kinetix3D Studio - ui-studio: sticky adaptive ruler, markers, snap guide and playhead cap.
 
 package com.kinetix3d.ui.timeline
 
@@ -65,13 +65,19 @@ private const val MIN_RULER_ZOOM = 1e-4f
 private const val MAX_RULER_ZOOM = 1e6f
 
 /** Caps OS font scaling at 200% (finite >2.0x shrinks back) while leaving <=2.0x untouched (WCAG 1.4.4). */
-internal fun scaledRulerTickStyle(base: TextStyle, fontScale: Float): TextStyle {
+internal fun scaledRulerTickStyle(
+    base: TextStyle,
+    fontScale: Float,
+): TextStyle {
     val baseSp = if (base.fontSize.isSp) base.fontSize.value else 8f
     if (!fontScale.isFinite() || fontScale <= 2.0f) return base
     return base.copy(fontSize = (baseSp * (2.0f / fontScale)).sp)
 }
 
-internal fun effectiveRulerBandHeight(baseRulerHeight: Dp, fontScale: Float): Dp {
+internal fun effectiveRulerBandHeight(
+    baseRulerHeight: Dp,
+    fontScale: Float,
+): Dp {
     if (!fontScale.isFinite() || fontScale <= 1.5f) return baseRulerHeight
     return maxOf(baseRulerHeight * (fontScale / 1.5f).coerceAtMost(1.35f), 24.dp)
 }
@@ -86,10 +92,9 @@ internal fun filterNonOverlappingTickLabels(
     var lastRight = Float.NEGATIVE_INFINITY
     val visible = ArrayList<Int>(candidates.size)
     candidates.forEachIndexed { index, (left, width) ->
-        val valid =
-            left.isFinite() && width.isFinite() && width >= 0f &&
-                left >= 0f && left + width <= viewportWidthPx && left >= lastRight + gap
-        if (valid) {
+        if (left.isFinite() && width.isFinite() && width >= 0f &&
+            left >= 0f && left + width <= viewportWidthPx && left >= lastRight + gap
+        ) {
             visible += index
             lastRight = left + width
         }
@@ -101,7 +106,10 @@ private fun safeLiveZoom(raw: Float): Float = if (raw.isFinite() && raw in MIN_R
 
 private fun safeLivePivot(raw: Float): Float = if (raw.isFinite()) raw else 0f
 
-private fun safeAddSaturating(a: Long, b: Long): Long =
+private fun safeAddSaturating(
+    a: Long,
+    b: Long,
+): Long =
     when {
         b > 0L && a > Long.MAX_VALUE - b -> Long.MAX_VALUE
         b < 0L && a < Long.MIN_VALUE - b -> Long.MIN_VALUE
@@ -117,9 +125,6 @@ private fun formatPlayheadStateTime(us: Long): String {
     if (totalSeconds < 3600L) return String.format(Locale.US, "%d:%02d.%d", minutes, totalSeconds % 60L, tenth)
     return String.format(Locale.US, "%d:%02d:%02d.%d", totalSeconds / 3600L, minutes % 60L, totalSeconds % 60L, tenth)
 }
-
-private fun snapToBeats(rawUs: Long, maxUs: Long, enabled: Boolean, beats: List<Long>): Long =
-    if (!enabled || beats.isEmpty()) rawUs else BeatSnapMath.snapToNearestBeat(rawUs, beats).coerceIn(0L, maxUs)
 
 /**
  * Sticky adaptive ruler + playhead. Tick intervals are solved by the injected
@@ -171,8 +176,6 @@ internal fun TimelineRulerAndPlayhead(
     val currentScroll by rememberUpdatedState(scrollPxProvider)
     val capHalfPx = with(density) { 24.dp.toPx() }
     val markerHitPx = with(density) { MARKER_HIT_DP.dp.toPx() }
-    val rulerHeightPx = with(density) { rulerHeight.toPx() }
-    val zeroClearancePx = with(density) { RULER_ZERO_CLEARANCE_DP.toPx() }
     val safeDurationUs = durationUs.coerceAtLeast(1L)
     val safeWidthPx = if (timelineWidthPx.isFinite() && timelineWidthPx > 0f) timelineWidthPx else 1f
     val isInteractive = durationUs > 0L && timelineWidthPx.isFinite() && timelineWidthPx > 0f
@@ -180,9 +183,15 @@ internal fun TimelineRulerAndPlayhead(
     val baseTouchHeight =
         if (LocalLargeTouchTargets.current) rulerTouchHeight.coerceAtLeast(48.dp) else rulerTouchHeight
     val effectiveTouchHeight = maxOf(baseTouchHeight, fontScaleHeight)
-    val effectiveMarkerRulerPx by rememberUpdatedState(
-        maxOf(with(density) { fontScaleHeight.toPx() }, with(density) { effectiveTouchHeight.toPx() }),
-    )
+    val markerRulerPx = maxOf(with(density) { fontScaleHeight.toPx() }, with(density) { effectiveTouchHeight.toPx() })
+    val effectiveMarkerRulerPx by rememberUpdatedState(markerRulerPx)
+
+    fun snapToBeats(rawUs: Long): Long =
+        if (!currentBeatSnapEnabled || currentBeatMarkers.isEmpty()) {
+            rawUs
+        } else {
+            BeatSnapMath.snapToNearestBeat(rawUs, currentBeatMarkers).coerceIn(0L, safeDurationUs)
+        }
 
     fun Modifier.timelineScrubInput(relativeToCap: Boolean): Modifier =
         pointerInput(relativeToCap, durationUs, timelineWidthPx) {
@@ -192,18 +201,18 @@ internal fun TimelineRulerAndPlayhead(
                 down.consume()
                 currentOnScrubStart()
                 val startUs = currentPlayhead().coerceIn(0L, safeDurationUs)
-                var accumulatedPx = 0f
+                var accPx = 0f
 
                 fun seekTo(position: Offset) {
                     val rawUs =
                         if (relativeToCap) {
                             val deltaUs =
-                                (accumulatedPx.toDouble() * safeDurationUs.toDouble() / safeWidthPx.toDouble()).toLong()
+                                (accPx.toDouble() * safeDurationUs.toDouble() / safeWidthPx.toDouble()).toLong()
                             safeAddSaturating(startUs, deltaUs)
                         } else {
                             xToUs(position.x + currentScroll(), safeWidthPx, safeDurationUs)
                         }.coerceIn(0L, safeDurationUs)
-                    val us = snapToBeats(rawUs, safeDurationUs, currentBeatSnapEnabled, currentBeatMarkers)
+                    val us = snapToBeats(rawUs)
                     currentOnPlayheadChange(us)
                 }
                 val marker =
@@ -211,9 +220,13 @@ internal fun TimelineRulerAndPlayhead(
                         null
                     } else {
                         hitTestMarker(
-                            x = down.position.x + currentScroll(), y = down.position.y,
-                            markers = currentMarkers, widthPx = safeWidthPx, rulerPx = effectiveMarkerRulerPx,
-                            durationUs = safeDurationUs, hitPx = markerHitPx,
+                            x = down.position.x + currentScroll(),
+                            y = down.position.y,
+                            markers = currentMarkers,
+                            widthPx = safeWidthPx,
+                            rulerPx = effectiveMarkerRulerPx,
+                            durationUs = safeDurationUs,
+                            hitPx = markerHitPx,
                         )
                     }
                 if (marker != null) {
@@ -226,7 +239,7 @@ internal fun TimelineRulerAndPlayhead(
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed) break
                     change.consume()
-                    accumulatedPx += change.positionChange().x
+                    accPx += change.positionChange().x
                     val dx = change.position.x - down.position.x
                     val dy = change.position.y - down.position.y
                     if (!markerDragArmed && hypot(dx, dy) > viewConfiguration.touchSlop) markerDragArmed = true
@@ -271,7 +284,7 @@ internal fun TimelineRulerAndPlayhead(
                                 (target.coerceIn(0f, 1f).toDouble() * safeDurationUs.toDouble())
                                     .toLong()
                                     .coerceIn(0L, safeDurationUs)
-                            val us = snapToBeats(rawUs, safeDurationUs, currentBeatSnapEnabled, currentBeatMarkers)
+                            val us = snapToBeats(rawUs)
                             currentOnPlayheadChange(us)
                             currentOnScrubEnd()
                             true
@@ -287,26 +300,21 @@ internal fun TimelineRulerAndPlayhead(
                     .fillMaxSize()
                     .timelineScrubInput(relativeToCap = false)
                     .drawWithCache {
-                        val colorsLocal = colors
-                        val styleLocal = tickStyle
-                        val measurerLocal = textMeasurer
-                        val rulerBandPx = rulerHeightPx
-                        val zeroPx = zeroClearancePx
-                        val stepLocal = stepUs
                         val fontScaleLocal = this.fontScale
-                        val effectiveTickStyle = scaledRulerTickStyle(styleLocal, fontScaleLocal)
+                        val effectiveTickStyle = scaledRulerTickStyle(tickStyle, fontScaleLocal)
                         val minGapPx = 4.dp.toPx()
                         onDrawBehind {
                             val scroll = currentScroll().toFloat()
                             val zoom = safeLiveZoom(currentLiveZoom())
                             val pivot = safeLivePivot(currentLivePivot())
+
                             fun xOf(us: Long): Float = usToX(us, safeWidthPx, safeDurationUs) * zoom + pivot - scroll
                             val viewportWidth = size.width
-                            val accent = colorsLocal.accentPrimary
+                            val accent = colors.accentPrimary
                             val scaledBandPx =
                                 minOf(effectiveRulerBandHeight(rulerHeight, fontScaleLocal).toPx(), size.height)
-                            val bandPx = if (fontScaleLocal > 1.5f) scaledBandPx else rulerBandPx
-                            drawRect(colorsLocal.surfaceElevated, size = Size(viewportWidth, bandPx))
+                            val bandPx = if (fontScaleLocal > 1.5f) scaledBandPx else rulerHeight.toPx()
+                            drawRect(colors.surfaceElevated, size = Size(viewportWidth, bandPx))
                             if (isInteractive && outPointUs > inPointUs) {
                                 val inX = xOf(inPointUs)
                                 val outX = xOf(outPointUs)
@@ -317,23 +325,19 @@ internal fun TimelineRulerAndPlayhead(
                                     drawLine(accent, Offset(outX, 0f), Offset(outX, bandPx), strokeWidth = 2f)
                                 }
                             }
-                            if (isInteractive && stepLocal > 0L) {
+                            if (isInteractive && stepUs > 0L) {
                                 val startPx = ((scroll - pivot) / zoom).coerceIn(0f, safeWidthPx)
                                 val endPx = ((scroll - pivot + viewportWidth) / zoom).coerceIn(0f, safeWidthPx)
                                 val startUs = xToUs(startPx, safeWidthPx, safeDurationUs)
                                 val endUs = xToUs(endPx, safeWidthPx, safeDurationUs)
-                                var tickUs = (startUs / stepLocal) * stepLocal
+                                var tickUs = (startUs / stepUs) * stepUs
                                 val loopEndUs =
-                                    if (endUs > Long.MAX_VALUE - stepLocal) Long.MAX_VALUE else endUs + stepLocal
+                                    if (endUs > Long.MAX_VALUE - stepUs) Long.MAX_VALUE else endUs + stepUs
                                 val maxTicks = (viewportWidth / 2f).toInt().coerceIn(1, 2000)
                                 val rawStride = ((endUs - startUs).coerceAtLeast(0L) / maxTicks).coerceAtLeast(1L)
-                                val drawStepUs =
-                                    if (rawStride <= stepLocal) {
-                                        stepLocal
-                                    } else {
-                                        val steps = ((rawStride - 1L) / stepLocal) + 1L
-                                        if (steps > Long.MAX_VALUE / stepLocal) Long.MAX_VALUE else steps * stepLocal
-                                    }
+                                val steps = ((rawStride - 1L) / stepUs) + 1L
+                                val cappedStep = if (steps > Long.MAX_VALUE / stepUs) Long.MAX_VALUE else steps * stepUs
+                                val drawStepUs = if (rawStride <= stepUs) stepUs else cappedStep
                                 val labels =
                                     if (fontScaleLocal > 1.5f) ArrayList<Pair<Float, TextLayoutResult>>() else null
                                 var lastMeasured = Float.NEGATIVE_INFINITY
@@ -342,24 +346,22 @@ internal fun TimelineRulerAndPlayhead(
                                     val x = xOf(tickUs)
                                     if (x.isFinite() && x >= -2f && x <= viewportWidth + 2f) {
                                         drawLine(
-                                            colorsLocal.dividerHairline,
+                                            colors.dividerHairline,
                                             Offset(x, 0f),
                                             Offset(x, bandPx),
                                             strokeWidth = 1f,
                                         )
-                                        val leftPx = if (tickUs == 0L) x + zeroPx else x + 3f
+                                        val leftPx = if (tickUs == 0L) x + RULER_ZERO_CLEARANCE_DP.toPx() else x + 3f
                                         val text = AnnotatedString(currentTickLabelFormatter(tickUs))
                                         if (labels == null) {
                                             drawText(
-                                                measurerLocal.measure(text, styleLocal),
+                                                textMeasurer.measure(text, tickStyle),
                                                 topLeft = Offset(leftPx, 4f),
                                             )
-                                        } else if (leftPx >= 0f &&
-                                            leftPx < size.width &&
-                                            leftPx >= lastMeasured + minGapPx &&
-                                            labels.size < maxMeasured
+                                        } else if (leftPx >= 0f && leftPx < size.width &&
+                                            leftPx >= lastMeasured + minGapPx && labels.size < maxMeasured
                                         ) {
-                                            val label = measurerLocal.measure(text, effectiveTickStyle)
+                                            val label = textMeasurer.measure(text, effectiveTickStyle)
                                             lastMeasured = leftPx
                                             labels += leftPx to label
                                         }
@@ -368,12 +370,8 @@ internal fun TimelineRulerAndPlayhead(
                                     tickUs += drawStepUs
                                 }
                                 if (labels != null && labels.isNotEmpty()) {
-                                    val visible =
-                                        filterNonOverlappingTickLabels(
-                                            labels.map { it.first to it.second.size.width.toFloat() },
-                                            viewportWidth,
-                                            minGapPx,
-                                        )
+                                    val labelRects = labels.map { it.first to it.second.size.width.toFloat() }
+                                    val visible = filterNonOverlappingTickLabels(labelRects, viewportWidth, minGapPx)
                                     clipRect(0f, 0f, size.width, bandPx) {
                                         visible.forEach { index ->
                                             val (left, layout) = labels[index]
@@ -383,7 +381,7 @@ internal fun TimelineRulerAndPlayhead(
                                     }
                                 }
                             }
-                            val warn = colorsLocal.semanticWarn
+                            val warn = colors.semanticWarn
                             currentMarkers.forEach { marker ->
                                 val x = xOf(marker.ptsUs)
                                 if (isInteractive && x.isFinite() && x >= -4f && x <= viewportWidth + 4f) {
@@ -425,8 +423,7 @@ internal fun TimelineRulerAndPlayhead(
                 Canvas(modifier = Modifier.width(12.dp).height(16.dp)) {
                     val capW = size.width
                     val capH = size.height
-                    val path =
-                        Path().apply {
+                    val path = Path().apply {
                             moveTo(capW * 0.2f, 0f)
                             lineTo(capW * 0.8f, 0f)
                             lineTo(capW * 0.8f, capH * 0.62f)
@@ -446,8 +443,7 @@ private fun DrawScope.drawDiamond(
     radius: Float,
     color: Color,
 ) {
-    val path =
-        Path().apply {
+    val path = Path().apply {
             moveTo(center.x, center.y - radius)
             lineTo(center.x + radius, center.y)
             lineTo(center.x, center.y + radius)
