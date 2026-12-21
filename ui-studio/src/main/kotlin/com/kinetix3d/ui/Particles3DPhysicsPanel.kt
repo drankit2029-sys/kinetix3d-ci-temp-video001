@@ -14,12 +14,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,11 +30,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -48,6 +51,7 @@ import com.kinetix3d.ui.theme.ObsidianPillBadge
 import com.kinetix3d.ui.theme.StudioCapsuleSlider
 import com.kinetix3d.ui.theme.StudioCard
 import com.kinetix3d.ui.theme.StudioDensityTokens
+import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -61,8 +65,8 @@ const val TIER3_PARTICLE_EXPORT_CAP = 8_000
 /** Tier-1/2 preview particle cap. */
 const val TIER1_PARTICLE_PREVIEW_CAP = 20_000
 
-/** Tier-1/2 export particle cap. */
-const val TIER1_PARTICLE_EXPORT_CAP = 100_000
+/** Tier-1/2 export particle cap (matches ParticleBudgetPolicy TIER_2/TIER_1 export). */
+const val TIER1_PARTICLE_EXPORT_CAP = 50_000
 
 /** Preview cap for the device tier. */
 fun particlePreviewCap(isTier3: Boolean): Int = if (isTier3) TIER3_PARTICLE_PREVIEW_CAP else TIER1_PARTICLE_PREVIEW_CAP
@@ -79,6 +83,11 @@ data class Particles3DPhysicsState(
     val turbulence: Float = 0.25f,
     val groundCollider: Boolean = true,
     val sphereCollider: Boolean = false,
+    val frustumCullEnabled: Boolean = true,
+    val depthSortEnabled: Boolean = true,
+    val bokehDofEnabled: Boolean = false,
+    val bokehFocusDistance: Float = 5.0f,
+    val bokehFStop: Float = 2.8f,
 )
 
 /** Steady-state live particle estimate for [state]. */
@@ -99,6 +108,13 @@ private fun finiteOrDefault(
     fallback: Float,
 ): Float = if (value.isFinite()) value else fallback
 
+/** Clamps [value] into [range], falling back to [fallback] when non-finite. */
+private fun finiteInRange(
+    value: Float,
+    fallback: Float,
+    range: ClosedFloatingPointRange<Float>,
+): Float = (if (value.isFinite()) value else fallback).coerceIn(range.start, range.endInclusive)
+
 /**
  * Obsidian particle & physics inspector. Self-contained state initialized from
  * [initial] and reported through [onStateChange].
@@ -115,12 +131,8 @@ fun Particles3DPhysicsPanel(
     onStateChange: (Particles3DPhysicsState) -> Unit = {},
     onStateCommit: (Particles3DPhysicsState) -> Unit = {},
 ) {
-    val touchTarget =
-        Stage3DViewportMath
-            .touchTarget(
-                layoutMode,
-                androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp,
-            ).coerceAtLeast(48.dp)
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val touchTarget = Stage3DViewportMath.touchTarget(layoutMode, screenHeightDp).coerceAtLeast(48.dp)
     // FIX-005: do not key state on `initial` — upserting a missing node on the
     // first drag changes `initial` mid-gesture and would reset the slider.
     // External sync (undo/redo) applies only while no slider is dragging.
@@ -129,8 +141,13 @@ fun Particles3DPhysicsPanel(
     val isDragging = remember { booleanArrayOf(false) }
     LaunchedEffect(initial) {
         if (!isDragging[0]) {
-            state = initial
-            latestState[0] = initial
+            val safeInitial =
+                initial.copy(
+                    bokehFocusDistance = finiteInRange(initial.bokehFocusDistance, 5.0f, 0.2f..100f),
+                    bokehFStop = finiteInRange(initial.bokehFStop, 2.8f, 1.4f..16f),
+                )
+            state = safeInitial
+            latestState[0] = safeInitial
         }
     }
     // Synchronous mirror of the latest state so a pointer-release commit can
@@ -138,6 +155,7 @@ fun Particles3DPhysicsPanel(
     latestState[0] = state
     val currentOnStateCommit by rememberUpdatedState(onStateCommit)
     val currentOnLockedAttempt by rememberUpdatedState(onLockedAttempt)
+    val lockedAttempt: () -> Unit = { currentOnLockedAttempt?.invoke() }
     var resetFeedback by remember { mutableStateOf(false) }
     var resetNonce by remember { mutableIntStateOf(0) }
     LaunchedEffect(resetFeedback, resetNonce) {
@@ -146,8 +164,8 @@ fun Particles3DPhysicsPanel(
             resetFeedback = false
         }
     }
-    val sectionGap =
-        if (LocalConfiguration.current.screenHeightDp < 480) 6.dp else StudioDensityTokens.sectionGap
+    val sectionGap = if (screenHeightDp < 480) 6.dp else StudioDensityTokens.sectionGap
+    val colors = LocalKinetixColors.current
 
     fun update(next: Particles3DPhysicsState) {
         if (isLocked) {
@@ -158,13 +176,16 @@ fun Particles3DPhysicsPanel(
         latestState[0] = next
         onStateChange(next)
     }
+
+    fun commit(next: Particles3DPhysicsState) {
+        update(next)
+        currentOnStateCommit(next)
+    }
     val onSliderFinished: () -> Unit = {
         if (isLocked) currentOnLockedAttempt?.invoke() else currentOnStateCommit(latestState[0])
     }
-    val previewCap = particlePreviewCap(isTier3)
-    val exportCap = particleExportCap(isTier3)
     val liveParticles = estimatedLiveParticles(state)
-    val overPreviewCap = liveParticles > previewCap
+    val overPreviewCap = liveParticles > particlePreviewCap(isTier3)
     // Non-finite slider fields fall back to their state defaults before formatting or
     // reaching ProgressBarRangeInfo, so neither text nor semantics can carry NaN/Infinity.
     val safeRate = finiteOrDefault(state.emitterRate, 120f)
@@ -172,6 +193,8 @@ fun Particles3DPhysicsPanel(
     val safeLifetime = finiteOrDefault(state.lifetimeSec, 2.5f)
     val safeGravity = finiteOrDefault(state.gravity, -9.8f)
     val safeTurbulence = finiteOrDefault(state.turbulence, 0.25f)
+    val safeBokehFocus = finiteInRange(state.bokehFocusDistance, 5.0f, 0.2f..100f)
+    val safeBokehFStop = finiteInRange(state.bokehFStop, 2.8f, 1.4f..16f)
 
     Column(
         modifier =
@@ -190,36 +213,23 @@ fun Particles3DPhysicsPanel(
                 ParticleSectionLabel("PARTICLES 3D", Modifier.padding(end = 6.dp))
                 ObsidianPillBadge(
                     text = if (isTier3) "TIER-3" else "TIER-1",
-                    statusColor =
-                        if (isTier3) {
-                            LocalKinetixColors.current.semanticWarn
-                        } else {
-                            LocalKinetixColors.current.accentPrimary
-                        },
+                    statusColor = if (isTier3) colors.semanticWarn else colors.accentPrimary,
                 )
             }
             ObsidianPillBadge(
-                text = "≤ ${previewCap / 1000}k prev · ≤ ${exportCap / 1000}k exp",
-                statusColor =
-                    if (overPreviewCap) {
-                        LocalKinetixColors.current.semanticWarn
-                    } else {
-                        LocalKinetixColors.current.accentPrimary
-                    },
+                text =
+                    "≤ ${particlePreviewCap(isTier3) / 1000}k prev · ≤ ${particleExportCap(isTier3) / 1000}k exp",
+                statusColor = if (overPreviewCap) colors.semanticWarn else colors.accentPrimary,
             )
             Text(
                 text =
-                    if (isTier3) {
-                        "Tier-3 clamps the solver to the caps above."
-                    } else {
-                        "Full-resolution particle budget."
-                    },
-                color = LocalKinetixColors.current.inkSecondary,
+                    if (isTier3) "Tier-3 clamps the solver to the caps above." else "Full-resolution particle budget.",
+                color = colors.inkSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
             if (overPreviewCap) {
                 Text(
-                    text = "Preview capped at $previewCap particles",
+                    text = "Preview capped at ${particlePreviewCap(isTier3)} particles",
                     color = LocalKinetixColors.current.semanticWarn,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -237,12 +247,7 @@ fun Particles3DPhysicsPanel(
                 ParticleSectionLabel("EMITTER", Modifier.padding(end = 6.dp))
                 ObsidianPillBadge(
                     text = "$liveParticles live",
-                    statusColor =
-                        if (overPreviewCap) {
-                            LocalKinetixColors.current.semanticWarn
-                        } else {
-                            LocalKinetixColors.current.inkMuted
-                        },
+                    statusColor = if (overPreviewCap) colors.semanticWarn else colors.inkMuted,
                 )
             }
             ParticleSliderRow(
@@ -253,6 +258,9 @@ fun Particles3DPhysicsPanel(
                 onValueChange = { update(state.copy(emitterRate = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                testTag = "particles3d_rate",
+                isLocked = isLocked,
+                onLockedAttempt = lockedAttempt,
             )
             ParticleSliderRow(
                 label = "Velocity",
@@ -262,6 +270,9 @@ fun Particles3DPhysicsPanel(
                 onValueChange = { update(state.copy(velocity = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                testTag = "particles3d_velocity",
+                isLocked = isLocked,
+                onLockedAttempt = lockedAttempt,
             )
             ParticleSliderRow(
                 label = "Lifetime",
@@ -271,6 +282,9 @@ fun Particles3DPhysicsPanel(
                 onValueChange = { update(state.copy(lifetimeSec = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                testTag = "particles3d_lifetime",
+                isLocked = isLocked,
+                onLockedAttempt = lockedAttempt,
             )
         }
 
@@ -284,6 +298,9 @@ fun Particles3DPhysicsPanel(
                 onValueChange = { update(state.copy(gravity = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                testTag = "particles3d_gravity",
+                isLocked = isLocked,
+                onLockedAttempt = lockedAttempt,
             )
             ParticleSliderRow(
                 label = "Turbulence",
@@ -293,6 +310,9 @@ fun Particles3DPhysicsPanel(
                 onValueChange = { update(state.copy(turbulence = it)) },
                 onValueChangeFinished = onSliderFinished,
                 onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                testTag = "particles3d_turbulence",
+                isLocked = isLocked,
+                onLockedAttempt = lockedAttempt,
             )
         }
 
@@ -301,30 +321,18 @@ fun Particles3DPhysicsPanel(
             ParticleToggleRow(
                 label = "Ground plane",
                 checked = state.groundCollider,
-                onCheckedChange = {
-                    if (isLocked) {
-                        currentOnLockedAttempt?.invoke()
-                    } else {
-                        val next = state.copy(groundCollider = it)
-                        update(next)
-                        currentOnStateCommit(next)
-                    }
-                },
+                onCheckedChange = { commit(state.copy(groundCollider = it)) },
                 minTouchTarget = touchTarget,
+                isLocked = isLocked,
+                onLockedAttempt = lockedAttempt,
             )
             ParticleToggleRow(
                 label = "Sphere collider",
                 checked = state.sphereCollider,
-                onCheckedChange = {
-                    if (isLocked) {
-                        currentOnLockedAttempt?.invoke()
-                    } else {
-                        val next = state.copy(sphereCollider = it)
-                        update(next)
-                        currentOnStateCommit(next)
-                    }
-                },
+                onCheckedChange = { commit(state.copy(sphereCollider = it)) },
                 minTouchTarget = touchTarget,
+                isLocked = isLocked,
+                onLockedAttempt = lockedAttempt,
             )
             Box(
                 modifier =
@@ -349,12 +357,7 @@ fun Particles3DPhysicsPanel(
             ) {
                 Text(
                     text = "Reset Defaults",
-                    color =
-                        if (isLocked) {
-                            LocalKinetixColors.current.inkMuted
-                        } else {
-                            LocalKinetixColors.current.accentPrimary
-                        },
+                    color = if (isLocked) colors.inkMuted else colors.accentPrimary,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 2,
                     softWrap = true,
@@ -367,6 +370,90 @@ fun Particles3DPhysicsPanel(
                     color = LocalKinetixColors.current.accentPrimary,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+
+        StudioCard {
+            var cullingExpanded by rememberSaveable { mutableStateOf(false) }
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = touchTarget.coerceAtLeast(48.dp))
+                        .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
+                        .clickable(role = Role.Button) { cullingExpanded = !cullingExpanded }
+                        .testTag("particles3d_culling_bokeh_header")
+                        .semantics { stateDescription = if (cullingExpanded) "Expanded" else "Collapsed" },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ParticleSectionLabel("CULLING & BOKEH", Modifier.weight(1f))
+                Icon(
+                    imageVector = if (cullingExpanded) StudioIcons.ArrowDown else StudioIcons.ArrowRight,
+                    contentDescription = null,
+                    tint = LocalKinetixColors.current.inkSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            if (cullingExpanded) {
+                ParticleToggleRow(
+                    label = "Frustum cull",
+                    checked = state.frustumCullEnabled,
+                    onCheckedChange = { commit(state.copy(frustumCullEnabled = it)) },
+                    minTouchTarget = touchTarget,
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
+                    testTag = "particles3d_toggle_frustum_cull",
+                )
+                ParticleToggleRow(
+                    label = "Depth sort (Z)",
+                    checked = state.depthSortEnabled,
+                    onCheckedChange = { commit(state.copy(depthSortEnabled = it)) },
+                    minTouchTarget = touchTarget,
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
+                    testTag = "particles3d_toggle_depth_sort",
+                )
+                ParticleToggleRow(
+                    label = "Bokeh DOF",
+                    checked = state.bokehDofEnabled,
+                    onCheckedChange = { commit(state.copy(bokehDofEnabled = it)) },
+                    minTouchTarget = touchTarget,
+                    supporting =
+                        "Particle Bokeh override (independent of 3D Stage camera); " +
+                            "enable to adjust Focus & f-stop",
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
+                    testTag = "particles3d_toggle_bokeh_dof",
+                )
+                ParticleSliderRow(
+                    label = "Focus",
+                    valueText = String.format(java.util.Locale.US, "%.1fm", safeBokehFocus),
+                    value = safeBokehFocus,
+                    valueRange = 0.2f..100f,
+                    onValueChange = { update(state.copy(bokehFocusDistance = it)) },
+                    onValueChangeFinished = onSliderFinished,
+                    onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                    minTouchTarget = touchTarget,
+                    testTag = "particles3d_bokeh_focus_distance",
+                    enabled = state.bokehDofEnabled,
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
+                )
+                ParticleSliderRow(
+                    label = "f-stop",
+                    valueText = String.format(java.util.Locale.US, "f/%.1f", safeBokehFStop),
+                    value = safeBokehFStop,
+                    valueRange = 1.4f..16f,
+                    onValueChange = { update(state.copy(bokehFStop = it)) },
+                    onValueChangeFinished = onSliderFinished,
+                    onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                    minTouchTarget = touchTarget,
+                    testTag = "particles3d_bokeh_fstop",
+                    enabled = state.bokehDofEnabled,
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
                 )
             }
         }
@@ -392,28 +479,46 @@ private fun ParticleToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     minTouchTarget: Dp,
+    supporting: String? = null,
+    isLocked: Boolean = false,
+    onLockedAttempt: () -> Unit = {},
+    testTag: String? = null,
 ) {
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = minTouchTarget)
+                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
                 .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
-                .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-                .semantics(mergeDescendants = true) { stateDescription = if (checked) "On" else "Off" }
+                .toggleable(
+                    value = checked,
+                    role = Role.Switch,
+                    onValueChange = { if (isLocked) onLockedAttempt() else onCheckedChange(it) },
+                ).semantics(mergeDescendants = true) { stateDescription = if (checked) "On" else "Off" }
                 .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = label,
-            color = LocalKinetixColors.current.inkPrimary,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 2,
-            softWrap = true,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                color = LocalKinetixColors.current.inkPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                softWrap = true,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (supporting != null) {
+                Text(
+                    text = supporting,
+                    color = LocalKinetixColors.current.inkSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         ObsidianPillBadge(
             text = if (checked) "ON" else "OFF",
             statusColor =
@@ -435,21 +540,40 @@ private fun ParticleSliderRow(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit = {},
     onDragStateChanged: (Boolean) -> Unit = {},
+    minTouchTarget: Dp = 48.dp,
+    testTag: String? = null,
+    enabled: Boolean = true,
+    isLocked: Boolean = false,
+    onLockedAttempt: () -> Unit = {},
 ) {
-    StudioCapsuleSlider(
-        label = label,
-        value = value,
-        valueRange = valueRange,
-        formattedValue = valueText,
-        onValueChange = { next ->
-            // FIX-005: block external `initial` sync for the whole gesture.
-            onDragStateChanged(true)
-            onValueChange(next)
-        },
-        onValueChangeFinished = {
-            onDragStateChanged(false)
-            onValueChangeFinished()
-        },
-        modifier = Modifier.fillMaxWidth(),
-    )
+    val sliderModifier =
+        Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = minTouchTarget.coerceAtLeast(48.dp))
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+    val slider: @Composable (Modifier) -> Unit = { containerModifier ->
+        StudioCapsuleSlider(
+            label = label,
+            value = value,
+            valueRange = valueRange,
+            formattedValue = valueText,
+            onValueChange = { next ->
+                // FIX-005: block external `initial` sync for the whole gesture.
+                if (!isLocked) onDragStateChanged(true)
+                onValueChange(next)
+            },
+            onValueChangeFinished = {
+                onDragStateChanged(false)
+                onValueChangeFinished()
+            },
+            onValueChangeCancelled = { onDragStateChanged(false) },
+            enabled = enabled && !isLocked,
+            modifier = containerModifier.then(sliderModifier),
+        )
+    }
+    if (isLocked) {
+        LockedSliderShell(label, testTag, onLockedAttempt, slider)
+    } else {
+        slider(Modifier)
+    }
 }

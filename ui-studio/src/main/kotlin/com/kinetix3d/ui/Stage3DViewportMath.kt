@@ -222,6 +222,104 @@ object Stage3DViewportMath {
         return (currentSpan / previousSpan).coerceIn(0.05f, 20f)
     }
 
+    const val CAMERA_ORBIT_DISTANCE = 5f
+    const val PAN_WORLD_UNITS_PER_DP = 0.01f
+
+    private fun finiteOrZero(value: Float): Float = if (value.isFinite()) value else 0f
+
+    /** TASK-060: column-major P * V for the turntable camera; [out] stays strictly finite. */
+    fun buildViewProjectionMatrix(
+        camera: Stage3DCamera,
+        aspectRatio: Float,
+        nearPlane: Float = 0.1f,
+        farPlane: Float = 100f,
+        out: FloatArray = FloatArray(16),
+    ): FloatArray {
+        if (out.size < 16) {
+            out.fill(0f)
+            for (index in 0 until out.size step 5) out[index] = 1f
+            return out
+        }
+        val aspect = if (aspectRatio.isFinite() && aspectRatio > 0f) aspectRatio else 1f
+        val near = if (nearPlane.isFinite()) nearPlane.coerceAtLeast(0.01f) else 0.1f
+        val far = if (farPlane.isFinite()) farPlane.coerceAtLeast(near + 0.1f) else near + 100f
+        val yaw = Math.toRadians(normalizeYaw(camera.yawDeg).toDouble())
+        val pitch = Math.toRadians(clampPitch(camera.pitchDeg).toDouble())
+        val halfFov = Math.toRadians(clampFov(camera.fovDeg).toDouble() / 2.0)
+        val distance = clampDolly(camera.dolly) * CAMERA_ORBIT_DISTANCE
+        val cosPitch = kotlin.math.cos(pitch).toFloat()
+        val sinPitch = kotlin.math.sin(pitch).toFloat()
+        val cosYaw = kotlin.math.cos(yaw).toFloat()
+        val sinYaw = kotlin.math.sin(yaw).toFloat()
+        val targetX = (if (camera.panOffset.x.isFinite()) camera.panOffset.x else 0f) * PAN_WORLD_UNITS_PER_DP
+        val targetY = -(if (camera.panOffset.y.isFinite()) camera.panOffset.y else 0f) * PAN_WORLD_UNITS_PER_DP
+        val eyeX = targetX + distance * cosPitch * sinYaw
+        val eyeY = targetY + distance * sinPitch
+        val eyeZ = distance * cosPitch * cosYaw
+        // Orthonormal turntable basis; pitch is clamped to +/-89 so cosPitch > 0.
+        val fX = -cosPitch * sinYaw
+        val fY = -sinPitch
+        val fZ = -cosPitch * cosYaw
+        val uX = -sinYaw * sinPitch
+        val uY = cosPitch
+        val uZ = -cosYaw * sinPitch
+        val view = FloatArray(16)
+        view[0] = cosYaw
+        view[1] = uX
+        view[2] = -fX
+        view[5] = uY
+        view[6] = -fY
+        view[8] = -sinYaw
+        view[9] = uZ
+        view[10] = -fZ
+        view[12] = -(cosYaw * eyeX - sinYaw * eyeZ)
+        view[13] = -(uX * eyeX + uY * eyeY + uZ * eyeZ)
+        view[14] = fX * eyeX + fY * eyeY + fZ * eyeZ
+        view[15] = 1f
+        val focal = (1.0 / kotlin.math.tan(halfFov)).toFloat()
+        val zScale = (far + near) / (near - far)
+        val zOffset = 2f * far * near / (near - far)
+        for (column in 0 until 4) {
+            val base = column * 4
+            val vx = view[base]
+            val vy = view[base + 1]
+            val vz = view[base + 2]
+            val vw = view[base + 3]
+            out[base] = finiteOrZero(focal / aspect * vx)
+            out[base + 1] = finiteOrZero(focal * vy)
+            out[base + 2] = finiteOrZero(zScale * vz + zOffset * vw)
+            out[base + 3] = finiteOrZero(-vz)
+        }
+        return out
+    }
+
+    /** TASK-060: world point -> top-down viewport pixels, or null when clipped/behind. */
+    fun projectPointToViewport(
+        worldX: Float,
+        worldY: Float,
+        worldZ: Float,
+        viewProjection: FloatArray,
+        viewportWidthPx: Float,
+        viewportHeightPx: Float,
+    ): Offset? {
+        if (!worldX.isFinite() || !worldY.isFinite() || !worldZ.isFinite()) return null
+        if (viewProjection.size < 16) return null
+        if (!viewportWidthPx.isFinite() || viewportWidthPx <= 0f) return null
+        if (!viewportHeightPx.isFinite() || viewportHeightPx <= 0f) return null
+        val m = viewProjection
+        val clipX = m[0] * worldX + m[4] * worldY + m[8] * worldZ + m[12]
+        val clipY = m[1] * worldX + m[5] * worldY + m[9] * worldZ + m[13]
+        val clipW = m[3] * worldX + m[7] * worldY + m[11] * worldZ + m[15]
+        if (!clipW.isFinite() || clipW <= 1e-5f) return null
+        val ndcX = clipX / clipW
+        val ndcY = clipY / clipW
+        if (!ndcX.isFinite() || !ndcY.isFinite()) return null
+        val screenX = (ndcX * 0.5f + 0.5f) * viewportWidthPx
+        val screenY = (1f - (ndcY * 0.5f + 0.5f)) * viewportHeightPx
+        if (!screenX.isFinite() || !screenY.isFinite()) return null
+        return Offset(screenX, screenY)
+    }
+
     /** Centroid of pressed pointer positions. */
     fun centroid(positions: List<Offset>): Offset {
         if (positions.isEmpty()) return Offset.Zero
