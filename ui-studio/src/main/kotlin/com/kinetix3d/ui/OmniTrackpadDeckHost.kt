@@ -195,7 +195,10 @@ internal fun OmniTrackpadDeckHost(
         onPenVertexNudge = { dx, dy, feather, commit ->
             // Re-read the latest polygon state so rapid back-to-back nudges before
             // recomposition never overwrite against a stale closure-captured shape.
-            val livePolygons = holder.timeline.demoState.activeComposition().polygons
+            val livePolygons =
+                holder.timeline.demoState
+                    .activeComposition()
+                    .polygons
             val livePolygon = polygonShape?.let { livePolygons[it.polygonId] ?: it }
             if (clipId.isNotEmpty() && livePolygon != null) {
                 if (holder.timeline.isClipOnLockedTrack(clipId)) {

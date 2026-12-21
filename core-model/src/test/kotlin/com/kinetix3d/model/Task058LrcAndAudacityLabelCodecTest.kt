@@ -15,8 +15,7 @@ import kotlin.test.assertTrue
 class Task058LrcAndAudacityLabelCodecTest {
     private val codec = LrcAndAudacityLabelCodec
 
-    private fun lrcCodes(result: LrcParseResult): List<LabelDiagnosticCode> =
-        result.diagnostics.map { it.code }
+    private fun lrcCodes(result: LrcParseResult): List<LabelDiagnosticCode> = result.diagnostics.map { it.code }
 
     private fun audacityCodes(result: AudacityLabelParseResult): List<LabelDiagnosticCode> =
         result.diagnostics.map { it.code }
@@ -101,7 +100,12 @@ class Task058LrcAndAudacityLabelCodecTest {
     @Test
     fun `offset shifting below zero clamps to zero with NEGATIVE_TIMESTAMP_CLAMPED`() {
         val result = codec.parseLrc("[offset:+2000]\n[00:01.00]x")
-        assertEquals(0L, result.document.entries.single().startUs)
+        assertEquals(
+            0L,
+            result.document.entries
+                .single()
+                .startUs,
+        )
         assertTrue(LabelDiagnosticCode.NEGATIVE_TIMESTAMP_CLAMPED in lrcCodes(result))
         assertTrue(result.isValid)
     }
@@ -110,7 +114,12 @@ class Task058LrcAndAudacityLabelCodecTest {
     fun `unknown metadata tag is ignored while entries survive`() {
         val result = codec.parseLrc("[length:03:00]\n[00:01.00]kept")
         assertTrue(LabelDiagnosticCode.UNKNOWN_METADATA_TAG_IGNORED in lrcCodes(result))
-        assertEquals("kept", result.document.entries.single().text)
+        assertEquals(
+            "kept",
+            result.document.entries
+                .single()
+                .text,
+        )
         assertEquals(0L, result.document.metadata.offsetMs)
         assertTrue(result.isValid)
         val badOffset = codec.parseLrc("[offset:abc]\n[offset:+250]")
@@ -127,9 +136,30 @@ class Task058LrcAndAudacityLabelCodecTest {
 
     @Test
     fun `centisecond millisecond and whole-second precision parse exactly`() {
-        assertEquals(62_340_000L, codec.parseLrc("[01:02.34]x").document.entries.single().startUs)
-        assertEquals(62_345_000L, codec.parseLrc("[01:02.345]x").document.entries.single().startUs)
-        assertEquals(62_000_000L, codec.parseLrc("[01:02]x").document.entries.single().startUs)
+        assertEquals(
+            62_340_000L,
+            codec
+                .parseLrc("[01:02.34]x")
+                .document.entries
+                .single()
+                .startUs,
+        )
+        assertEquals(
+            62_345_000L,
+            codec
+                .parseLrc("[01:02.345]x")
+                .document.entries
+                .single()
+                .startUs,
+        )
+        assertEquals(
+            62_000_000L,
+            codec
+                .parseLrc("[01:02]x")
+                .document.entries
+                .single()
+                .startUs,
+        )
     }
 
     @Test
@@ -140,19 +170,32 @@ class Task058LrcAndAudacityLabelCodecTest {
             assertFalse(result.isValid)
         }
         val boundary = codec.parseLrc("[153722867280:54.775]x")
-        assertEquals(9_223_372_036_854_775_000L, boundary.document.entries.single().startUs)
+        assertEquals(
+            9_223_372_036_854_775_000L,
+            boundary.document.entries
+                .single()
+                .startUs,
+        )
         assertFalse(codec.parseLrc("[153722867280:54.776]x").isValid)
     }
 
     @Test
     fun `karaoke word spans parse with verbatim whitespace and joined text`() {
-        val entry = codec.parseLrc("[00:00.00]<00:01.00>Hello <00:01.50>world").document.entries.single()
+        val entry =
+            codec
+                .parseLrc("[00:00.00]<00:01.00>Hello <00:01.50>world")
+                .document.entries
+                .single()
         assertEquals("Hello world", entry.text)
         assertEquals(
             listOf(LrcWordSpan(1_000_000L, "Hello "), LrcWordSpan(1_500_000L, "world")),
             entry.words,
         )
-        val leading = codec.parseLrc("[00:02.00]Intro <00:03.00>hi").document.entries.single()
+        val leading =
+            codec
+                .parseLrc("[00:02.00]Intro <00:03.00>hi")
+                .document.entries
+                .single()
         assertEquals("Intro hi", leading.text)
         assertEquals(listOf(LrcWordSpan(2_000_000L, "Intro "), LrcWordSpan(3_000_000L, "hi")), leading.words)
     }
@@ -165,7 +208,11 @@ class Task058LrcAndAudacityLabelCodecTest {
         val entry = result.document.entries.single()
         assertEquals("Hello", entry.text)
         assertEquals(listOf(LrcWordSpan(0L, "Hello")), entry.words)
-        val attached = codec.parseLrc("[00:00.00]<00:01.00>a<xx>b").document.entries.single()
+        val attached =
+            codec
+                .parseLrc("[00:00.00]<00:01.00>a<xx>b")
+                .document.entries
+                .single()
         assertEquals("ab", attached.text)
         assertEquals(listOf(LrcWordSpan(1_000_000L, "ab")), attached.words)
     }

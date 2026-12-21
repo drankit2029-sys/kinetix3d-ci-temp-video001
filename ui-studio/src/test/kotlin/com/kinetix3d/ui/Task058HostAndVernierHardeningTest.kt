@@ -94,8 +94,13 @@ class Task058HostAndVernierHardeningTest {
         fetchSemanticsNode().config[SemanticsProperties.StateDescription]
 
     private fun textLayoutOf(node: SemanticsNodeInteraction): TextLayoutResult? {
-        val action = node.fetchSemanticsNode().config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action
-            ?: return null
+        val action =
+            node
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsActions.GetTextLayoutResult)
+                ?.action
+                ?: return null
         val results = mutableListOf<TextLayoutResult>()
         action(results)
         return results.firstOrNull()
@@ -401,7 +406,14 @@ class Task058HostAndVernierHardeningTest {
             NodeGraph(),
         ) { null }
         // The non-finite override is dropped, so the unchanged graph/transform creates no commit.
-        assertEquals(0.5f, holder.timeline.demoState.activeComposition().clips.getValue(clipId).transform.position.x)
+        assertEquals(
+            0.5f,
+            holder.timeline.demoState
+                .activeComposition()
+                .clips
+                .getValue(clipId)
+                .transform.position.x,
+        )
         assertTrue(holder.timeline.undoStack.isEmpty(), "non-finite-only commit must not create Undo entries")
     }
 
@@ -500,7 +512,11 @@ class Task058HostAndVernierHardeningTest {
         composeRule.waitForIdle()
         assertEquals(
             4f,
-            holder.timeline.demoState.activeComposition().clips.getValue("extreme-clip").transform.scale.x,
+            holder.timeline.demoState
+                .activeComposition()
+                .clips
+                .getValue("extreme-clip")
+                .transform.scale.x,
             1e-3f,
         )
 
@@ -508,7 +524,11 @@ class Task058HostAndVernierHardeningTest {
         composeRule.onNodeWithText("Fill").performScrollTo().performClick()
         composeRule.waitForIdle()
         val rotatedScale =
-            holder.timeline.demoState.activeComposition().clips.getValue("rotated-clip").transform.scale.x
+            holder.timeline.demoState
+                .activeComposition()
+                .clips
+                .getValue("rotated-clip")
+                .transform.scale.x
         assertEquals(3.5556f, rotatedScale, 1e-2f)
         assertTrue(rotatedScale in 1f..4f)
     }
@@ -647,7 +667,13 @@ class Task058HostAndVernierHardeningTest {
         mountDrum(value = 0f, modifier = Modifier, minTouchTarget = 32.dp, largeTouchTargets = false)
         val node = composeRule.onNodeWithTag("vernier_drum")
         node.assertHeightIsEqualTo(32.dp).assertWidthIsAtLeast(32.dp)
-        val widthDp = with(composeRule.density) { node.fetchSemanticsNode().boundsInRoot.width.toDp() }
+        val widthDp =
+            with(composeRule.density) {
+                node
+                    .fetchSemanticsNode()
+                    .boundsInRoot.width
+                    .toDp()
+            }
         assertTrue(widthDp <= 40.dp, "width=$widthDp")
     }
 

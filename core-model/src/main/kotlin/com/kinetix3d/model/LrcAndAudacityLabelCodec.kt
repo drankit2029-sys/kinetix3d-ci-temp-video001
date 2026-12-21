@@ -177,8 +177,10 @@ object LrcAndAudacityLabelCodec {
             rawOffsetUs != 0L &&
                 document.entries.all { entry ->
                     isOffsetSafe(entry.startUs, rawOffsetUs) &&
-                        (!includeWordSpans || entry.words.isEmpty() ||
-                            entry.words.all { isOffsetSafe(it.startUs, rawOffsetUs) })
+                        (
+                            !includeWordSpans || entry.words.isEmpty() ||
+                                entry.words.all { isOffsetSafe(it.startUs, rawOffsetUs) }
+                        )
                 }
         val offsetUs = if (emitOffset) rawOffsetUs else 0L
         val lines = mutableListOf<String>()

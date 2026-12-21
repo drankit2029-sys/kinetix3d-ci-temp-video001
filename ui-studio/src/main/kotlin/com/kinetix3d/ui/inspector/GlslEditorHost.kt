@@ -79,6 +79,7 @@ internal fun glslParamOverrides(
     values: FloatArray,
 ): Map<OverrideKey, Float> {
     if (values.isEmpty()) return emptyMap()
+
     fun v(i: Int): Float = values.getOrElse(i) { 0f }.takeIf { it.isFinite() } ?: 0f
     val keys = listOf(name, "$name.y", "$name.z", "$name.w")
     return keys.take(values.size.coerceIn(1, 4)).mapIndexed { i, key -> OverrideKey(nodeId, key) to v(i) }.toMap()
