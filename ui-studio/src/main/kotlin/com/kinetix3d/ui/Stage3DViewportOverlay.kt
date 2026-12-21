@@ -89,7 +89,10 @@ fun BoxScope.Stage3DViewportOverlay(
         }
     }
 
-    fun commitCamera(delta: Stage3DCameraDelta, after: Stage3DCamera): Boolean {
+    fun commitCamera(
+        delta: Stage3DCameraDelta,
+        after: Stage3DCamera,
+    ): Boolean {
         if (isDragging || !isFiniteCamera(after)) return false
         cameraState.value = after
         settledCameraState.value = after
@@ -133,7 +136,7 @@ fun BoxScope.Stage3DViewportOverlay(
                         } else {
                             ", zoom ${String.format(Locale.US, "%.2f", 1f / safeDolly)}x"
                         }
-                    stateDescription = "Yaw ${yaw}°, pitch ${pitch}°$zoomSuffix"
+                    stateDescription = "Yaw $yaw°, pitch $pitch°$zoomSuffix"
                     customActions =
                         listOf(
                             CustomAccessibilityAction("Orbit left") { orbitBy(Offset(-15f, 0f)) },
@@ -287,5 +290,8 @@ private fun sanitizeCamera(c: Stage3DCamera): Stage3DCamera {
     )
 }
 
-private fun clampGizmoAxis(value: Float, radius: Float, extent: Float): Float =
-    if (extent < radius * 2f) extent / 2f else value.coerceIn(radius, (extent - radius).coerceAtLeast(radius))
+private fun clampGizmoAxis(
+    value: Float,
+    radius: Float,
+    extent: Float,
+): Float = if (extent < radius * 2f) extent / 2f else value.coerceIn(radius, (extent - radius).coerceAtLeast(radius))

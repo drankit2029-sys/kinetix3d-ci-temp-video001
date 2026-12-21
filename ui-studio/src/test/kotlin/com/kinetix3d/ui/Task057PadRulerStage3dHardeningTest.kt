@@ -152,7 +152,8 @@ class Task057PadRulerStage3dHardeningTest {
                 OmniPlanarPad(x = 0f, y = 0f, modifier = Modifier.fillMaxSize())
             }
         }
-        rule.onNodeWithTag("omni_planar_pad")
+        rule
+            .onNodeWithTag("omni_planar_pad")
             .assertContentDescriptionEquals(PAD_DESC)
             .assert(hasStateDescription("Free drag"))
     }
@@ -280,7 +281,13 @@ class Task057PadRulerStage3dHardeningTest {
             up()
         }
         rule.waitForIdle()
-        assertTrue(manager.snapshot().asMap().values.all { it.isFinite() })
+        assertTrue(
+            manager
+                .snapshot()
+                .asMap()
+                .values
+                .all { it.isFinite() },
+        )
         assertTrue(readouts.all { it.first.isFinite() && it.second.isFinite() })
     }
 
@@ -497,7 +504,11 @@ class Task057PadRulerStage3dHardeningTest {
                 )
             }
         }
-        val height = rule.onNodeWithTag("timeline_ruler").fetchSemanticsNode().size.height
+        val height =
+            rule
+                .onNodeWithTag("timeline_ruler")
+                .fetchSemanticsNode()
+                .size.height
         assertEquals(with(rule.density) { 32.dp.roundToPx() }, height)
     }
 
@@ -525,8 +536,16 @@ class Task057PadRulerStage3dHardeningTest {
             }
         }
         rule.onNodeWithTag("timeline_ruler").assertHeightIsAtLeast(48.dp)
-        val contextBarTop = rule.onNodeWithTag("contextual_clip_bar").fetchSemanticsNode().boundsInRoot.top
-        val tracksTop = rule.onNodeWithTag("timeline_tracks_row").fetchSemanticsNode().boundsInRoot.top
+        val contextBarTop =
+            rule
+                .onNodeWithTag("contextual_clip_bar")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val tracksTop =
+            rule
+                .onNodeWithTag("timeline_tracks_row")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
         assertTrue(
             contextBarTop - tracksTop >= with(rule.density) { 44.dp.toPx() },
             "tracks visible height ${contextBarTop - tracksTop}px",
@@ -610,7 +629,11 @@ class Task057PadRulerStage3dHardeningTest {
         stageNode().fetchSemanticsNode().config[SemanticsProperties.StateDescription]
 
     private fun stageAction(label: String): Boolean =
-        stageNode().fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == label }.action()
+        stageNode()
+            .fetchSemanticsNode()
+            .config[SemanticsActions.CustomActions]
+            .first { it.label == label }
+            .action()
 
     @Test
     fun `stage3d custom actions orbit and zoom in dolly mode`() {

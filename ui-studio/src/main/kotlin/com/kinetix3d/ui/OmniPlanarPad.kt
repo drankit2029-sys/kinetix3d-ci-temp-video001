@@ -171,8 +171,7 @@ fun OmniPlanarPad(
                             s.axisLock == AxisLock.LOCKED_Y -> "Locked Y"
                             else -> "Free drag"
                         }
-                }
-                .pointerInput(Unit) {
+                }.pointerInput(Unit) {
                     val engagePx = OmniTrackpadMath.AXIS_LOCK_ENGAGE_DP * density
                     val breakoutPx = OmniTrackpadMath.AXIS_LOCK_BREAKOUT_DP * density
 

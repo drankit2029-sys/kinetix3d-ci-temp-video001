@@ -149,10 +149,11 @@ class Task057ColorPaletteCodecTest {
             ColorPalette(
                 name = "Round Trip",
                 columns = 3,
-                swatches = listOf(
-                    ColorSwatch(0xFFFF0000.toInt(), "Red"),
-                    ColorSwatch(0xFF00FF00.toInt(), "Line\nBreak"),
-                ),
+                swatches =
+                    listOf(
+                        ColorSwatch(0xFFFF0000.toInt(), "Red"),
+                        ColorSwatch(0xFF00FF00.toInt(), "Line\nBreak"),
+                    ),
             )
         val exported = ColorPaletteCodec.exportGpl(palette)
         assertFalse(exported.contains("\r"))
@@ -172,7 +173,12 @@ class Task057ColorPaletteCodecTest {
             listOf(0xFFFF00AA.toInt(), 0x88FF00AA.toInt(), 0xFFFF0000.toInt(), 0x80FF0000.toInt()),
             result.palette.swatches.map { it.argb },
         )
-        assertEquals("Red", result.palette.swatches.last().name)
+        assertEquals(
+            "Red",
+            result.palette.swatches
+                .last()
+                .name,
+        )
         assertEquals("Hex Palette", result.palette.name)
     }
 
@@ -197,7 +203,12 @@ class Task057ColorPaletteCodecTest {
         val result = ColorPaletteCodec.parseHexList(input)
         assertTrue(result.isValid)
         assertEquals(1, result.palette.swatches.size)
-        assertEquals("Red", result.palette.swatches.single().name)
+        assertEquals(
+            "Red",
+            result.palette.swatches
+                .single()
+                .name,
+        )
         assertEquals(1, codes(result).count { it == ColorPaletteDiagnosticCode.EMPTY_LINE_SKIPPED })
     }
 
@@ -205,11 +216,12 @@ class Task057ColorPaletteCodecTest {
     fun `hex list export round-trips ARGB values and names`() {
         val palette =
             ColorPalette(
-                swatches = listOf(
-                    ColorSwatch(0xFFFF0000.toInt(), "Red"),
-                    ColorSwatch(0x8000FF00.toInt(), "Green"),
-                    ColorSwatch(0xFF0000FF.toInt(), ""),
-                ),
+                swatches =
+                    listOf(
+                        ColorSwatch(0xFFFF0000.toInt(), "Red"),
+                        ColorSwatch(0x8000FF00.toInt(), "Green"),
+                        ColorSwatch(0xFF0000FF.toInt(), ""),
+                    ),
             )
         val reparsed = ColorPaletteCodec.parseHexList(ColorPaletteCodec.exportHexList(palette))
         assertTrue(reparsed.isValid)
@@ -240,7 +252,12 @@ class Task057ColorPaletteCodecTest {
         val reparsed = ColorPaletteCodec.parseJson(ColorPaletteCodec.exportJson(palette))
         assertTrue(reparsed.isValid)
         assertEquals(tricky, reparsed.palette.name)
-        assertEquals(tricky, reparsed.palette.swatches.single().name)
+        assertEquals(
+            tricky,
+            reparsed.palette.swatches
+                .single()
+                .name,
+        )
         assertEquals("aAb", ColorPaletteCodec.parseJson("{\"name\":\"a\\u0041b\",\"swatches\":[]}").palette.name)
         val emojiJson = "{\"name\":\"\\uD83D\\uDE00\",\"swatches\":[]}"
         assertEquals("😀", ColorPaletteCodec.parseJson(emojiJson).palette.name)
@@ -290,11 +307,12 @@ class Task057ColorPaletteCodecTest {
     fun `deduplicate keeps the first or the last occurrence`() {
         val palette =
             ColorPalette(
-                swatches = listOf(
-                    ColorSwatch(0xFFFF0000.toInt(), "first"),
-                    ColorSwatch(0xFF00FF00.toInt(), "green"),
-                    ColorSwatch(0xFFFF0000.toInt(), "second"),
-                ),
+                swatches =
+                    listOf(
+                        ColorSwatch(0xFFFF0000.toInt(), "first"),
+                        ColorSwatch(0xFF00FF00.toInt(), "green"),
+                        ColorSwatch(0xFFFF0000.toInt(), "second"),
+                    ),
             )
         assertEquals(listOf("first", "green"), ColorPaletteCodec.deduplicate(palette).swatches.map { it.name })
         val lastKept = ColorPaletteCodec.deduplicate(palette, preserveFirst = false)
@@ -305,12 +323,13 @@ class Task057ColorPaletteCodecTest {
     fun `sortByLuminance orders dark to light and reverses stably`() {
         val palette =
             ColorPalette(
-                swatches = listOf(
-                    ColorSwatch(0xFFFFFFFF.toInt(), "white"),
-                    ColorSwatch(0xFF404040.toInt(), "dark"),
-                    ColorSwatch(0xFF000000.toInt(), "black"),
-                    ColorSwatch(0xFFC0C0C0.toInt(), "light"),
-                ),
+                swatches =
+                    listOf(
+                        ColorSwatch(0xFFFFFFFF.toInt(), "white"),
+                        ColorSwatch(0xFF404040.toInt(), "dark"),
+                        ColorSwatch(0xFF000000.toInt(), "black"),
+                        ColorSwatch(0xFFC0C0C0.toInt(), "light"),
+                    ),
             )
         assertEquals(
             listOf("black", "dark", "light", "white"),
@@ -322,11 +341,12 @@ class Task057ColorPaletteCodecTest {
         )
         val ties =
             ColorPalette(
-                swatches = listOf(
-                    ColorSwatch(0xFFFFFFFF.toInt(), "w1"),
-                    ColorSwatch(0xFF000000.toInt(), "b"),
-                    ColorSwatch(0xFFFFFFFF.toInt(), "w2"),
-                ),
+                swatches =
+                    listOf(
+                        ColorSwatch(0xFFFFFFFF.toInt(), "w1"),
+                        ColorSwatch(0xFF000000.toInt(), "b"),
+                        ColorSwatch(0xFFFFFFFF.toInt(), "w2"),
+                    ),
             )
         assertEquals(listOf("b", "w1", "w2"), ColorPaletteCodec.sortByLuminance(ties).swatches.map { it.name })
     }
@@ -460,9 +480,13 @@ class Task057ColorPaletteCodecTest {
     fun `GPL color line with a colon in its name is not metadata`() {
         val result = ColorPaletteCodec.parseGpl("GIMP Palette\n255 0 0 Red:Primary")
         assertTrue(result.isValid)
-        assertEquals("Red:Primary", result.palette.swatches.single().name)
+        assertEquals(
+            "Red:Primary",
+            result.palette.swatches
+                .single()
+                .name,
+        )
         val overflow = ColorPaletteCodec.parseGpl("GIMP Palette\n999999999999 0 0 Red:Overflow")
         assertEquals(ColorPaletteDiagnosticCode.CHANNEL_OUT_OF_RANGE, firstCode(overflow))
     }
 }
-

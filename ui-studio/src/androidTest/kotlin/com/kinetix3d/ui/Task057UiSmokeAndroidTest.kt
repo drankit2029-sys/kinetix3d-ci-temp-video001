@@ -172,7 +172,8 @@ class Task057UiSmokeAndroidTest {
             },
         )
         val stateDescription =
-            rule.onNodeWithTag("stage_3d_viewport_overlay")
+            rule
+                .onNodeWithTag("stage_3d_viewport_overlay")
                 .fetchSemanticsNode()
                 .config
                 .getOrNull(SemanticsProperties.StateDescription)
