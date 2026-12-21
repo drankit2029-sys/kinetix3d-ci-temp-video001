@@ -279,7 +279,9 @@ object ColorPaletteCodec {
         if (hex.length !in setOf(3, 4, 6, 8)) return null
         val digits = hex.map { hexDigit(it) }
         if (digits.any { it < 0 }) return null
+
         fun pair(index: Int): Int = (digits[index] shl 4) or digits[index + 1]
+
         fun expand(index: Int): Int = digits[index] * 0x11
         return when (hex.length) {
             3 -> OPAQUE_ALPHA or (expand(0) shl 16) or (expand(1) shl 8) or expand(2)
@@ -362,7 +364,10 @@ object ColorPaletteCodec {
         return ColorPaletteParseResult(ColorPalette(nameValue as? String ?: "Untitled", columns, swatches), emptyList())
     }
 
-    private fun Code.jsonFailure(line: Int, message: String): ColorPaletteParseResult =
+    private fun Code.jsonFailure(
+        line: Int,
+        message: String,
+    ): ColorPaletteParseResult =
         ColorPaletteParseResult(ColorPalette(), listOf(ColorPaletteDiagnostic(this, line, message)))
 }
 
@@ -377,7 +382,14 @@ private fun String.exceedsMaxUtf8Bytes(): Boolean {
             bytes += 4
             index += 2
         } else {
-            bytes += if (c.code <= 0x7F) 1 else if (c.code <= 0x7FF) 2 else 3
+            bytes +=
+                if (c.code <= 0x7F) {
+                    1
+                } else if (c.code <= 0x7FF) {
+                    2
+                } else {
+                    3
+                }
             index++
         }
         if (bytes > max) return true
@@ -421,7 +433,14 @@ private class JsonParser(
     }
 
     private fun parseLiteral(): Any? {
-        val literal = if (source[index] == 't') "true" else if (source[index] == 'f') "false" else "null"
+        val literal =
+            if (source[index] == 't') {
+                "true"
+            } else if (source[index] == 'f') {
+                "false"
+            } else {
+                "null"
+            }
         if (!source.startsWith(literal, index)) fail("Expected '$literal'")
         index += literal.length
         return JsonScalar(literal)
