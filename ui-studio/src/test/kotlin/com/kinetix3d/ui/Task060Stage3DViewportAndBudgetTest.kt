@@ -332,7 +332,14 @@ class Task060Stage3DViewportAndBudgetTest {
                 Stage3DInspectorState(iblProbeMode = IBL_PROBE_SH_L2),
                 isTier3 = false,
             )
-        assertEquals(1f, sh.nodes.getValue(DEFAULT_STAGE3D_NODE_ID).params.getValue("iblProbeMode").value)
+        assertEquals(
+            1f,
+            sh.nodes
+                .getValue(DEFAULT_STAGE3D_NODE_ID)
+                .params
+                .getValue("iblProbeMode")
+                .value,
+        )
         assertEquals(IBL_PROBE_SH_L2, Stage3DAndParticlesGraphBinding.readStage3DState(sh).iblProbeMode)
         val scalar =
             Stage3DAndParticlesGraphBinding.upsertStage3DNode(
@@ -340,7 +347,14 @@ class Task060Stage3DViewportAndBudgetTest {
                 Stage3DInspectorState(iblProbeMode = "UNKNOWN"),
                 isTier3 = false,
             )
-        assertEquals(0f, scalar.nodes.getValue(DEFAULT_STAGE3D_NODE_ID).params.getValue("iblProbeMode").value)
+        assertEquals(
+            0f,
+            scalar.nodes
+                .getValue(DEFAULT_STAGE3D_NODE_ID)
+                .params
+                .getValue("iblProbeMode")
+                .value,
+        )
         assertEquals(IBL_PROBE_SCALAR, Stage3DAndParticlesGraphBinding.readStage3DState(scalar).iblProbeMode)
         assertEquals(
             IBL_PROBE_SCALAR,
@@ -378,9 +392,19 @@ class Task060Stage3DViewportAndBudgetTest {
                 isTier3 = false,
             )
         val nanNode = nan.nodes.getValue(DEFAULT_STAGE3D_NODE_ID)
-        assertTrue(nanNode.params.getValue("focusDistance").value.isFinite())
+        assertTrue(
+            nanNode.params
+                .getValue("focusDistance")
+                .value
+                .isFinite(),
+        )
         assertEquals(5f, nanNode.params.getValue("focusDistance").value)
-        assertTrue(nanNode.params.getValue("iblProbeMode").value.isFinite())
+        assertTrue(
+            nanNode.params
+                .getValue("iblProbeMode")
+                .value
+                .isFinite(),
+        )
     }
 
     @Test

@@ -86,10 +86,22 @@ class Task060HardwareSmokeAndroidTest {
     fun particles3d_frustum_cull_zsort_and_bokeh() {
         val identity =
             floatArrayOf(
-                1f, 0f, 0f, 0f,
-                0f, 1f, 0f, 0f,
-                0f, 0f, 1f, 0f,
-                0f, 0f, 0f, 1f,
+                1f,
+                0f,
+                0f,
+                0f,
+                0f,
+                1f,
+                0f,
+                0f,
+                0f,
+                0f,
+                1f,
+                0f,
+                0f,
+                0f,
+                0f,
+                1f,
             )
         val frustum = FrustumPlanes3D.fromViewProjection(identity)
         assertTrue(frustum != null)

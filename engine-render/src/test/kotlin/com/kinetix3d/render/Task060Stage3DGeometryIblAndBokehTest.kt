@@ -12,13 +12,6 @@ import com.kinetix3d.render.stage3d.ImagePlane3DBuilder
 import com.kinetix3d.render.stage3d.PbrLightRig
 import com.kinetix3d.render.stage3d.Stage3DMeshData
 import com.kinetix3d.render.stage3d.Text3DExtrusionBuilder
-import java.util.Random
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.sqrt
-import kotlin.math.tan
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,6 +19,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Random
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+import kotlin.math.tan
 
 /** TASK-060 WS-1: pure-JVM Stage 3D geometry/IBL and particles cull/bokeh hardening. */
 class Task060Stage3DGeometryIblAndBokehTest {
@@ -365,18 +365,19 @@ class Task060Stage3DGeometryIblAndBokehTest {
         data[16 + 2] = -2f
         val indices = IntArray(3)
         val depths = FloatArray(3)
-        val result = cullAndDepthSortInstances(
-            data,
-            3,
-            null,
-            0f,
-            0f,
-            0f,
-            HardwareTier.TIER_1,
-            false,
-            indices,
-            depths,
-        )
+        val result =
+            cullAndDepthSortInstances(
+                data,
+                3,
+                null,
+                0f,
+                0f,
+                0f,
+                HardwareTier.TIER_1,
+                false,
+                indices,
+                depths,
+            )
         assertEquals(3, result.visibleCount)
         assertEquals(listOf(0, 2, 1), result.sortedIndices.take(3))
         assertEquals(0, result.culledCount)
@@ -384,18 +385,19 @@ class Task060Stage3DGeometryIblAndBokehTest {
 
         val tied = FloatArray(3 * 8)
         for (i in 0 until 3) tied[i * 8 + 2] = -2f
-        val tiedResult = cullAndDepthSortInstances(
-            tied,
-            3,
-            null,
-            0f,
-            0f,
-            0f,
-            HardwareTier.TIER_1,
-            false,
-            IntArray(3),
-            FloatArray(3),
-        )
+        val tiedResult =
+            cullAndDepthSortInstances(
+                tied,
+                3,
+                null,
+                0f,
+                0f,
+                0f,
+                HardwareTier.TIER_1,
+                false,
+                IntArray(3),
+                FloatArray(3),
+            )
         assertEquals(listOf(0, 1, 2), tiedResult.sortedIndices.take(3))
     }
 
@@ -406,68 +408,72 @@ class Task060Stage3DGeometryIblAndBokehTest {
         for (i in 0 until count) data[i * 8 + 2] = -1f
         val indices = IntArray(count)
         val depths = FloatArray(count)
-        val preview = cullAndDepthSortInstances(
-            data,
-            count,
-            null,
-            0f,
-            0f,
-            0f,
-            HardwareTier.TIER_3,
-            false,
-            indices,
-            depths,
-        )
+        val preview =
+            cullAndDepthSortInstances(
+                data,
+                count,
+                null,
+                0f,
+                0f,
+                0f,
+                HardwareTier.TIER_3,
+                false,
+                indices,
+                depths,
+            )
         val previewBudget = ParticleBudgetPolicy.maxParticles(HardwareTier.TIER_3, export = false)
         assertEquals(previewBudget, preview.visibleCount)
         assertEquals(count - previewBudget, preview.budgetClampedCount)
         assertEquals(0, preview.culledCount)
 
-        val thermal = cullAndDepthSortInstances(
-            data,
-            count,
-            null,
-            0f,
-            0f,
-            0f,
-            HardwareTier.TIER_3,
-            false,
-            indices,
-            depths,
-            thermalScale = 0.5f,
-        )
+        val thermal =
+            cullAndDepthSortInstances(
+                data,
+                count,
+                null,
+                0f,
+                0f,
+                0f,
+                HardwareTier.TIER_3,
+                false,
+                indices,
+                depths,
+                thermalScale = 0.5f,
+            )
         val thermalBudget = ParticleBudgetPolicy.maxParticles(HardwareTier.TIER_3, export = false, thermalScale = 0.5f)
         assertEquals(thermalBudget, thermal.visibleCount)
         assertEquals(count - thermalBudget, thermal.budgetClampedCount)
 
-        val tierOne = cullAndDepthSortInstances(
-            data,
-            10,
-            null,
-            0f,
-            0f,
-            0f,
-            HardwareTier.TIER_1,
-            false,
-            indices,
-            depths,
-        )
+        val tierOne =
+            cullAndDepthSortInstances(
+                data,
+                10,
+                null,
+                0f,
+                0f,
+                0f,
+                HardwareTier.TIER_1,
+                false,
+                indices,
+                depths,
+            )
         assertEquals(0, tierOne.budgetClampedCount)
 
         val withNaN = FloatArray(2 * 8)
         withNaN[0] = Float.NaN
-        val guarded = cullAndDepthSortInstances(
-            withNaN,
-            2,
-            null,
-            0f,
-            0f,
-            0f,
-            HardwareTier.TIER_1,
-            false,
-            IntArray(2),
-            FloatArray(2),
-        )
+        val guarded =
+            cullAndDepthSortInstances(
+                withNaN,
+                2,
+                null,
+                0f,
+                0f,
+                0f,
+                HardwareTier.TIER_1,
+                false,
+                IntArray(2),
+                FloatArray(2),
+            )
         assertEquals(1, guarded.culledCount)
         assertEquals(1, guarded.visibleCount)
     }
