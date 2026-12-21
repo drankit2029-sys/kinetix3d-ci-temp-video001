@@ -197,10 +197,10 @@ class Task061UiSmokeAndroidTest {
         rule.onNodeWithTag("precomp_unpack_button").assertIsNotEnabled()
         rule.onNodeWithTag("precomp_enter_button").assertIsNotEnabled()
         rule.onNodeWithTag("precomp_remove_missing_button").assertDoesNotExist()
-        rule.onNodeWithTag("precomp_collapse_switch").performClick()
+        rule.onNodeWithTag("precomp_collapse_switch").assertIsNotEnabled()
         rule.onNodeWithTag("precomp_unlock_button").performClick()
         rule.waitForIdle()
-        assertEquals(2, unlockAttempts)
+        assertEquals(1, unlockAttempts)
         verifiedChecks += "precomp_inspector_warning_and_locked_states"
     }
 
