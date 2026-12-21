@@ -281,7 +281,10 @@ class Task059ProceduralBindingHardeningTest {
         assertEquals(123f, node.params.getValue("seed").value)
         assertEquals(
             NodeInput.FromNode(NodeSchemaIds.GROUP_INPUT),
-            updated.nodes.getValue(NodeSchemaIds.GROUP_OUTPUT).inputs.getValue("clipSource"),
+            updated.nodes
+                .getValue(NodeSchemaIds.GROUP_OUTPUT)
+                .inputs
+                .getValue("clipSource"),
             "distribute-points must never rewire clipSource",
         )
         val second =
@@ -289,7 +292,11 @@ class Task059ProceduralBindingHardeningTest {
         assertEquals(1, second.nodes.values.count { it.schemaId == ProceduralPointSystem.V15_DISTRIBUTE_POINTS_ID })
         assertEquals(
             500f,
-            second.nodes.getValue(DEFAULT_DISTRIBUTE_POINTS_NODE_ID).params.getValue("maxPoints").value,
+            second.nodes
+                .getValue(DEFAULT_DISTRIBUTE_POINTS_NODE_ID)
+                .params
+                .getValue("maxPoints")
+                .value,
         )
     }
 

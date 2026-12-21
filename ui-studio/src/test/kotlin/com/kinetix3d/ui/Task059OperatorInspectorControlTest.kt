@@ -94,9 +94,7 @@ class Task059OperatorInspectorControlTest {
         }
     }
 
-    private fun setPanel(
-        onCommit: (String, Map<String, ParamChannel>) -> Unit = { _, _ -> },
-    ) {
+    private fun setPanel(onCommit: (String, Map<String, ParamChannel>) -> Unit = { _, _ -> }) {
         composeRule.setContent {
             KinetixTheme {
                 OperatorInspectorPanel(
@@ -198,7 +196,14 @@ class Task059OperatorInspectorControlTest {
         composeRule.onNodeWithText("Poisson Disk").assertExists()
         composeRule.onAllNodesWithText("Mesh Surface")[0].assertExists()
         composeRule.onNodeWithTag("operator_discrete_mode_1").performScrollTo().performClick()
-        composeRule.runOnIdle { assertEquals(1f, nodeState.value.params.getValue("mode").value) }
+        composeRule.runOnIdle {
+            assertEquals(
+                1f,
+                nodeState.value.params
+                    .getValue("mode")
+                    .value,
+            )
+        }
     }
 
     // ---------------- 3. IntSliderControl precision input ----------------

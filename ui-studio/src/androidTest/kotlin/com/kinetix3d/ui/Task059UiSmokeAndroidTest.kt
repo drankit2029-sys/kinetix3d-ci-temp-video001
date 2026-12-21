@@ -32,10 +32,10 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kinetix3d.model.GraphNode
-import com.kinetix3d.model.NodeGraph
-import com.kinetix3d.model.Vec2
 import com.kinetix3d.model.KinetixOperatorCatalog
+import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.ProceduralPointSystem
+import com.kinetix3d.model.Vec2
 import com.kinetix3d.model.toPersistentMap
 import com.kinetix3d.ui.theme.KinetixTheme
 import org.json.JSONArray
@@ -99,7 +99,8 @@ class Task059UiSmokeAndroidTest {
                 if (narrowLargeFont) {
                     val density = LocalDensity.current.density
                     CompositionLocalProvider(LocalDensity provides Density(density, fontScale = 2.0f)) {
-                        androidx.compose.foundation.layout.Box(Modifier.width(320.dp)) { content() }
+                        androidx.compose.foundation.layout
+                            .Box(Modifier.width(320.dp)) { content() }
                     }
                 } else {
                     content()
