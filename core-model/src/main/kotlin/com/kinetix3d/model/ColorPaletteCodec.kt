@@ -1,5 +1,3 @@
-// TASK-057 WS-1: color-palette codec (.gpl, hex lists, strict JSON) plus WCAG helpers.
-
 package com.kinetix3d.model
 
 import java.util.Locale
@@ -17,12 +15,8 @@ data class ColorSwatch(
     fun toColor4f(): Color4f = Color4f(red / 255f, green / 255f, blue / 255f, alpha / 255f)
 
     fun toHex(includeAlpha: Boolean = false): String {
-        val digits = "0123456789ABCDEF"
-        val bytes = if (includeAlpha) intArrayOf(red, green, blue, alpha) else intArrayOf(red, green, blue)
-        return buildString(if (includeAlpha) 9 else 7) {
-            append('#')
-            for (value in bytes) append(digits[(value ushr 4) and 0xF]).append(digits[value and 0xF])
-        }
+        val channels = if (includeAlpha) listOf(red, green, blue, alpha) else listOf(red, green, blue)
+        return channels.joinToString("", "#") { "%02X".format(it) }
     }
 }
 
@@ -66,7 +60,8 @@ data class ColorPaletteParseResult(
 
 private typealias Code = ColorPaletteDiagnosticCode
 
-/** Strict palette codec: GIMP .gpl, CSS hex lists, hand-rolled JSON, dedup/sort and WCAG helpers. */
+private val ESCAPE_CHARS = mapOf('b' to '\b', 'f' to '\u000C', 'n' to '\n', 'r' to '\r', 't' to '\t')
+
 object ColorPaletteCodec {
     const val MAX_INPUT_BYTES = 262_144
     const val MAX_SWATCHES = 4_096
@@ -85,17 +80,14 @@ object ColorPaletteCodec {
         var inHeader = true
         val blanks = mutableListOf<Int>()
 
-        fun fail(
-            code: ColorPaletteDiagnosticCode,
-            line: Int,
-        ): ColorPaletteParseResult {
-            diagnostics += ColorPaletteDiagnostic(code, line, code.name)
+        fun fail(diagnostic: ColorPaletteDiagnostic): ColorPaletteParseResult {
+            diagnostics += diagnostic
             return ColorPaletteParseResult(ColorPalette(name, columns, swatches.toList()), diagnostics.toList())
         }
 
         val lines = input.lines()
         val headerIndex = lines.indexOfFirst { it.isNotBlank() }
-        if (lines[headerIndex].trim() != "GIMP Palette") return fail(Code.INVALID_HEADER, headerIndex + 1)
+        if (lines[headerIndex].trim() != "GIMP Palette") return fail(Code.INVALID_HEADER.diag(headerIndex + 1))
         for ((offset, raw) in lines.drop(headerIndex + 1).withIndex()) {
             val lineNo = offset + headerIndex + 2
             val line = raw.trim()
@@ -107,7 +99,8 @@ object ColorPaletteCodec {
             blanks.clear()
             if (inHeader) {
                 if (line.startsWith("#")) continue
-                if (looksLikeColorLine(line)) {
+                val headerTokens = line.split(WHITESPACE)
+                if (headerTokens.size >= 3 && (0..2).all { INTEGER_TOKEN.matches(headerTokens[it]) }) {
                     inHeader = false
                 } else if (line.startsWith("Name:")) {
                     name = line.substring(5).trim()
@@ -130,16 +123,16 @@ object ColorPaletteCodec {
             }
             if (line.startsWith("#")) continue
             val tokens = line.split(WHITESPACE)
-            if (tokens.size < 3) return fail(Code.MALFORMED_COLOR_LINE, lineNo)
+            if (tokens.size < 3) return fail(Code.MALFORMED_COLOR_LINE.diag(lineNo))
             val channels = IntArray(3)
             for (channel in 0..2) {
                 val token = tokens[channel]
-                if (!INTEGER_TOKEN.matches(token)) return fail(Code.MALFORMED_COLOR_LINE, lineNo)
+                if (!INTEGER_TOKEN.matches(token)) return fail(Code.MALFORMED_COLOR_LINE.diag(lineNo))
                 val value = token.toLongOrNull()
-                if (value == null || value !in 0L..255L) return fail(Code.CHANNEL_OUT_OF_RANGE, lineNo)
+                if (value == null || value !in 0L..255L) return fail(Code.CHANNEL_OUT_OF_RANGE.diag(lineNo))
                 channels[channel] = value.toInt()
             }
-            if (swatches.size >= MAX_SWATCHES) return fail(Code.SWATCH_LIMIT_EXCEEDED, lineNo)
+            if (swatches.size >= MAX_SWATCHES) return fail(Code.SWATCH_LIMIT_EXCEEDED.diag(lineNo))
             val packed = OPAQUE_ALPHA or (channels[0] shl 16) or (channels[1] shl 8) or channels[2]
             swatches += ColorSwatch(packed, tokens.drop(3).joinToString(" "))
         }
@@ -151,8 +144,7 @@ object ColorPaletteCodec {
         out.append("\nColumns: ").append(maxOf(0, palette.columns)).append("\n#")
         palette.swatches.forEach { swatch ->
             out.append('\n').append(String.format(Locale.US, "%3d %3d %3d", swatch.red, swatch.green, swatch.blue))
-            val name = sanitizeGplText(swatch.name)
-            if (name.isNotEmpty()) out.append('\t').append(name)
+            sanitizeGplText(swatch.name).takeIf { it.isNotEmpty() }?.let { out.append('\t').append(it) }
         }
         return out.toString()
     }
@@ -166,15 +158,11 @@ object ColorPaletteCodec {
         val swatches = mutableListOf<ColorSwatch>()
         val blanks = mutableListOf<Int>()
 
-        fun fail(
-            code: ColorPaletteDiagnosticCode,
-            line: Int,
-        ): ColorPaletteParseResult =
+        fun fail(diagnostic: ColorPaletteDiagnostic): ColorPaletteParseResult =
             ColorPaletteParseResult(
                 ColorPalette(defaultName, swatches = swatches.toList()),
-                diagnostics + ColorPaletteDiagnostic(code, line, code.name),
+                diagnostics + diagnostic,
             )
-
         for ((index, raw) in input.trim().lines().withIndex()) {
             val lineNo = index + 1
             val line = raw.trim()
@@ -184,11 +172,11 @@ object ColorPaletteCodec {
             }
             blanks.forEach { diagnostics += ColorPaletteDiagnostic(Code.EMPTY_LINE_SKIPPED, it, "Blank") }
             blanks.clear()
-            if (isHexCommentLine(line)) continue
-            val found = line.indexOfFirst { it == ',' || it.isWhitespace() }
-            val boundary = if (found < 0) line.length else found
-            val argb = parseCssHex(line.substring(0, boundary)) ?: return fail(Code.INVALID_HEX_COLOR, lineNo)
-            if (swatches.size >= MAX_SWATCHES) return fail(Code.SWATCH_LIMIT_EXCEEDED, lineNo)
+            if (line.startsWith("//") || line.startsWith(";") || line == "#") continue
+            if (line.startsWith("#") && line.length > 1 && line[1].isWhitespace()) continue
+            val boundary = line.indexOfFirst { it == ',' || it.isWhitespace() }.let { if (it < 0) line.length else it }
+            val argb = parseCssHex(line.substring(0, boundary)) ?: return fail(Code.INVALID_HEX_COLOR.diag(lineNo))
+            if (swatches.size >= MAX_SWATCHES) return fail(Code.SWATCH_LIMIT_EXCEEDED.diag(lineNo))
             val name = line.substring(boundary).trimStart { it == ',' || it.isWhitespace() }.trimEnd()
             swatches += ColorSwatch(argb, name)
         }
@@ -213,9 +201,7 @@ object ColorPaletteCodec {
                 JsonParser(input).parse()
             } catch (error: JsonSyntaxError) {
                 val line = input.take(error.position.coerceIn(0, input.length)).count { it == '\n' } + 1
-                val code = Code.MALFORMED_JSON
-                val diagnostic = ColorPaletteDiagnostic(code, line, "Malformed JSON")
-                return ColorPaletteParseResult(ColorPalette(), listOf(diagnostic))
+                return Code.MALFORMED_JSON.jsonFailure(line, "Malformed JSON")
             }
         return decodePaletteJson(root)
     }
@@ -225,7 +211,7 @@ object ColorPaletteCodec {
         out.append(",\"columns\":").append(maxOf(0, palette.columns)).append(",\"swatches\":[")
         palette.swatches.forEachIndexed { index, swatch ->
             if (index > 0) out.append(',')
-            out.append("{\"argb\":\"").append(formatArgbHex(swatch.argb)).append('"')
+            out.append("{\"argb\":\"").append(String.format(Locale.US, "#%08X", swatch.argb)).append('"')
             out.append(",\"name\":\"").append(escapeJson(swatch.name)).append("\"}")
         }
         return out.append("]}").toString()
@@ -235,21 +221,17 @@ object ColorPaletteCodec {
         palette: ColorPalette,
         preserveFirst: Boolean = true,
     ): ColorPalette {
-        val byArgb = LinkedHashMap<Int, ColorSwatch>()
-        for (swatch in palette.swatches) {
-            if (!preserveFirst) byArgb.remove(swatch.argb)
-            byArgb.getOrPut(swatch.argb) { swatch }
-        }
-        return palette.copy(swatches = byArgb.values.toList())
+        val source = if (preserveFirst) palette.swatches else palette.swatches.reversed()
+        val kept = source.distinctBy { it.argb }
+        return palette.copy(swatches = if (preserveFirst) kept else kept.reversed())
     }
 
     fun sortByLuminance(
         palette: ColorPalette,
         ascending: Boolean = true,
     ): ColorPalette {
-        val comparator = compareBy<ColorSwatch> { relativeLuminance(it.argb) }
-        val ordered = if (ascending) comparator else comparator.reversed()
-        return palette.copy(swatches = palette.swatches.sortedWith(ordered))
+        val cmp = compareBy<ColorSwatch> { relativeLuminance(it.argb) }
+        return palette.copy(swatches = palette.swatches.sortedWith(if (ascending) cmp else cmp.reversed()))
     }
 
     fun relativeLuminance(argb: Int): Double {
@@ -279,35 +261,26 @@ object ColorPaletteCodec {
         largeText: Boolean = false,
     ): Boolean = wcagContrastRatio(argbA, argbB) >= if (largeText) 4.5 else 7.0
 
-    private fun precheckInput(input: String): ColorPaletteParseResult? {
-        if (input.exceedsMaxUtf8Bytes()) return earlyFailure(Code.INPUT_TOO_LARGE)
-        return if (input.isBlank()) earlyFailure(Code.EMPTY_INPUT) else null
-    }
+    private fun precheckInput(input: String): ColorPaletteParseResult? =
+        when {
+            input.exceedsMaxUtf8Bytes() -> earlyFailure(Code.INPUT_TOO_LARGE)
+            input.isBlank() -> earlyFailure(Code.EMPTY_INPUT)
+            else -> null
+        }
+
+    private fun Code.diag(line: Int): ColorPaletteDiagnostic = ColorPaletteDiagnostic(this, line, name)
 
     private fun earlyFailure(code: ColorPaletteDiagnosticCode): ColorPaletteParseResult =
         ColorPaletteParseResult(ColorPalette(), listOf(ColorPaletteDiagnostic(code, 0, code.name)))
 
-    private fun looksLikeColorLine(line: String): Boolean {
-        val tokens = line.split(WHITESPACE)
-        return tokens.size >= 3 && (0..2).all { INTEGER_TOKEN.matches(tokens[it]) }
-    }
-
-    private fun isHexCommentLine(line: String): Boolean {
-        if (line.startsWith("//") || line.startsWith(";") || line == "#") return true
-        return line.startsWith("#") && line.length > 1 && line[1].isWhitespace()
-    }
-
     private fun parseCssHex(token: String): Int? {
         if (!token.startsWith("#")) return null
         val hex = token.substring(1)
-        if (hex.length != 3 && hex.length != 4 && hex.length != 6 && hex.length != 8) return null
-        if (hex.any { hexDigit(it) < 0 }) return null
-
-        fun digit(index: Int): Int = hexDigit(hex[index])
-
-        fun pair(index: Int): Int = (digit(index) shl 4) or digit(index + 1)
-
-        fun expand(index: Int): Int = digit(index) * 0x11
+        if (hex.length !in setOf(3, 4, 6, 8)) return null
+        val digits = hex.map { hexDigit(it) }
+        if (digits.any { it < 0 }) return null
+        fun pair(index: Int): Int = (digits[index] shl 4) or digits[index + 1]
+        fun expand(index: Int): Int = digits[index] * 0x11
         return when (hex.length) {
             3 -> OPAQUE_ALPHA or (expand(0) shl 16) or (expand(1) shl 8) or expand(2)
             4 -> (expand(3) shl 24) or (expand(0) shl 16) or (expand(1) shl 8) or expand(2)
@@ -316,17 +289,12 @@ object ColorPaletteCodec {
         }
     }
 
-    private fun sanitizeGplText(text: String): String =
-        text
-            .replace('\r', ' ')
-            .replace('\n', ' ')
-            .replace('\t', ' ')
-            .trim()
+    private fun flatten(text: String): String = text.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ')
 
-    private fun sanitizeHexName(name: String): String {
-        val flat = name.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ')
-        return flat.trimStart { it == ',' || it.isWhitespace() }.trimEnd()
-    }
+    private fun sanitizeGplText(text: String): String = flatten(text).trim()
+
+    private fun sanitizeHexName(name: String): String =
+        flatten(name).trimStart { it == ',' || it.isWhitespace() }.trimEnd()
 
     private fun linearChannel(channel: Int): Double {
         val c = channel / 255.0
@@ -337,61 +305,30 @@ object ColorPaletteCodec {
         if (COLUMN_COUNT.matches(raw)) raw.toIntOrNull()?.takeIf { it >= 0 } else null
 
     private fun parseArgbHex(value: String): Int? {
-        if (!value.startsWith("#")) return null
-        val hex = value.substring(1)
-        if ((hex.length != 6 && hex.length != 8) || hex.any { hexDigit(it) < 0 }) return null
+        val hex = value.removePrefix("#")
+        if (hex.length == value.length || (hex.length != 6 && hex.length != 8)) return null
+        if (hex.any { hexDigit(it) < 0 }) return null
         val packed = hex.fold(0) { acc, c -> (acc shl 4) or hexDigit(c) }
         return if (hex.length == 6) packed or OPAQUE_ALPHA else packed
     }
-
-    private fun formatArgbHex(argb: Int): String = String.format(Locale.US, "#%08X", argb)
 
     private fun escapeJson(raw: String): String {
         val out = StringBuilder(raw.length)
         var index = 0
         while (index < raw.length) {
             val c = raw[index]
+            val low = if (index + 1 < raw.length) raw[index + 1] else '\u0000'
             when {
-                c == '"' || c == '\\' -> {
-                    out.append('\\').append(c)
-                }
-
-                c == '\n' -> {
-                    out.append("\\n")
-                }
-
-                c == '\r' -> {
-                    out.append("\\r")
-                }
-
-                c == '\t' -> {
-                    out.append("\\t")
-                }
-
-                c == '\b' -> {
-                    out.append("\\b")
-                }
-
-                c == '\u000C' -> {
-                    out.append("\\f")
-                }
-
-                c < ' ' -> {
-                    out.append("\\u").append(c.code.toString(16).padStart(4, '0'))
-                }
-
-                c.isHighSurrogate() && index + 1 < raw.length && raw[index + 1].isLowSurrogate() -> {
-                    out.append(c).append(raw[index + 1])
-                    index++
-                }
-
-                c.isHighSurrogate() || c.isLowSurrogate() -> {
-                    out.append("\\uFFFD")
-                }
-
-                else -> {
-                    out.append(c)
-                }
+                c == '"' || c == '\\' -> out.append('\\').append(c)
+                c == '\n' -> out.append("\\n")
+                c == '\r' -> out.append("\\r")
+                c == '\t' -> out.append("\\t")
+                c == '\b' -> out.append("\\b")
+                c == '\u000C' -> out.append("\\f")
+                c < ' ' -> out.append("\\u").append(c.code.toString(16).padStart(4, '0'))
+                c.isHighSurrogate() && low.isLowSurrogate() -> out.append(c).append(raw[++index])
+                c.isHighSurrogate() || c.isLowSurrogate() -> out.append("\\uFFFD")
+                else -> out.append(c)
             }
             index++
         }
@@ -399,39 +336,34 @@ object ColorPaletteCodec {
     }
 
     private fun decodePaletteJson(root: Any?): ColorPaletteParseResult {
-        if (root !is Map<*, *>) return Code.INVALID_JSON_SCHEMA.jsonFailure("Root must be an object")
+        if (root !is Map<*, *>) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Root must be an object")
         val unknown = root.keys.firstOrNull { it != "name" && it != "columns" && it != "swatches" }
-        if (unknown != null) return Code.INVALID_JSON_SCHEMA.jsonFailure("Unknown key")
+        if (unknown != null) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Unknown key")
         val nameValue = root["name"]
-        if (nameValue != null && nameValue !is String) return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad name")
-        val columns =
-            when (val value = root["columns"]) {
-                null -> 0
-                is JsonScalar -> parseColumnCount(value.raw) ?: -1
-                else -> return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad columns")
-            }
-        if (columns < 0) return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad columns")
-        val swatchesValue = root["swatches"] ?: return Code.INVALID_JSON_SCHEMA.jsonFailure("Missing swatches")
-        if (swatchesValue !is List<*>) return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad swatches")
+        if (nameValue != null && nameValue !is String) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad name")
+        val cv = root["columns"]
+        if (cv != null && cv !is JsonScalar) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad columns")
+        val columns = if (cv == null) 0 else parseColumnCount((cv as JsonScalar).raw) ?: -1
+        if (columns < 0) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad columns")
+        val swatchesValue = root["swatches"] ?: return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Missing swatches")
+        if (swatchesValue !is List<*>) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad swatches")
         val swatches = mutableListOf<ColorSwatch>()
         for (item in swatchesValue) {
-            if (item !is Map<*, *>) return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad swatch")
+            if (item !is Map<*, *>) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad swatch")
             val unknownKey = item.keys.firstOrNull { it != "argb" && it != "name" }
-            if (unknownKey != null) return Code.INVALID_JSON_SCHEMA.jsonFailure("Unknown swatch key")
-            val argbValue = item["argb"] as? String ?: return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad argb")
-            val argb = parseArgbHex(argbValue) ?: return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad argb")
+            if (unknownKey != null) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Unknown swatch key")
+            val argbValue = item["argb"] as? String ?: return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad argb")
+            val argb = parseArgbHex(argbValue) ?: return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad argb")
             val swatchName = item["name"]
-            if (swatchName != null && swatchName !is String) {
-                return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad swatch name")
-            }
-            if (swatches.size >= MAX_SWATCHES) return Code.SWATCH_LIMIT_EXCEEDED.jsonFailure("Too many")
+            if (swatchName != null && swatchName !is String) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad name")
+            if (swatches.size >= MAX_SWATCHES) return Code.SWATCH_LIMIT_EXCEEDED.jsonFailure(0, "Too many")
             swatches += ColorSwatch(argb, swatchName as? String ?: "")
         }
         return ColorPaletteParseResult(ColorPalette(nameValue as? String ?: "Untitled", columns, swatches), emptyList())
     }
 
-    private fun Code.jsonFailure(message: String): ColorPaletteParseResult =
-        ColorPaletteParseResult(ColorPalette(), listOf(ColorPaletteDiagnostic(this, 0, message)))
+    private fun Code.jsonFailure(line: Int, message: String): ColorPaletteParseResult =
+        ColorPaletteParseResult(ColorPalette(), listOf(ColorPaletteDiagnostic(this, line, message)))
 }
 
 private fun String.exceedsMaxUtf8Bytes(): Boolean {
@@ -445,14 +377,7 @@ private fun String.exceedsMaxUtf8Bytes(): Boolean {
             bytes += 4
             index += 2
         } else {
-            bytes +=
-                if (c.code <= 0x7F) {
-                    1
-                } else if (c.code <= 0x7FF) {
-                    2
-                } else {
-                    3
-                }
+            bytes += if (c.code <= 0x7F) 1 else if (c.code <= 0x7FF) 2 else 3
             index++
         }
         if (bytes > max) return true
@@ -477,10 +402,10 @@ private class JsonParser(
 
     fun parse(): Any? {
         skipWhitespace()
-        val value = parseValue()
-        skipWhitespace()
-        if (index != source.length) fail("Trailing content")
-        return value
+        return parseValue().also {
+            skipWhitespace()
+            if (index != source.length) fail("Trailing content")
+        }
     }
 
     private fun parseValue(): Any? {
@@ -496,15 +421,9 @@ private class JsonParser(
     }
 
     private fun parseLiteral(): Any? {
-        val literal =
-            if (source[index] == 't') {
-                "true"
-            } else if (source[index] == 'f') {
-                "false"
-            } else {
-                "null"
-            }
-        expectLiteral(literal)
+        val literal = if (source[index] == 't') "true" else if (source[index] == 'f') "false" else "null"
+        if (!source.startsWith(literal, index)) fail("Expected '$literal'")
+        index += literal.length
         return JsonScalar(literal)
     }
 
@@ -517,41 +436,28 @@ private class JsonParser(
         val entries = LinkedHashMap<String, Any?>()
         val items = mutableListOf<Any?>()
         skipWhitespace()
-        if (peek() == close) {
-            index++
-        } else {
+        if (peek() != close) {
             while (true) {
                 skipWhitespace()
-                if (isObject) {
-                    if (peek() != '"') fail("Expected object key")
-                    val key = parseString()
-                    if (entries.containsKey(key)) fail("Duplicate key '$key'")
-                    skipWhitespace()
-                    expect(':')
-                    skipWhitespace()
-                    entries[key] = parseValue()
-                } else {
-                    items += parseValue()
-                }
+                if (isObject) parseObjectEntry(entries) else items += parseValue()
                 skipWhitespace()
-                when (peek()) {
-                    ',' -> {
-                        index++
-                    }
-
-                    close -> {
-                        index++
-                        break
-                    }
-
-                    else -> {
-                        fail("Expected ',' or '$close'")
-                    }
-                }
+                if (peek() == close) break
+                expect(',')
             }
         }
+        index++
         depth--
         return if (isObject) entries else items
+    }
+
+    private fun parseObjectEntry(entries: MutableMap<String, Any?>) {
+        if (peek() != '"') fail("Expected object key")
+        val key = parseString()
+        if (entries.containsKey(key)) fail("Duplicate key '$key'")
+        skipWhitespace()
+        expect(':')
+        skipWhitespace()
+        entries[key] = parseValue()
     }
 
     private fun parseString(): String {
@@ -560,45 +466,31 @@ private class JsonParser(
         while (index < source.length) {
             val c = source[index++]
             when {
-                c == '"' -> {
-                    return out.toString()
-                }
-
-                c == '\\' -> {
-                    parseEscape(out)
-                }
-
-                c < ' ' -> {
-                    fail("Unescaped control character")
-                }
-
-                c.isHighSurrogate() -> {
-                    if (index >= source.length || !source[index].isLowSurrogate()) fail("Unpaired surrogate")
-                    out.append(c).append(source[index++])
-                }
-
-                c.isLowSurrogate() -> {
-                    fail("Unpaired surrogate")
-                }
-
-                else -> {
-                    out.append(c)
-                }
+                c == '"' -> return out.toString()
+                c == '\\' -> parseEscape(out)
+                c < ' ' -> fail("Unescaped control character")
+                c.isHighSurrogate() -> appendSurrogatePair(out, c)
+                c.isLowSurrogate() -> fail("Unpaired surrogate")
+                else -> out.append(c)
             }
         }
         fail("Unterminated string")
     }
 
+    private fun appendSurrogatePair(
+        out: StringBuilder,
+        high: Char,
+    ) {
+        if (index >= source.length || !source[index].isLowSurrogate()) fail("Unpaired surrogate")
+        out.append(high).append(source[index++])
+    }
+
     private fun parseEscape(out: StringBuilder) {
-        if (index >= source.length) fail("Unterminated escape")
-        when (val escape = source[index++]) {
+        val escape = source.getOrNull(index++) ?: fail("Unterminated escape")
+        when (escape) {
             'u' -> parseUnicodeEscape(out)
             '"', '\\', '/' -> out.append(escape)
-            'b' -> out.append('\b')
-            'f' -> out.append('\u000C')
-            'n' -> out.append('\n')
-            'r' -> out.append('\r')
-            't' -> out.append('\t')
+            'b', 'f', 'n', 'r', 't' -> out.append(ESCAPE_CHARS.getValue(escape))
             else -> fail("Invalid escape '\\$escape'")
         }
     }
@@ -606,8 +498,7 @@ private class JsonParser(
     private fun parseUnicodeEscape(out: StringBuilder) {
         val first = readHex4()
         if (first in 0xD800..0xDBFF) {
-            val paired = index + 1 < source.length && source[index] == '\\' && source[index + 1] == 'u'
-            if (!paired) fail("Unpaired surrogate")
+            if (index + 1 >= source.length || source[index] != '\\' || source[index + 1] != 'u') fail("Unpaired")
             index += 2
             val second = readHex4()
             if (second !in 0xDC00..0xDFFF) fail("Invalid surrogate pair")
@@ -621,31 +512,30 @@ private class JsonParser(
 
     private fun readHex4(): Int {
         if (index + 4 > source.length) fail("Truncated unicode escape")
-        return (0 until 4).fold(0) { acc, _ ->
-            val digit = hexDigit(source[index++])
-            if (digit < 0) fail("Invalid unicode escape")
-            (acc shl 4) or digit
-        }
+        var value = 0
+        repeat(4) { value = (value shl 4) or hexDigit(source[index++]).also { if (it < 0) fail("Invalid escape") } }
+        return value
+    }
+
+    private fun readDigits(): Int {
+        val start = index
+        while (peek().isDigit()) index++
+        return index - start
     }
 
     private fun parseNumber(): JsonScalar {
         val start = index
         if (peek() == '-') index++
-        val intStart = index
-        while (peek().isDigit()) index++
-        if (index == intStart || (index - intStart > 1 && source[intStart] == '0')) fail("Invalid number")
+        val intDigits = readDigits()
+        if (intDigits == 0 || (intDigits > 1 && source[index - intDigits] == '0')) fail("Invalid number")
         if (peek() == '.') {
             index++
-            val fractionStart = index
-            while (peek().isDigit()) index++
-            if (index == fractionStart) fail("Invalid fraction")
+            if (readDigits() == 0) fail("Invalid fraction")
         }
         if (peek() == 'e' || peek() == 'E') {
             index++
             if (peek() == '+' || peek() == '-') index++
-            val exponentStart = index
-            while (peek().isDigit()) index++
-            if (index == exponentStart) fail("Invalid exponent")
+            if (readDigits() == 0) fail("Invalid exponent")
         }
         val raw = source.substring(start, index)
         if (!raw.toDouble().isFinite()) fail("Non-finite number")
@@ -661,11 +551,6 @@ private class JsonParser(
     private fun expect(expected: Char) {
         if (peek() != expected) fail("Expected '$expected'")
         index++
-    }
-
-    private fun expectLiteral(literal: String) {
-        if (!source.startsWith(literal, index)) fail("Expected '$literal'")
-        index += literal.length
     }
 
     private fun fail(message: String): Nothing = throw JsonSyntaxError(index, message)
