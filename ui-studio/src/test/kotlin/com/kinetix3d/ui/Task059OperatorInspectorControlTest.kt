@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -118,8 +119,10 @@ class Task059OperatorInspectorControlTest {
             val bounds = chip.getBoundsInRoot()
             assertTrue(bounds.right <= rootWidth, "chip $index must not be clipped: $bounds > $rootWidth")
         }
-        composeRule.onNodeWithContentDescription("Seed: 0").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Max Points: 2000").assertIsDisplayed()
+        composeRule.onNode(hasTestTag("precision_pill") and hasContentDescription("Seed: 0")).assertIsDisplayed()
+        composeRule
+            .onNode(hasTestTag("precision_pill") and hasContentDescription("Max Points: 2000"))
+            .assertIsDisplayed()
     }
 
     // ---------------- 1. DiscreteChoiceControl radio semantics ----------------
@@ -232,13 +235,13 @@ class Task059OperatorInspectorControlTest {
                 )
             }
         }
-        composeRule.onNodeWithContentDescription("Seed: 0").assertExists()
-        composeRule.onNodeWithContentDescription("Seed: 0").performClick()
+        composeRule.onNode(hasTestTag("precision_pill") and hasContentDescription("Seed: 0")).assertExists()
+        composeRule.onNode(hasTestTag("precision_pill") and hasContentDescription("Seed: 0")).performClick()
         composeRule.onNodeWithContentDescription("Seed value").assertExists()
         composeRule.onNodeWithTag("precision_dialog_input").performTextReplacement("42137")
         composeRule.onNodeWithTag("precision_dialog_ok").performClick()
         composeRule.runOnIdle { assertEquals(42137f, committed?.get("seed")?.value) }
-        composeRule.onNodeWithContentDescription("Seed: 42137").assertExists()
+        composeRule.onNode(hasTestTag("precision_pill") and hasContentDescription("Seed: 42137")).assertExists()
     }
 
     // ---------------- 4. narrow 320dp / fontScale 2.0 stacking ----------------
@@ -266,7 +269,7 @@ class Task059OperatorInspectorControlTest {
                 }
             }
         }
-        composeRule.onNodeWithContentDescription("Seed: 42137").assertExists()
+        composeRule.onNode(hasTestTag("precision_pill") and hasContentDescription("Seed: 42137")).assertExists()
         composeRule.onNodeWithTag("inspector_slider_seed").assertWidthIsAtLeast(140.dp)
         composeRule.onNodeWithTag("inspector_reset_seed").assertExists()
         composeRule.onNodeWithContentDescription("Toggle keyframe for Seed").assertExists()
@@ -319,7 +322,7 @@ class Task059OperatorInspectorControlTest {
     fun `tablet inspector shows every mode chip and inline precision pill`() {
         setPanel()
         assertModeChipsAndPills()
-        composeRule.onNodeWithContentDescription("Seed: 0").performClick()
+        composeRule.onNode(hasTestTag("precision_pill") and hasContentDescription("Seed: 0")).performClick()
         composeRule.onNodeWithTag("precision_dialog_cancel").performClick()
     }
 
@@ -350,7 +353,10 @@ class Task059OperatorInspectorControlTest {
         composeRule.onAllNodesWithText("Min Distance")[0].performScrollTo().assertExists()
         composeRule.onAllNodesWithText("Max Points")[0].performScrollTo().assertExists()
         composeRule.onAllNodesWithText("Seed")[0].performScrollTo().assertExists()
-        composeRule.onNodeWithContentDescription("Seed: 0").performScrollTo().performClick()
+        composeRule
+            .onNode(hasTestTag("precision_pill") and hasContentDescription("Seed: 0"))
+            .performScrollTo()
+            .performClick()
         composeRule.onNodeWithText("OK").assertExists()
         composeRule.onNodeWithText("Cancel").assertExists()
         composeRule.onNodeWithTag("precision_key_7").performScrollTo().assertExists()
