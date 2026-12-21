@@ -92,8 +92,8 @@ private val ClipColors =
         Color(0xFFA87F4F), Color(0xFFA84F6F), Color(0xFF5E9EFF),
     )
 
-private const val TimelineFilmstripBuckets = 6
-private const val TrimStepUs = 500_000L
+private const val TIMELINE_FILMSTRIP_BUCKETS = 6
+private const val TRIM_STEP_US = 500_000L
 
 enum class TimelineTrackTone { VIDEO, AUDIO, FX, STAGE_3D }
 
@@ -613,13 +613,13 @@ fun TimelinePanel(
                                 val sourcePath = clipSourcePaths[id]
                                 val cache = filmstripCache
                                 if (sourcePath != null && cache != null) {
-                                    (0 until TimelineFilmstripBuckets).count { cache.get(sourcePath, it) != null }
+                                    (0 until TIMELINE_FILMSTRIP_BUCKETS).count { cache.get(sourcePath, it) != null }
                                 } else {
                                     0
                                 }
                             },
                             filmstripRevisionProvider = filmstripRevisionProvider,
-                            filmstripBucketCount = TimelineFilmstripBuckets,
+                            filmstripBucketCount = TIMELINE_FILMSTRIP_BUCKETS,
                             filmstripTileProvider = { id, bucket ->
                                 val sourcePath = clipSourcePaths[id]
                                 if (sourcePath != null) filmstripCache?.get(sourcePath, bucket) else null
@@ -712,7 +712,7 @@ fun TimelinePanel(
                 canCopyFx = canCopyFx, copiedFxSummary = copiedFxSummary,
                 onTrimCommit = onTrimCommit,
                 onRippleTrimClip = {
-                    onRippleTrimClip(clip.id, (clip.startUs + clip.durationUs - TrimStepUs).coerceAtLeast(0L))
+                    onRippleTrimClip(clip.id, (clip.startUs + clip.durationUs - TRIM_STEP_US).coerceAtLeast(0L))
                 },
                 onSlipClip = { delta -> onSlipClip(clip.id, delta) },
                 onSlideClip = { delta -> onSlideClip(clip.id, delta) },

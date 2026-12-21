@@ -60,9 +60,9 @@ import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private val RulerZeroClearanceDp = 10.dp
-private const val MinRulerZoom = 1e-4f
-private const val MaxRulerZoom = 1e6f
+private val RULER_ZERO_CLEARANCE_DP = 10.dp
+private const val MIN_RULER_ZOOM = 1e-4f
+private const val MAX_RULER_ZOOM = 1e6f
 
 /** Caps OS font scaling at 200% (finite >2.0x shrinks back) while leaving <=2.0x untouched (WCAG 1.4.4). */
 internal fun scaledRulerTickStyle(base: TextStyle, fontScale: Float): TextStyle {
@@ -97,7 +97,7 @@ internal fun filterNonOverlappingTickLabels(
     return visible
 }
 
-private fun safeLiveZoom(raw: Float): Float = if (raw.isFinite() && raw in MinRulerZoom..MaxRulerZoom) raw else 1f
+private fun safeLiveZoom(raw: Float): Float = if (raw.isFinite() && raw in MIN_RULER_ZOOM..MAX_RULER_ZOOM) raw else 1f
 
 private fun safeLivePivot(raw: Float): Float = if (raw.isFinite()) raw else 0f
 
@@ -172,7 +172,7 @@ internal fun TimelineRulerAndPlayhead(
     val capHalfPx = with(density) { 24.dp.toPx() }
     val markerHitPx = with(density) { MARKER_HIT_DP.dp.toPx() }
     val rulerHeightPx = with(density) { rulerHeight.toPx() }
-    val zeroClearancePx = with(density) { RulerZeroClearanceDp.toPx() }
+    val zeroClearancePx = with(density) { RULER_ZERO_CLEARANCE_DP.toPx() }
     val safeDurationUs = durationUs.coerceAtLeast(1L)
     val safeWidthPx = if (timelineWidthPx.isFinite() && timelineWidthPx > 0f) timelineWidthPx else 1f
     val isInteractive = durationUs > 0L && timelineWidthPx.isFinite() && timelineWidthPx > 0f
