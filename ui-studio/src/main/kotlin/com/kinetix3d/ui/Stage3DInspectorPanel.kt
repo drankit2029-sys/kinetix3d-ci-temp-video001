@@ -373,13 +373,14 @@ fun Stage3DInspectorPanel(
                                 // Reset ONLY camera fields; a host onResetCamera keeps a
                                 // single Undo entry, otherwise persist via onStateCommit.
                                 val reset =
-                                    latestState[0].copy(
-                                        fovDeg = 45f,
-                                        nearPlane = 0.1f,
-                                        farPlane = 100f,
-                                        aperture = 2.8f,
-                                        focusDistance = 5f,
-                                    ).sanitized()
+                                    latestState[0]
+                                        .copy(
+                                            fovDeg = 45f,
+                                            nearPlane = 0.1f,
+                                            farPlane = 100f,
+                                            aperture = 2.8f,
+                                            focusDistance = 5f,
+                                        ).sanitized()
                                 state = reset
                                 latestState[0] = reset
                                 if (onResetCamera != null) onResetCamera() else currentOnStateCommit(reset)
