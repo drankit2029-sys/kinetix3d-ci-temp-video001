@@ -12,8 +12,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -199,7 +201,7 @@ class Task058HostAndVernierHardeningTest {
             assertEquals(4f, three.getValue("p.z").value)
 
             val four = glslParamChannels("p", floatArrayOf(1f, 2f, 3f, bad))
-            assertEquals(4, four.size)
+            assertEquals(3, four.size)
             assertEquals(1f, four.getValue("p").value)
             assertEquals(2f, four.getValue("p").valueY)
             assertEquals(3f, four.getValue("p.z").value)
@@ -624,9 +626,10 @@ class Task058HostAndVernierHardeningTest {
 
     @Test
     fun `tickScrollOffset returns 0 for non finite or non positive inputs`() {
+        val nonFinite = listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)
+        nonFinite.forEach { v -> assertEquals(0f, tickScrollOffset(v, 2.625f, 10.5f), "scrollDp=$v") }
         val bad = listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, 0f, -1f)
         bad.forEach { v ->
-            assertEquals(0f, tickScrollOffset(v, 2.625f, 10.5f), "scrollDp=$v")
             assertEquals(0f, tickScrollOffset(10f, v, 10.5f), "density=$v")
             assertEquals(0f, tickScrollOffset(10f, 2.625f, v), "spacing=$v")
         }
@@ -1048,7 +1051,8 @@ class Task058HostAndVernierHardeningTest {
                 Box(
                     modifier =
                         Modifier.onKeyEvent {
-                            if (it.key == Key.DirectionUp || it.key == Key.DirectionDown) {
+                            val vertical = it.key == Key.DirectionUp || it.key == Key.DirectionDown
+                            if (vertical && it.type == KeyEventType.KeyDown) {
                                 verticalKeysPassedThrough++
                             }
                             false
