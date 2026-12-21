@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -22,6 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -43,13 +46,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,6 +68,7 @@ import com.kinetix3d.model.UnitType
 import com.kinetix3d.ui.inspector.InspectorParamSlider
 import com.kinetix3d.ui.inspector.contrastInkFor
 import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.LocalLargeTouchTargets
 import com.kinetix3d.ui.theme.ObsidianIconButton
 import com.kinetix3d.ui.theme.ObsidianSegmentedBar
 import com.kinetix3d.ui.theme.StudioCapsuleSlider
@@ -164,42 +169,86 @@ internal fun InspectorControl(
             val raw = node.params[control.key]?.value ?: safeDefault.toFloat()
             val safeCurrent = finiteOr(raw, safeDefault.toFloat())
             val current = safeCurrent.roundToInt().coerceIn(safeMin, safeMax)
-            InspectorParamSlider(
-                pointerKey = node.nodeId to control.key,
-                tagKey = control.key,
-                label = control.label,
-                valueText = OperatorInspectorModel.formatParamValue(current.toFloat(), null, isInt = true),
-                min = safeMin.toFloat(),
-                max = safeMax.toFloat(),
-                currentValue = current.toFloat(),
-                isInt = true,
-                showKeyframe = false,
-                keyframeSlot = {
-                    KeyframeDiamondButton(
-                        node = node,
-                        paramKey = control.key,
+            val span = safeMax.toLong() - safeMin.toLong()
+            val needsPrecision = span > 100L
+            var previewInt by remember(node.nodeId, control.key, current) { mutableStateOf(current) }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val stackPrecisionPill = needsPrecision && (maxWidth < 360.dp || LocalDensity.current.fontScale >= 1.5f)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(if (stackPrecisionPill) 4.dp else 0.dp),
+                ) {
+                    InspectorParamSlider(
+                        pointerKey = node.nodeId to control.key,
+                        tagKey = control.key,
                         label = control.label,
-                        playheadUsProvider = playheadUsProvider,
+                        valueText = OperatorInspectorModel.formatParamValue(current.toFloat(), null, isInt = true),
+                        min = safeMin.toFloat(),
+                        max = safeMax.toFloat(),
+                        currentValue = current.toFloat(),
+                        isInt = true,
+                        showKeyframe = false,
+                        keyframeSlot = {
+                            KeyframeDiamondButton(
+                                node = node,
+                                paramKey = control.key,
+                                label = control.label,
+                                playheadUsProvider = playheadUsProvider,
+                                onToggleKeyframe = { onToggleKeyframe(node.nodeId, control.key, current.toFloat()) },
+                            )
+                        },
+                        defaultValue = safeDefault.toFloat(),
+                        formatValue = { OperatorInspectorModel.formatParamValue(it, null, isInt = true) },
+                        onCancel = {
+                            previewInt = current
+                            onCancelPreviewOverrides()
+                        },
+                        onPreview = { v ->
+                            val safe = if (v.isFinite()) v.roundToInt().coerceIn(safeMin, safeMax) else safeDefault
+                            previewInt = safe
+                            onPreviewOverrides(mapOf(OverrideKey(node.nodeId, control.key) to safe.toFloat()))
+                        },
+                        onCommit = { v ->
+                            val safe = if (v.isFinite()) v.roundToInt().coerceIn(safeMin, safeMax) else safeDefault
+                            onCommitChannels(node.nodeId, mapOf(control.key to ParamChannel.constant(safe.toFloat())))
+                        },
+                        onReset = {
+                            previewInt = safeDefault
+                            onCommitChannels(
+                                node.nodeId,
+                                mapOf(control.key to ParamChannel.constant(safeDefault.toFloat())),
+                            )
+                        },
                         onToggleKeyframe = { onToggleKeyframe(node.nodeId, control.key, current.toFloat()) },
+                        onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+                        showPrecisionInput = needsPrecision && !stackPrecisionPill,
                     )
-                },
-                defaultValue = safeDefault.toFloat(),
-                formatValue = { OperatorInspectorModel.formatParamValue(it, null, isInt = true) },
-                onCancel = onCancelPreviewOverrides,
-                onPreview = { v ->
-                    val safe = if (v.isFinite()) v.roundToInt().coerceIn(safeMin, safeMax) else safeDefault
-                    onPreviewOverrides(mapOf(OverrideKey(node.nodeId, control.key) to safe.toFloat()))
-                },
-                onCommit = { v ->
-                    val safe = if (v.isFinite()) v.roundToInt().coerceIn(safeMin, safeMax) else safeDefault
-                    onCommitChannels(node.nodeId, mapOf(control.key to ParamChannel.constant(safe.toFloat())))
-                },
-                onReset = {
-                    onCommitChannels(node.nodeId, mapOf(control.key to ParamChannel.constant(safeDefault.toFloat())))
-                },
-                onToggleKeyframe = { onToggleKeyframe(node.nodeId, control.key, current.toFloat()) },
-                onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
-            )
+                    if (stackPrecisionPill) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            PrecisionValuePill(
+                                label = control.label,
+                                valueText =
+                                    OperatorInspectorModel.formatParamValue(previewInt.toFloat(), null, isInt = true),
+                                showLabel = false,
+                                minTouchTarget = if (LocalLargeTouchTargets.current) 48.dp else 44.dp,
+                                onTextInputOrModalActiveChange = onTextInputOrModalActiveChange,
+                                onCommit = { text ->
+                                    text.toFloatOrNull()?.takeIf { it.isFinite() }?.let { typed ->
+                                        val safe = typed.roundToInt().coerceIn(safeMin, safeMax)
+                                        onCommitChannels(
+                                            node.nodeId,
+                                            mapOf(control.key to ParamChannel.constant(safe.toFloat())),
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         is InspectorControlSpec.DiscreteChoiceControl -> {
@@ -221,8 +270,7 @@ internal fun InspectorControl(
                         text = control.label,
                         color = LocalKinetixColors.current.inkPrimary,
                         fontSize = 12.sp,
-                        maxLines = 1,
-                        softWrap = false,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
@@ -230,10 +278,10 @@ internal fun InspectorControl(
                         text = control.labels.getOrElse(offsetIndex) { "$current" },
                         color = LocalKinetixColors.current.accentPrimary,
                         fontSize = 12.sp,
-                        maxLines = 1,
-                        softWrap = false,
+                        maxLines = 2,
+                        textAlign = TextAlign.End,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 120.dp),
+                        modifier = Modifier.widthIn(max = 136.dp),
                     )
                 }
                 if (control.labels.isEmpty()) {
@@ -254,7 +302,11 @@ internal fun InspectorControl(
                     )
                 } else {
                     Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .selectableGroup()
+                                .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         control.labels.forEachIndexed { idx, label ->
@@ -274,14 +326,17 @@ internal fun InspectorControl(
                                             RoundedCornerShape(StudioShapeTokens.radiusSm),
                                         ).testTag("operator_discrete_${control.key}_$idx")
                                         .semantics {
-                                            this.selected = selected
                                             contentDescription = "${control.label}: $label"
-                                        }.clickable(role = Role.Button) {
-                                            onCommitChannels(
-                                                node.nodeId,
-                                                mapOf(control.key to ParamChannel.constant(value.toFloat())),
-                                            )
-                                        }.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        }.selectable(
+                                            selected = selected,
+                                            role = Role.RadioButton,
+                                            onClick = {
+                                                onCommitChannels(
+                                                    node.nodeId,
+                                                    mapOf(control.key to ParamChannel.constant(value.toFloat())),
+                                                )
+                                            },
+                                        ).padding(horizontal = 12.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
@@ -438,6 +493,8 @@ internal fun InspectorControl(
             val safeDefaultY = finiteOr(control.defaultY, 0f)
             val x = finiteOr(channel?.value ?: safeDefaultX, safeDefaultX)
             val y = finiteOr(splitY?.value ?: channel?.valueY ?: safeDefaultY, safeDefaultY)
+            val (xSliderMin, xSliderMax) = safeVecSliderBounds(safeDefaultX, x)
+            val (ySliderMin, ySliderMax) = safeVecSliderBounds(safeDefaultY, y)
             Column(verticalArrangement = Arrangement.spacedBy(StudioDensityTokens.childRowGap)) {
                 Text(
                     text = control.label,
@@ -455,8 +512,8 @@ internal fun InspectorControl(
                         tagKey = control.key,
                         label = "${control.label}.x",
                         valueText = OperatorInspectorModel.formatParamValue(x, control.unit),
-                        min = minOf(safeDefaultX, x) - 1f,
-                        max = maxOf(safeDefaultX, x) + 1f,
+                        min = xSliderMin,
+                        max = xSliderMax,
                         currentValue = x,
                         isInt = false,
                         showKeyframe = false,
@@ -481,8 +538,8 @@ internal fun InspectorControl(
                         tagKey = "${control.key}.y",
                         label = "${control.label}.y",
                         valueText = OperatorInspectorModel.formatParamValue(y, control.unit),
-                        min = minOf(safeDefaultY, y) - 1f,
-                        max = maxOf(safeDefaultY, y) + 1f,
+                        min = ySliderMin,
+                        max = ySliderMax,
                         currentValue = y,
                         isInt = false,
                         showKeyframe = false,
@@ -663,4 +720,21 @@ internal fun InspectorControl(
             }
         }
     }
+}
+
+/** Clamp for Vec2 slider bounds so `±1f` stays representable in float32. */
+private const val VEC_SLIDER_CLAMP = 1_000_000f
+
+/**
+ * TASK-059: finite, non-degenerate slider bounds for extreme Vec2 components.
+ * Both inputs are clamped to ±[VEC_SLIDER_CLAMP], so `- 1f` / `+ 1f` never
+ * overflow to `±Infinity` and `max` stays strictly above `min`.
+ */
+private fun safeVecSliderBounds(
+    defaultValue: Float,
+    currentValue: Float,
+): Pair<Float, Float> {
+    val a = if (defaultValue.isFinite()) defaultValue.coerceIn(-VEC_SLIDER_CLAMP, VEC_SLIDER_CLAMP) else 0f
+    val b = if (currentValue.isFinite()) currentValue.coerceIn(-VEC_SLIDER_CLAMP, VEC_SLIDER_CLAMP) else 0f
+    return (minOf(a, b) - 1f) to (maxOf(a, b) + 1f)
 }
