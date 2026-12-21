@@ -382,7 +382,14 @@ class Task061PreCompHelperTest {
     @Test
     fun `unPreComp trims constant-rate children with exact parity`() {
         val twoX =
-            clip("c", 1_000L, 11_000L, 0L, 20_000L, timeRemap = TimeRemapSpec.ConstantRate(2f))
+            clip(
+                "c",
+                timelineInUs = 1_000L,
+                timelineOutUs = 11_000L,
+                sourceInUs = 0L,
+                sourceOutUs = 20_000L,
+                timeRemap = TimeRemapSpec.ConstantRate(2f),
+            )
         val head2 = unpackTrimmed(twoX, 5_000L, 2_000L, 25_000L, 22_000L)
         assertEquals(2_000L, head2.sourceInUs)
         assertEquals(20_000L, head2.sourceOutUs)
@@ -399,7 +406,14 @@ class Task061PreCompHelperTest {
     @Test
     fun `unPreComp trims half-speed children with parity and one microsecond drift`() {
         val half =
-            clip("c", 1_000L, 11_000L, 0L, 5_000L, timeRemap = TimeRemapSpec.ConstantRate(0.5f))
+            clip(
+                "c",
+                timelineInUs = 1_000L,
+                timelineOutUs = 11_000L,
+                sourceInUs = 0L,
+                sourceOutUs = 5_000L,
+                timeRemap = TimeRemapSpec.ConstantRate(0.5f),
+            )
         val head = unpackTrimmed(half, 5_000L, 2_000L, 25_000L, 22_000L)
         assertEquals(500L, head.sourceInUs)
         assertEquals(5_000L, head.sourceOutUs)
@@ -418,7 +432,14 @@ class Task061PreCompHelperTest {
     @Test
     fun `unPreComp trims reversed children on the correct source edge`() {
         val reversed =
-            clip("c", 1_000L, 11_000L, 0L, 10_000L, reversed = true)
+            clip(
+                "c",
+                timelineInUs = 1_000L,
+                timelineOutUs = 11_000L,
+                sourceInUs = 0L,
+                sourceOutUs = 10_000L,
+                reversed = true,
+            )
         val head = unpackTrimmed(reversed, 5_000L, 2_000L, 25_000L, 22_000L)
         assertEquals(0L, head.sourceInUs)
         assertEquals(9_000L, head.sourceOutUs)
@@ -469,10 +490,10 @@ class Task061PreCompHelperTest {
         val ramped =
             clip(
                 "c",
-                1_000L,
-                11_000L,
-                0L,
-                10_000L,
+                timelineInUs = 1_000L,
+                timelineOutUs = 11_000L,
+                sourceInUs = 0L,
+                sourceOutUs = 10_000L,
                 timeRemap = TimeRemapSpec.VelocityBezierCurve(curve),
             )
         val parentClip = preCompClip("pc", "sub", 5_000L, 25_000L, 2_000L, 22_000L)
@@ -637,10 +658,10 @@ class Task061PreCompHelperTest {
         val child =
             clip(
                 "c",
-                1_000L,
-                11_000L,
-                0L,
-                10_000L,
+                timelineInUs = 1_000L,
+                timelineOutUs = 11_000L,
+                sourceInUs = 0L,
+                sourceOutUs = 10_000L,
                 transform = transform,
                 nodeGraph = graph,
                 audio = audio,

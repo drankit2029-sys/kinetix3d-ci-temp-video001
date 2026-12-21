@@ -182,7 +182,8 @@ class Task061PreCompEvaluatorTest {
 
     @Test
     fun `constant rate two x scales nested time`() {
-        val parent = preCompClip("p", "sub", timeRemap = TimeRemapSpec.ConstantRate(2f))
+        val parent =
+            preCompClip("p", "sub", sourceOutUs = 1_000L, timeRemap = TimeRemapSpec.ConstantRate(2f))
         assertEquals(800L, PreCompEvaluator.mapClipTimeToSourceUs(parent, 400L))
         assertEquals(1_000L, PreCompEvaluator.mapClipTimeToSourceUs(parent, 800L))
     }
