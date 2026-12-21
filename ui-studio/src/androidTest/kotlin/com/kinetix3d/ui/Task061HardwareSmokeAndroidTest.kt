@@ -158,8 +158,12 @@ class Task061HardwareSmokeAndroidTest {
             )
         assertEquals(4_000_000L, PreCompEvaluator.mapClipTimeToSourceUs(forward, 1_000_000L))
         assertEquals(
-            8_000_000L,
+            6_000_000L,
             PreCompEvaluator.mapClipTimeToSourceUs(forward.copy(reversed = true), 1_000_000L),
+        )
+        assertEquals(
+            8_000_000L,
+            PreCompEvaluator.mapClipTimeToSourceUs(forward.copy(reversed = true), 0L),
         )
         val ramp =
             KeyframeCurve(
