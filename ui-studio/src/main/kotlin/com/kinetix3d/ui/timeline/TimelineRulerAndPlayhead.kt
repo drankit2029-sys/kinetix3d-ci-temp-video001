@@ -1,4 +1,4 @@
-// Kinetix3D Studio - ui-studio: sticky adaptive ruler, markers, snap guide and playhead cap.
+/* Kinetix3D Studio - ui-studio: sticky adaptive ruler, markers, snap guide and playhead cap. */
 
 package com.kinetix3d.ui.timeline
 
@@ -65,19 +65,13 @@ private const val MIN_RULER_ZOOM = 1e-4f
 private const val MAX_RULER_ZOOM = 1e6f
 
 /** Caps OS font scaling at 200% (finite >2.0x shrinks back) while leaving <=2.0x untouched (WCAG 1.4.4). */
-internal fun scaledRulerTickStyle(
-    base: TextStyle,
-    fontScale: Float,
-): TextStyle {
+internal fun scaledRulerTickStyle(base: TextStyle, fontScale: Float): TextStyle {
     val baseSp = if (base.fontSize.isSp) base.fontSize.value else 8f
     if (!fontScale.isFinite() || fontScale <= 2.0f) return base
     return base.copy(fontSize = (baseSp * (2.0f / fontScale)).sp)
 }
 
-internal fun effectiveRulerBandHeight(
-    baseRulerHeight: Dp,
-    fontScale: Float,
-): Dp {
+internal fun effectiveRulerBandHeight(baseRulerHeight: Dp, fontScale: Float): Dp {
     if (!fontScale.isFinite() || fontScale <= 1.5f) return baseRulerHeight
     return maxOf(baseRulerHeight * (fontScale / 1.5f).coerceAtMost(1.35f), 24.dp)
 }
@@ -107,10 +101,7 @@ private fun safeLiveZoom(raw: Float): Float = if (raw.isFinite() && raw in MIN_R
 
 private fun safeLivePivot(raw: Float): Float = if (raw.isFinite()) raw else 0f
 
-private fun safeAddSaturating(
-    a: Long,
-    b: Long,
-): Long =
+private fun safeAddSaturating(a: Long, b: Long): Long =
     when {
         b > 0L && a > Long.MAX_VALUE - b -> Long.MAX_VALUE
         b < 0L && a < Long.MIN_VALUE - b -> Long.MIN_VALUE
@@ -127,12 +118,8 @@ private fun formatPlayheadStateTime(us: Long): String {
     return String.format(Locale.US, "%d:%02d:%02d.%d", totalSeconds / 3600L, minutes % 60L, totalSeconds % 60L, tenth)
 }
 
-private fun snapToBeats(
-    rawUs: Long,
-    maxUs: Long,
-    enabled: Boolean,
-    beats: List<Long>,
-): Long = if (!enabled || beats.isEmpty()) rawUs else BeatSnapMath.snapToNearestBeat(rawUs, beats).coerceIn(0L, maxUs)
+private fun snapToBeats(rawUs: Long, maxUs: Long, enabled: Boolean, beats: List<Long>): Long =
+    if (!enabled || beats.isEmpty()) rawUs else BeatSnapMath.snapToNearestBeat(rawUs, beats).coerceIn(0L, maxUs)
 
 /**
  * Sticky adaptive ruler + playhead. Tick intervals are solved by the injected
@@ -224,13 +211,9 @@ internal fun TimelineRulerAndPlayhead(
                         null
                     } else {
                         hitTestMarker(
-                            x = down.position.x + currentScroll(),
-                            y = down.position.y,
-                            markers = currentMarkers,
-                            widthPx = safeWidthPx,
-                            rulerPx = effectiveMarkerRulerPx,
-                            durationUs = safeDurationUs,
-                            hitPx = markerHitPx,
+                            x = down.position.x + currentScroll(), y = down.position.y,
+                            markers = currentMarkers, widthPx = safeWidthPx, rulerPx = effectiveMarkerRulerPx,
+                            durationUs = safeDurationUs, hitPx = markerHitPx,
                         )
                     }
                 if (marker != null) {
@@ -317,7 +300,6 @@ internal fun TimelineRulerAndPlayhead(
                             val scroll = currentScroll().toFloat()
                             val zoom = safeLiveZoom(currentLiveZoom())
                             val pivot = safeLivePivot(currentLivePivot())
-
                             fun xOf(us: Long): Float = usToX(us, safeWidthPx, safeDurationUs) * zoom + pivot - scroll
                             val viewportWidth = size.width
                             val accent = colorsLocal.accentPrimary
@@ -388,11 +370,7 @@ internal fun TimelineRulerAndPlayhead(
                                 if (labels != null && labels.isNotEmpty()) {
                                     val visible =
                                         filterNonOverlappingTickLabels(
-                                            labels.map {
-                                                it.first to
-                                                    it.second.size.width
-                                                        .toFloat()
-                                            },
+                                            labels.map { it.first to it.second.size.width.toFloat() },
                                             viewportWidth,
                                             minGapPx,
                                         )

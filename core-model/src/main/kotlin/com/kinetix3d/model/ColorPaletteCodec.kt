@@ -201,7 +201,8 @@ object ColorPaletteCodec {
                 JsonParser(input).parse()
             } catch (error: JsonSyntaxError) {
                 val line = input.take(error.position.coerceIn(0, input.length)).count { it == '\n' } + 1
-                return Code.MALFORMED_JSON.jsonFailure(line, "Malformed JSON")
+                val diagnostic = ColorPaletteDiagnostic(Code.MALFORMED_JSON, line, "Malformed JSON")
+                return ColorPaletteParseResult(ColorPalette(), listOf(diagnostic))
             }
         return decodePaletteJson(root)
     }
@@ -338,37 +339,34 @@ object ColorPaletteCodec {
     }
 
     private fun decodePaletteJson(root: Any?): ColorPaletteParseResult {
-        if (root !is Map<*, *>) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Root must be an object")
+        if (root !is Map<*, *>) return Code.INVALID_JSON_SCHEMA.jsonFailure("Root must be an object")
         val unknown = root.keys.firstOrNull { it != "name" && it != "columns" && it != "swatches" }
-        if (unknown != null) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Unknown key")
+        if (unknown != null) return Code.INVALID_JSON_SCHEMA.jsonFailure("Unknown key")
         val nameValue = root["name"]
-        if (nameValue != null && nameValue !is String) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad name")
+        if (nameValue != null && nameValue !is String) return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad name")
         val cv = root["columns"]
-        if (cv != null && cv !is JsonScalar) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad columns")
+        if (cv != null && cv !is JsonScalar) return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad columns")
         val columns = if (cv == null) 0 else parseColumnCount((cv as JsonScalar).raw) ?: -1
-        if (columns < 0) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad columns")
-        val swatchesValue = root["swatches"] ?: return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Missing swatches")
-        if (swatchesValue !is List<*>) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad swatches")
+        if (columns < 0) return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad columns")
+        val swatchesValue = root["swatches"] ?: return Code.INVALID_JSON_SCHEMA.jsonFailure("Missing swatches")
+        if (swatchesValue !is List<*>) return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad swatches")
         val swatches = mutableListOf<ColorSwatch>()
         for (item in swatchesValue) {
-            if (item !is Map<*, *>) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad swatch")
+            if (item !is Map<*, *>) return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad swatch")
             val unknownKey = item.keys.firstOrNull { it != "argb" && it != "name" }
-            if (unknownKey != null) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Unknown swatch key")
-            val argbValue = item["argb"] as? String ?: return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad argb")
-            val argb = parseArgbHex(argbValue) ?: return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad argb")
+            if (unknownKey != null) return Code.INVALID_JSON_SCHEMA.jsonFailure("Unknown swatch key")
+            val argbValue = item["argb"] as? String ?: return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad argb")
+            val argb = parseArgbHex(argbValue) ?: return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad argb")
             val swatchName = item["name"]
-            if (swatchName != null && swatchName !is String) return Code.INVALID_JSON_SCHEMA.jsonFailure(0, "Bad name")
-            if (swatches.size >= MAX_SWATCHES) return Code.SWATCH_LIMIT_EXCEEDED.jsonFailure(0, "Too many")
+            if (swatchName != null && swatchName !is String) return Code.INVALID_JSON_SCHEMA.jsonFailure("Bad name")
+            if (swatches.size >= MAX_SWATCHES) return Code.SWATCH_LIMIT_EXCEEDED.jsonFailure("Too many")
             swatches += ColorSwatch(argb, swatchName as? String ?: "")
         }
         return ColorPaletteParseResult(ColorPalette(nameValue as? String ?: "Untitled", columns, swatches), emptyList())
     }
 
-    private fun Code.jsonFailure(
-        line: Int,
-        message: String,
-    ): ColorPaletteParseResult =
-        ColorPaletteParseResult(ColorPalette(), listOf(ColorPaletteDiagnostic(this, line, message)))
+    private fun Code.jsonFailure(message: String): ColorPaletteParseResult =
+        ColorPaletteParseResult(ColorPalette(), listOf(ColorPaletteDiagnostic(this, 0, message)))
 }
 
 private fun String.exceedsMaxUtf8Bytes(): Boolean {
@@ -382,14 +380,7 @@ private fun String.exceedsMaxUtf8Bytes(): Boolean {
             bytes += 4
             index += 2
         } else {
-            bytes +=
-                if (c.code <= 0x7F) {
-                    1
-                } else if (c.code <= 0x7FF) {
-                    2
-                } else {
-                    3
-                }
+            bytes += 1 + (if (c.code > 0x7F) 1 else 0) + (if (c.code > 0x7FF) 1 else 0)
             index++
         }
         if (bytes > max) return true
@@ -421,8 +412,7 @@ private class JsonParser(
     }
 
     private fun parseValue(): Any? {
-        if (index >= source.length) fail("Unexpected end of input")
-        val c = source[index]
+        val c = peek()
         return when {
             c == '{' || c == '[' -> parseContainer()
             c == '"' -> parseString()
@@ -433,14 +423,7 @@ private class JsonParser(
     }
 
     private fun parseLiteral(): Any? {
-        val literal =
-            if (source[index] == 't') {
-                "true"
-            } else if (source[index] == 'f') {
-                "false"
-            } else {
-                "null"
-            }
+        val literal = if (source[index] == 't') "true" else ("false".takeIf { source[index] == 'f' } ?: "null")
         if (!source.startsWith(literal, index)) fail("Expected '$literal'")
         index += literal.length
         return JsonScalar(literal)
@@ -516,17 +499,13 @@ private class JsonParser(
 
     private fun parseUnicodeEscape(out: StringBuilder) {
         val first = readHex4()
-        if (first in 0xD800..0xDBFF) {
-            if (index + 1 >= source.length || source[index] != '\\' || source[index + 1] != 'u') fail("Unpaired")
-            index += 2
-            val second = readHex4()
-            if (second !in 0xDC00..0xDFFF) fail("Invalid surrogate pair")
-            out.append(first.toChar()).append(second.toChar())
-        } else if (first in 0xDC00..0xDFFF) {
-            fail("Unpaired surrogate")
-        } else {
-            out.append(first.toChar())
-        }
+        if (first in 0xDC00..0xDFFF) fail("Unpaired surrogate")
+        if (first !in 0xD800..0xDBFF) return out.append(first.toChar()).let {}
+        if (index + 1 >= source.length || source[index] != '\\' || source[index + 1] != 'u') fail("Unpaired")
+        index += 2
+        val second = readHex4()
+        if (second !in 0xDC00..0xDFFF) fail("Invalid surrogate pair")
+        out.append(first.toChar()).append(second.toChar())
     }
 
     private fun readHex4(): Int {

@@ -19,14 +19,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -88,12 +88,8 @@ import kotlin.math.abs
 
 private val ClipColors =
     listOf(
-        Color(0xFF4F7FA8),
-        Color(0xFF7A6FA8),
-        Color(0xFF4F8F7A),
-        Color(0xFFA87F4F),
-        Color(0xFFA84F6F),
-        Color(0xFF5E9EFF),
+        Color(0xFF4F7FA8), Color(0xFF7A6FA8), Color(0xFF4F8F7A),
+        Color(0xFFA87F4F), Color(0xFFA84F6F), Color(0xFF5E9EFF),
     )
 
 private const val TIMELINE_FILMSTRIP_BUCKETS = 6
@@ -236,17 +232,13 @@ private fun ClipNode.collectKeyframeOffsetsUs(): List<Long> {
 
 private fun ClipNode.speedBadgeLabel(): String? =
     when (val remap = timeRemap) {
-        is TimeRemapSpec.ConstantRate -> {
+        is TimeRemapSpec.ConstantRate ->
             if (abs(remap.rate - 1f) > 0.01f) {
                 if (remap.rate % 1f == 0f) "${remap.rate.toInt()}x" else "${remap.rate}x"
             } else {
                 null
             }
-        }
-
-        is TimeRemapSpec.VelocityBezierCurve -> {
-            "RAMP"
-        }
+        is TimeRemapSpec.VelocityBezierCurve -> "RAMP"
     }
 
 private fun refineTimelineTrackTone(
@@ -256,16 +248,10 @@ private fun refineTimelineTrackTone(
 ): TimelineTrackTone =
     when {
         base == TimelineTrackTone.AUDIO -> TimelineTrackTone.AUDIO
-
         clip.payload is AudioClipPayload -> TimelineTrackTone.AUDIO
-
         base != TimelineTrackTone.VIDEO -> base
-
-        clip.nodeGraph.nodes.values
-            .any { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID } -> TimelineTrackTone.STAGE_3D
-
+        clip.nodeGraph.nodes.values.any { it.schemaId == Stage3DAndSimSchemas.STAGE3D_ID } -> TimelineTrackTone.STAGE_3D
         trackIndex == 0 -> TimelineTrackTone.VIDEO
-
         else -> TimelineTrackTone.FX
     }
 
@@ -487,10 +473,8 @@ fun TimelinePanel(
         val baseRulerTouchHeight =
             when {
                 showRailCollapseToggle -> 44.dp
-
                 formFactor == StudioFormFactor.COMPACT_PORTRAIT ||
                     formFactor == StudioFormFactor.PHONE_LANDSCAPE -> 36.dp
-
                 else -> 48.dp
             }
         val scaledRulerMin =
@@ -505,11 +489,8 @@ fun TimelinePanel(
             when {
                 formFactor == StudioFormFactor.TABLET_LANDSCAPE ||
                     formFactor == StudioFormFactor.DESKTOP_EXPANDED -> 192.dp
-
                 showRailCollapseToggle -> if (railCollapsed) 44.dp else 56.dp
-
                 compactChrome -> 56.dp
-
                 else -> 76.dp
             }
         val clearance =
@@ -523,34 +504,18 @@ fun TimelinePanel(
         @Composable
         fun TransportRow() {
             TimelineTransportBar(
-                isPlaying = isPlaying,
-                onPlayingChange = onPlayingChange,
-                playheadUsProvider = playheadUsProvider,
-                durationUs = durationUs,
-                onPlayheadChange = onPlayheadChange,
-                pxPerSecond = pxPerSecond,
-                onZoomTo = ::zoomTo,
-                onZoomFit = zoomFit,
-                projectFps = project.fps,
-                selectedClipId = selectedClipId,
-                onSplitClip = onSplitClip,
-                onSplitAll = onSplitAll,
-                onAddMarker = onAddMarker,
-                muted = muted,
-                onMutedChange = onMutedChange,
-                rippleMode = rippleMode,
-                onToggleRippleMode = onToggleRippleMode,
-                syncLock = syncLock,
-                onToggleSyncLock = onToggleSyncLock,
-                snapEnabled = snapEnabled,
-                onToggleSnap = onToggleSnap,
-                loopEnabled = loopEnabled,
-                onToggleLoop = onToggleLoop,
-                onAddTrack = onAddTrack,
-                formFactor = formFactor,
-                compactChrome = compactChrome,
-                snapIcon = StudioIcons.Magnet,
-                loopIcon = StudioIcons.Loop,
+                isPlaying = isPlaying, onPlayingChange = onPlayingChange,
+                playheadUsProvider = playheadUsProvider, durationUs = durationUs,
+                onPlayheadChange = onPlayheadChange, pxPerSecond = pxPerSecond,
+                onZoomTo = ::zoomTo, onZoomFit = zoomFit, projectFps = project.fps,
+                selectedClipId = selectedClipId, onSplitClip = onSplitClip, onSplitAll = onSplitAll,
+                onAddMarker = onAddMarker, muted = muted, onMutedChange = onMutedChange,
+                rippleMode = rippleMode, onToggleRippleMode = onToggleRippleMode,
+                syncLock = syncLock, onToggleSyncLock = onToggleSyncLock,
+                snapEnabled = snapEnabled, onToggleSnap = onToggleSnap,
+                loopEnabled = loopEnabled, onToggleLoop = onToggleLoop, onAddTrack = onAddTrack,
+                formFactor = formFactor, compactChrome = compactChrome,
+                snapIcon = StudioIcons.Magnet, loopIcon = StudioIcons.Loop,
             )
         }
 
@@ -566,21 +531,13 @@ fun TimelinePanel(
                     )
                 }
                 TimelineRulerAndPlayhead(
-                    playheadUsProvider = playheadUsProvider,
-                    durationUs = durationUs,
-                    timelineWidthPx = timelineWidthPx,
-                    scrollPxProvider = { horizontalScrollState.value },
-                    inPointUs = inPointUs,
-                    outPointUs = outPointUs,
-                    markers = markers,
-                    rulerHeight = rulerHeight,
-                    rulerTouchHeight = effectiveRulerTouchHeight,
-                    onPlayheadChange = onPlayheadChange,
-                    pxPerSecond = pxPerSecond,
-                    onScrubStart = { currentOnScrubStart() },
-                    onScrubEnd = { currentOnScrubEnd() },
-                    beatSnapEnabled = beatSnapEnabled,
-                    beatMarkersUs = beatMarkersUs,
+                    playheadUsProvider = playheadUsProvider, durationUs = durationUs,
+                    timelineWidthPx = timelineWidthPx, scrollPxProvider = { horizontalScrollState.value },
+                    inPointUs = inPointUs, outPointUs = outPointUs, markers = markers,
+                    rulerHeight = rulerHeight, rulerTouchHeight = effectiveRulerTouchHeight,
+                    onPlayheadChange = onPlayheadChange, pxPerSecond = pxPerSecond,
+                    onScrubStart = { currentOnScrubStart() }, onScrubEnd = { currentOnScrubEnd() },
+                    beatSnapEnabled = beatSnapEnabled, beatMarkersUs = beatMarkersUs,
                     liveZoomFactorProvider = { liveZoomFactorState.floatValue },
                     liveZoomPivotOffsetPxProvider = { liveZoomPivotOffsetPxState.floatValue },
                     rulerStepUsProvider = { px -> computeAdaptiveRulerStepUs(px) },
@@ -600,29 +557,21 @@ fun TimelinePanel(
                     modifier
                         .fillMaxWidth()
                         .padding(bottom = navBarClearance)
-                        .testTag("timeline_tracks_row")
-                        .semantics {
+                        .testTag("timeline_tracks_row").semantics {
                             testTagsAsResourceId = true
                             contentDescription = "timeline_tracks_row"
                         },
             ) {
                 Box(modifier = Modifier.width(headerWidth).fillMaxHeight().clipToBounds()) {
                     TimelineTrackHeaderRail(
-                        tracks = project.tracks,
-                        trackHeight = trackHeight,
-                        headerWidth = headerWidth,
-                        verticalScrollState = trackVerticalScrollState,
-                        formFactor = formFactor,
+                        tracks = project.tracks, trackHeight = trackHeight, headerWidth = headerWidth,
+                        verticalScrollState = trackVerticalScrollState, formFactor = formFactor,
                         isTrackLockedProvider = { id -> trackById[id]?.isLocked == true },
                         isTrackShyProvider = { id -> trackById[id]?.isShy == true },
-                        onDeleteTrack = onDeleteTrack,
-                        onToggleTrackMute = onToggleTrackMute,
-                        onToggleTrackSolo = onToggleTrackSolo,
-                        onToggleTrackLock = onToggleTrackLock,
-                        onToggleTrackShy = onToggleTrackShy,
-                        onReorderTrack = onReorderTrack,
-                        lockIcon = StudioIcons.Lock,
-                        unlockIcon = StudioIcons.LockOpen,
+                        onDeleteTrack = onDeleteTrack, onToggleTrackMute = onToggleTrackMute,
+                        onToggleTrackSolo = onToggleTrackSolo, onToggleTrackLock = onToggleTrackLock,
+                        onToggleTrackShy = onToggleTrackShy, onReorderTrack = onReorderTrack,
+                        lockIcon = StudioIcons.Lock, unlockIcon = StudioIcons.LockOpen,
                         modifier = Modifier.fillMaxSize().padding(bottom = clearance),
                     )
                 }
@@ -656,14 +605,10 @@ fun TimelinePanel(
                                 .verticalScroll(trackVerticalScrollState),
                     ) {
                         TimelineClipCanvas(
-                            project = project,
-                            durationUs = durationUs,
-                            timelineWidthPx = timelineWidthPx,
-                            trackHeight = trackHeight,
-                            selectedClipId = selectedClipId,
-                            onSelectClip = onSelectClip,
-                            thumbnails = thumbnails,
-                            waveforms = waveforms,
+                            project = project, durationUs = durationUs,
+                            timelineWidthPx = timelineWidthPx, trackHeight = trackHeight,
+                            selectedClipId = selectedClipId, onSelectClip = onSelectClip,
+                            thumbnails = thumbnails, waveforms = waveforms,
                             filmstripTileCountProvider = { id ->
                                 val sourcePath = clipSourcePaths[id]
                                 val cache = filmstripCache
@@ -684,17 +629,9 @@ fun TimelinePanel(
                             trimGripEnabledProvider = { clipWidthDp -> resolveTrimGripSpec(clipWidthDp).enabled },
                             edgeHitTester = { x, y, proj, wPx, rPx, tPx, durUs, eHitPx, selId, outHitPx ->
                                 hitTestClipEdge(
-                                    x = x,
-                                    y = y,
-                                    project = proj,
-                                    widthPx = wPx,
-                                    rulerPx = rPx,
-                                    trackPx = tPx,
-                                    durationUs = durUs,
-                                    edgeHitPx = eHitPx,
-                                    selectedClipId = selId,
-                                    outerEdgeHitPx = outHitPx,
-                                    density = density.density,
+                                    x = x, y = y, project = proj, widthPx = wPx, rulerPx = rPx, trackPx = tPx,
+                                    durationUs = durUs, edgeHitPx = eHitPx, selectedClipId = selId,
+                                    outerEdgeHitPx = outHitPx, density = density.density,
                                 )
                             },
                             labelLeftInsetProvider = ::computeClipLabelLeftInsetPx,
@@ -755,34 +692,24 @@ fun TimelinePanel(
                     } else {
                         contextualBarMinTouchTarget
                     },
-                clipStartUs = clip.startUs,
-                clipEndUs = clip.startUs + clip.durationUs,
-                playheadUsProvider = playheadUsProvider,
-                clipId = clip.id,
-                isSelectedTrackLocked = isSelectedTrackLocked,
-                muted = clip.isAudioMuted,
-                speedLabel = clip.speedBadge ?: "Speed",
-                isVideoClip = clip.isVideo,
-                onSplit = { onSplitClip(clip.id) },
-                onOpenFx = { onOpenFx?.invoke() },
+                clipStartUs = clip.startUs, clipEndUs = clip.startUs + clip.durationUs,
+                playheadUsProvider = playheadUsProvider, clipId = clip.id,
+                isSelectedTrackLocked = isSelectedTrackLocked, muted = clip.isAudioMuted,
+                speedLabel = clip.speedBadge ?: "Speed", isVideoClip = clip.isVideo,
+                onSplit = { onSplitClip(clip.id) }, onOpenFx = { onOpenFx?.invoke() },
                 onOpenCurve = { onOpenCurve?.invoke() },
                 onToggleMute = { onToggleClipMute(clip.id) },
                 onCycleClipSpeed = { onCycleClipSpeed(clip.id) },
-                onDelete = { onDeleteClip(clip.id) },
-                onClose = { onSelectClip(null) },
-                onOpenTransform = onOpenTransform,
-                onOpenMask = onOpenMask,
-                onOpenColor = onOpenColor,
-                onOpenNodeStudio = onOpenNodeStudio,
+                onDelete = { onDeleteClip(clip.id) }, onClose = { onSelectClip(null) },
+                onOpenTransform = onOpenTransform, onOpenMask = onOpenMask,
+                onOpenColor = onOpenColor, onOpenNodeStudio = onOpenNodeStudio,
                 onExtractAudio = onExtractAudio?.let { extract -> { extract(clip.id) } },
                 onDetachAudio = { onDetachAudio(clip.id) },
-                isExtractingAudio = isExtractingAudio,
-                canExtractAudio = canExtractAudio,
+                isExtractingAudio = isExtractingAudio, canExtractAudio = canExtractAudio,
                 hasExtractedAudioForSelection = hasExtractedAudioForSelection,
                 onCopyFx = onCopyFx?.let { copy -> { copy(clip.id) } },
                 onPasteFx = onPasteFx?.let { paste -> { paste(clip.id) } },
-                canCopyFx = canCopyFx,
-                copiedFxSummary = copiedFxSummary,
+                canCopyFx = canCopyFx, copiedFxSummary = copiedFxSummary,
                 onTrimCommit = onTrimCommit,
                 onRippleTrimClip = {
                     onRippleTrimClip(clip.id, (clip.startUs + clip.durationUs - TRIM_STEP_US).coerceAtLeast(0L))
@@ -876,13 +803,6 @@ internal fun quantizeTimecodeUs(
 internal fun formatTrimDeltaBadge(deltaMs: Long): String {
     val sign = if (deltaMs >= 0L) "+" else "-"
     val absMs = abs(deltaMs)
-    val timecode =
-        String.format(
-            java.util.Locale.US,
-            "%02d:%02d.%03d",
-            absMs / 60_000L,
-            (absMs / 1_000L) % 60L,
-            absMs % 1_000L,
-        )
+    val timecode = String.format(java.util.Locale.US, "%02d:%02d.%03d", absMs / 60_000L, (absMs / 1_000L) % 60L, absMs % 1_000L)
     return sign + timecode
 }
