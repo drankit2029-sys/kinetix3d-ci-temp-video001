@@ -21,6 +21,10 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.TransientMutationManager
@@ -62,7 +66,9 @@ private class PadState {
     /** Compose state so Canvas redraws immediately on axis-lock changes. */
     var axisLock by mutableStateOf(AxisLock.NONE)
     var lockHapticFired = false
-    var twoFinger = false
+
+    /** Compose state so TalkBack's stateDescription invalidates when the Vernier gear toggles. */
+    var twoFinger by mutableStateOf(false)
 }
 
 /**
@@ -83,6 +89,11 @@ private class PadState {
  *
  * `x`, `y`, `onDelta`, `modifier` remain source-compatible with the skeleton;
  * everything new is optional.
+ *
+ * Standalone callers must pair [OmniPlanarPad] with sibling numeric controls (as
+ * [OmniTrackpadDeck] does with a precision pill for every axis) so TalkBack users always
+ * have direct discrete input. `LocalLargeTouchTargets` scaling is intentionally omitted
+ * here because [OmniTrackpadDeck] already constrains the pad height to 92.dp/112.dp (>= 48.dp).
  */
 @Composable
 fun OmniPlanarPad(
@@ -148,16 +159,51 @@ fun OmniPlanarPad(
                 .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .background(colors.surfaceControl, RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .testTag("omni_planar_pad")
-                .pointerInput(Unit) {
+                .semantics {
+                    testTagsAsResourceId = true
+                    contentDescription = "Planar trackpad, drag to adjust, two fingers for fine control"
+                    stateDescription =
+                        when {
+                            s.twoFinger && s.axisLock == AxisLock.LOCKED_X -> "Vernier locked X"
+                            s.twoFinger && s.axisLock == AxisLock.LOCKED_Y -> "Vernier locked Y"
+                            s.twoFinger -> "Vernier free drag"
+                            s.axisLock == AxisLock.LOCKED_X -> "Locked X"
+                            s.axisLock == AxisLock.LOCKED_Y -> "Locked Y"
+                            else -> "Free drag"
+                        }
+                }.pointerInput(Unit) {
                     val engagePx = OmniTrackpadMath.AXIS_LOCK_ENGAGE_DP * density
                     val breakoutPx = OmniTrackpadMath.AXIS_LOCK_BREAKOUT_DP * density
+
+                    fun finishGesture() {
+                        // pointer up: commit ONE undo/WAL mutation
+                        val targetId = currentTargetId
+                        val tmm = currentTransientMutationManager
+                        if (targetId.isNotEmpty()) {
+                            val committed = tmm.commit()
+                            currentOnCommit(committed)
+                            currentOnTransientOverridesChanged(tmm.snapshot())
+                        }
+                        currentOnGestureEnd()
+                        s.lastCount = 0
+                        setTwoFinger(s, false, currentOnTwoFingerGearChanged)
+                        setAxisLock(s, AxisLock.NONE, currentOnAxisLockChanged)
+                        s.lockHapticFired = false
+                    }
+
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent()
                             val pressed = event.changes.filter { it.pressed }
                             val count = pressed.size
-                            val cx = if (count > 0) pressed.map { it.position.x }.average().toFloat() else s.anchorX
-                            val cy = if (count > 0) pressed.map { it.position.y }.average().toFloat() else s.anchorY
+                            var sumX = 0.0
+                            var sumY = 0.0
+                            for (change in pressed) {
+                                sumX += change.position.x
+                                sumY += change.position.y
+                            }
+                            val cx = if (count > 0) finiteOr((sumX / count).toFloat(), s.anchorX) else s.anchorX
+                            val cy = if (count > 0) finiteOr((sumY / count).toFloat(), s.anchorY) else s.anchorY
 
                             when (event.type) {
                                 PointerEventType.Press -> {
@@ -165,8 +211,8 @@ fun OmniPlanarPad(
                                     val firstPointerDown = s.lastCount == 0
                                     if (firstPointerDown) {
                                         val seeded = currentSeedProvider?.invoke()
-                                        s.accX = seeded?.first ?: currentX
-                                        s.accY = seeded?.second ?: currentY
+                                        s.accX = finiteOr(seeded?.first ?: currentX, finiteOr(currentX, 0f))
+                                        s.accY = finiteOr(seeded?.second ?: currentY, finiteOr(currentY, 0f))
                                         s.downRawX = cx
                                         s.downRawY = cy
                                         s.rawAccumDxPx = 0f
@@ -201,13 +247,14 @@ fun OmniPlanarPad(
                                         s.lastCount = count
                                         setTwoFinger(s, count >= 2, currentOnTwoFingerGearChanged)
                                     } else if (count > 0) {
-                                        val sensitivity = OmniTrackpadMath.sensitivity(currentCanvasZoom, count >= 2)
-                                        val rawDxPx = cx - s.anchorX
-                                        val rawDyPx = cy - s.anchorY
+                                        val sensitivity =
+                                            OmniTrackpadMath.sensitivity(finiteOr(currentCanvasZoom, 1f), count >= 2)
+                                        val rawDxPx = finiteOr(cx - s.anchorX, 0f)
+                                        val rawDyPx = finiteOr(cy - s.anchorY, 0f)
 
                                         // accumulated raw displacement from pointer down for magnetic lock
-                                        s.rawAccumDxPx = cx - s.downRawX
-                                        s.rawAccumDyPx = cy - s.downRawY
+                                        s.rawAccumDxPx = finiteOr(cx - s.downRawX, s.rawAccumDxPx)
+                                        s.rawAccumDyPx = finiteOr(cy - s.downRawY, s.rawAccumDyPx)
 
                                         s.anchorX = cx
                                         s.anchorY = cy
@@ -236,20 +283,21 @@ fun OmniPlanarPad(
                                         val effDx = if (s.axisLock == AxisLock.LOCKED_Y) 0f else outDx
                                         val effDy = if (s.axisLock == AxisLock.LOCKED_X) 0f else outDy
 
-                                        var scaledDx = effDx * currentDeltaScale
-                                        var scaledDy = effDy * currentDeltaScale
+                                        val safeDeltaScale = finiteOr(currentDeltaScale, 1f)
+                                        var scaledDx = finiteOr(effDx * safeDeltaScale, 0f)
+                                        var scaledDy = finiteOr(effDy * safeDeltaScale, 0f)
                                         val singleAxis = currentEffYPropertyPath.isEmpty()
                                         if (singleAxis) {
                                             scaledDy = 0f
                                         }
                                         if (currentUniformScaleLock && !singleAxis) {
-                                            val uniformDelta = (scaledDx - scaledDy) * 0.5f
+                                            val uniformDelta = finiteOr((scaledDx - scaledDy) * 0.5f, 0f)
                                             scaledDx = uniformDelta
                                             scaledDy = uniformDelta
                                         }
 
-                                        s.accX += scaledDx
-                                        if (!singleAxis) s.accY += scaledDy
+                                        s.accX = finiteOr(s.accX + scaledDx, s.accX)
+                                        if (!singleAxis) s.accY = finiteOr(s.accY + scaledDy, s.accY)
                                         if (currentUniformScaleLock && !singleAxis) s.accY = s.accX
 
                                         currentOnDelta(scaledDx, scaledDy, count >= 2)
@@ -275,19 +323,7 @@ fun OmniPlanarPad(
 
                                 PointerEventType.Release -> {
                                     if (count == 0) {
-                                        // pointer up: commit ONE undo/WAL mutation
-                                        val targetId = currentTargetId
-                                        val tmm = currentTransientMutationManager
-                                        if (targetId.isNotEmpty()) {
-                                            val committed = tmm.commit()
-                                            currentOnCommit(committed)
-                                            currentOnTransientOverridesChanged(tmm.snapshot())
-                                        }
-                                        currentOnGestureEnd()
-                                        s.lastCount = 0
-                                        setTwoFinger(s, false, currentOnTwoFingerGearChanged)
-                                        setAxisLock(s, AxisLock.NONE, currentOnAxisLockChanged)
-                                        s.lockHapticFired = false
+                                        finishGesture()
                                     } else {
                                         // a finger lifted but others remain: re-anchor, zero jump
                                         s.anchorX = cx
@@ -301,7 +337,9 @@ fun OmniPlanarPad(
                                     }
                                 }
 
-                                else -> {}
+                                else -> {
+                                    if (count == 0 && s.lastCount > 0) finishGesture()
+                                }
                             }
                         }
                     }
@@ -367,7 +405,11 @@ fun OmniPlanarPad(
             drawRoundRect(
                 color = colors.accentPrimary.copy(alpha = 0.35f),
                 topLeft = Offset(ringInset, ringInset),
-                size = Size(size.width - ringInset * 2f, size.height - ringInset * 2f),
+                size =
+                    Size(
+                        (size.width - ringInset * 2f).coerceAtLeast(0f),
+                        (size.height - ringInset * 2f).coerceAtLeast(0f),
+                    ),
                 cornerRadius = CornerRadius(StudioShapeTokens.radiusMd.toPx()),
                 style = Stroke(1.dp.toPx()),
             )
@@ -385,6 +427,12 @@ private fun setAxisLock(
         onAxisLockChanged(lock)
     }
 }
+
+/** Returns [value] when finite, otherwise [fallback]; keeps NaN/Infinity out of gesture math. */
+private fun finiteOr(
+    value: Float,
+    fallback: Float,
+): Float = if (value.isFinite()) value else fallback
 
 private fun setTwoFinger(
     s: PadState,

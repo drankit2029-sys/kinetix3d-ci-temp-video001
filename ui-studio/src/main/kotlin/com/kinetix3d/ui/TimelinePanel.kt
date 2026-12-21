@@ -72,8 +72,10 @@ import com.kinetix3d.model.TrackType
 import com.kinetix3d.model.VideoClipPayload
 import com.kinetix3d.ui.state.FilmstripLruCache
 import com.kinetix3d.ui.theme.LocalKinetixColors
+import com.kinetix3d.ui.theme.LocalLargeTouchTargets
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioThemePalette
+import com.kinetix3d.ui.theme.studioTouchTarget
 import com.kinetix3d.ui.timeline.TimelineClipCanvas
 import com.kinetix3d.ui.timeline.TimelineContextualBar
 import com.kinetix3d.ui.timeline.TimelineEmptyStateOverlay
@@ -81,6 +83,7 @@ import com.kinetix3d.ui.timeline.TimelineRulerAndPlayhead
 import com.kinetix3d.ui.timeline.TimelineTrackHeaderRail
 import com.kinetix3d.ui.timeline.TimelineTrackRailCornerCell
 import com.kinetix3d.ui.timeline.TimelineTransportBar
+import com.kinetix3d.ui.timeline.effectiveRulerBandHeight
 import kotlin.math.abs
 
 private val ClipColors =
@@ -89,8 +92,8 @@ private val ClipColors =
         Color(0xFFA87F4F), Color(0xFFA84F6F), Color(0xFF5E9EFF),
     )
 
-private const val TimelineFilmstripBuckets = 6
-private const val TrimStepUs = 500_000L
+private const val TIMELINE_FILMSTRIP_BUCKETS = 6
+private const val TRIM_STEP_US = 500_000L
 
 enum class TimelineTrackTone { VIDEO, AUDIO, FX, STAGE_3D }
 
@@ -466,14 +469,22 @@ fun TimelinePanel(
     BoxWithConstraints(modifier = modifier.background(colors.canvas)) {
         val overlayContextualBar = maxHeight < 240.dp
         val showRailCollapseToggle = formFactor == StudioFormFactor.COMPACT_PORTRAIT && maxWidth <= 360.dp
-        val effectiveRulerTouchHeight =
+        val rulerHeight = if (compactChrome) 32.dp else 36.dp
+        val baseRulerTouchHeight =
             when {
                 showRailCollapseToggle -> 44.dp
                 formFactor == StudioFormFactor.COMPACT_PORTRAIT ||
                     formFactor == StudioFormFactor.PHONE_LANDSCAPE -> 36.dp
                 else -> 48.dp
             }
-        val rulerHeight = if (compactChrome) 32.dp else 36.dp
+        val scaledRulerMin =
+            if (density.fontScale > 1.5f) {
+                effectiveRulerBandHeight(rulerHeight, density.fontScale)
+            } else {
+                baseRulerTouchHeight
+            }
+        val effectiveRulerTouchHeight =
+            maxOf(maxOf(studioTouchTarget(baseRulerTouchHeight), baseRulerTouchHeight), scaledRulerMin)
         val headerWidth =
             when {
                 formFactor == StudioFormFactor.TABLET_LANDSCAPE ||
@@ -482,7 +493,13 @@ fun TimelinePanel(
                 compactChrome -> 56.dp
                 else -> 76.dp
             }
-        val clearance = if (overlayContextualBar && selectedClipId != null) 48.dp else 0.dp
+        val clearance =
+            if (overlayContextualBar && selectedClipId != null) {
+                val fs = density.fontScale
+                if (fs > 1.5f) (48f + (fs - 1.5f) * 32f).coerceAtMost(80f).dp else 48.dp
+            } else {
+                0.dp
+            }
 
         @Composable
         fun TransportRow() {
@@ -596,13 +613,13 @@ fun TimelinePanel(
                                 val sourcePath = clipSourcePaths[id]
                                 val cache = filmstripCache
                                 if (sourcePath != null && cache != null) {
-                                    (0 until TimelineFilmstripBuckets).count { cache.get(sourcePath, it) != null }
+                                    (0 until TIMELINE_FILMSTRIP_BUCKETS).count { cache.get(sourcePath, it) != null }
                                 } else {
                                     0
                                 }
                             },
                             filmstripRevisionProvider = filmstripRevisionProvider,
-                            filmstripBucketCount = TimelineFilmstripBuckets,
+                            filmstripBucketCount = TIMELINE_FILMSTRIP_BUCKETS,
                             filmstripTileProvider = { id, bucket ->
                                 val sourcePath = clipSourcePaths[id]
                                 if (sourcePath != null) filmstripCache?.get(sourcePath, bucket) else null
@@ -669,7 +686,12 @@ fun TimelinePanel(
             val clip = selectedClip ?: return
             TimelineContextualBar(
                 modifier = modifier,
-                minTouchTarget = contextualBarMinTouchTarget,
+                minTouchTarget =
+                    if (LocalLargeTouchTargets.current) {
+                        contextualBarMinTouchTarget.coerceAtLeast(48.dp)
+                    } else {
+                        contextualBarMinTouchTarget
+                    },
                 clipStartUs = clip.startUs, clipEndUs = clip.startUs + clip.durationUs,
                 playheadUsProvider = playheadUsProvider, clipId = clip.id,
                 isSelectedTrackLocked = isSelectedTrackLocked, muted = clip.isAudioMuted,
@@ -690,7 +712,7 @@ fun TimelinePanel(
                 canCopyFx = canCopyFx, copiedFxSummary = copiedFxSummary,
                 onTrimCommit = onTrimCommit,
                 onRippleTrimClip = {
-                    onRippleTrimClip(clip.id, (clip.startUs + clip.durationUs - TrimStepUs).coerceAtLeast(0L))
+                    onRippleTrimClip(clip.id, (clip.startUs + clip.durationUs - TRIM_STEP_US).coerceAtLeast(0L))
                 },
                 onSlipClip = { delta -> onSlipClip(clip.id, delta) },
                 onSlideClip = { delta -> onSlideClip(clip.id, delta) },
