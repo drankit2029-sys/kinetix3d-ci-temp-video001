@@ -23,6 +23,8 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -121,13 +123,13 @@ class Task059UiSmokeAndroidTest {
         rule.waitForIdle()
         assertEquals(3f, node.params["mode"]?.value ?: -1f, 0f)
         rule.onNode(hasText("Mesh Surface") and hasClickAction()).assertIsSelected()
-        rule.onNodeWithContentDescription("Seed: 0").assertExists()
-        rule.onNodeWithContentDescription("Max Points: 2000").assertExists()
+        rule.onNode(hasTestTag("precision_pill") and hasContentDescription("Seed: 0")).assertExists()
+        rule.onNode(hasTestTag("precision_pill") and hasContentDescription("Max Points: 2000")).assertExists()
 
         rule.runOnIdle { narrowLargeFont = true }
         rule.waitForIdle()
         rule.onNode(hasText("Mesh Surface") and hasClickAction()).performScrollTo().assertExists()
-        rule.onNodeWithContentDescription("Seed: 0").performScrollTo().performClick()
+        rule.onNode(hasTestTag("precision_pill") and hasContentDescription("Seed: 0")).performScrollTo().performClick()
         rule.onNodeWithContentDescription("Seed value").assertExists()
         verifiedChecks += "v15_distribute_schema_inspector_controls"
     }
