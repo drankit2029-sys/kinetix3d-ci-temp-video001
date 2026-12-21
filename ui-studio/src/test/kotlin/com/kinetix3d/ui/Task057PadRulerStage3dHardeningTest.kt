@@ -602,7 +602,7 @@ class Task057PadRulerStage3dHardeningTest {
         assertEquals(0f, range.range.start, 0f)
         assertEquals(1f, range.range.endInclusive, 0f)
 
-        val setProgress = config[SemanticsActions.SetProgress].action
+        val setProgress = config[SemanticsActions.SetProgress].action ?: error("missing SetProgress")
         assertFalse(setProgress(Float.NaN))
         assertTrue(events.isEmpty())
         assertTrue(seeks.isEmpty())
