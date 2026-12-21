@@ -4,7 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -225,26 +228,28 @@ class Task048CreatorWorkflowPolishTest {
         var locked by mutableStateOf(false)
         composeRule.setContent {
             KinetixTheme {
-                Stage3DInspectorPanel(
-                    isLocked = locked,
-                    onLockedAttempt = { lockedAttempts++ },
-                    onStateCommit = { commits += it },
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Stage3DInspectorPanel(
+                        isLocked = locked,
+                        onLockedAttempt = { lockedAttempts++ },
+                        onStateCommit = { commits += it },
+                    )
+                }
             }
         }
         composeRule.onNodeWithText("CAMERA").performClick()
-        composeRule.onNodeWithTag("stage3d_lens_preset_50mm").performClick()
+        composeRule.onNodeWithTag("stage3d_lens_preset_50mm").performScrollTo().performClick()
         assertEquals(1, commits.size)
         assertEquals(27.0f, commits.last().fovDeg)
 
         composeRule.onNodeWithText("PBR LIGHT RIG").performClick()
-        composeRule.onNodeWithTag("stage3d_light_preset_rim_light").performClick()
+        composeRule.onNodeWithTag("stage3d_light_preset_rim_light").performScrollTo().performClick()
         assertEquals(2, commits.size)
         assertEquals(1.45f, commits.last().rimLight)
         assertEquals(0.85f, commits.last().keyLight)
 
         composeRule.runOnIdle { locked = true }
-        composeRule.onNodeWithTag("stage3d_lens_preset_24mm").performClick()
+        composeRule.onNodeWithTag("stage3d_lens_preset_24mm").performScrollTo().performClick()
         assertEquals(2, commits.size)
         assertEquals(1, lockedAttempts)
     }
