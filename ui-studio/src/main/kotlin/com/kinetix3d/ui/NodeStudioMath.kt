@@ -20,6 +20,12 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
+/** Finite-or-[fallback] guard shared by the geometry helpers below. */
+private fun safeFinite(
+    v: Float,
+    fallback: Float = 0f,
+): Float = if (v.isFinite()) v else fallback
+
 object NodeStudioMath {
     // ------------------------------------------------------------------
     // Touch-target contract (see StudioWindowLayout.kt)
@@ -70,7 +76,9 @@ object NodeStudioMath {
         zoomScale: Float,
     ): Vec2 {
         val z = clampZoom(zoomScale)
-        return Vec2((screenPx.x - panOffsetXPx) / z, (screenPx.y - panOffsetYPx) / z)
+        val x = (safeFinite(screenPx.x) - safeFinite(panOffsetXPx)) / z
+        val y = (safeFinite(screenPx.y) - safeFinite(panOffsetYPx)) / z
+        return if (x.isFinite() && y.isFinite()) Vec2(x, y) else Vec2.ZERO
     }
 
     /** World -> screen px. `screen = world * clampZoom(zoom) + pan`. */
@@ -81,7 +89,9 @@ object NodeStudioMath {
         zoomScale: Float,
     ): Vec2 {
         val z = clampZoom(zoomScale)
-        return Vec2(world.x * z + panOffsetXPx, world.y * z + panOffsetYPx)
+        val x = safeFinite(world.x) * z + safeFinite(panOffsetXPx)
+        val y = safeFinite(world.y) * z + safeFinite(panOffsetYPx)
+        return if (x.isFinite() && y.isFinite()) Vec2(x, y) else Vec2.ZERO
     }
 
     /**
@@ -98,7 +108,9 @@ object NodeStudioMath {
         val zOld = clampZoom(zoomScale)
         val zNew = clampZoom(newZoomScale)
         val worldPivot = screenToWorld(pivotScreenPx, panOffsetXPx, panOffsetYPx, zOld)
-        return Vec2(pivotScreenPx.x - worldPivot.x * zNew, pivotScreenPx.y - worldPivot.y * zNew)
+        val x = safeFinite(pivotScreenPx.x) - worldPivot.x * zNew
+        val y = safeFinite(pivotScreenPx.y) - worldPivot.y * zNew
+        return if (x.isFinite() && y.isFinite()) Vec2(x, y) else Vec2.ZERO
     }
 
     // ------------------------------------------------------------------
@@ -119,10 +131,9 @@ object NodeStudioMath {
         val b = 3f * mt * mt * u
         val c = 3f * mt * u * u
         val d = u * u * u
-        return Vec2(
-            a * p0.x + b * p1.x + c * p2.x + d * p3.x,
-            a * p0.y + b * p1.y + c * p2.y + d * p3.y,
-        )
+        val x = a * safeFinite(p0.x) + b * safeFinite(p1.x) + c * safeFinite(p2.x) + d * safeFinite(p3.x)
+        val y = a * safeFinite(p0.y) + b * safeFinite(p1.y) + c * safeFinite(p2.y) + d * safeFinite(p3.y)
+        return if (x.isFinite() && y.isFinite()) Vec2(x, y) else Vec2.ZERO
     }
 
     /** Minimum distance from [point] to cubic-Bezier [wire]. */
@@ -131,6 +142,7 @@ object NodeStudioMath {
         wire: WireGeometry,
         samples: Int = DEFAULT_WIRE_DISTANCE_SAMPLES,
     ): Float {
+        if (!point.x.isFinite() || !point.y.isFinite()) return Float.POSITIVE_INFINITY
         val n = max(MIN_WIRE_DISTANCE_SAMPLES, samples)
         // Dense polyline + point-to-segment minima, track best parameter...
         val points = ArrayList<Vec2>(n + 1)
@@ -173,6 +185,7 @@ object NodeStudioMath {
         wires: List<WireGeometry>,
         hitThresholdPx: Float,
     ): WireGeometry? {
+        if (!dragCenter.x.isFinite() || !dragCenter.y.isFinite()) return null
         if (!hitThresholdPx.isFinite() || hitThresholdPx < 0f) return null
         return wires
             .mapNotNull { wire ->
@@ -203,7 +216,11 @@ object NodeStudioMath {
         socketCenterPx: Vec2,
         density: Float,
         hitRadiusDp: Float = SOCKET_HIT_RADIUS_DP,
-    ): Boolean = distance(touchPx, socketCenterPx) <= socketHitRadiusPx(density, hitRadiusDp)
+    ): Boolean {
+        if (!touchPx.x.isFinite() || !touchPx.y.isFinite()) return false
+        if (!socketCenterPx.x.isFinite() || !socketCenterPx.y.isFinite()) return false
+        return distance(touchPx, socketCenterPx) <= socketHitRadiusPx(density, hitRadiusDp)
+    }
 
     // ------------------------------------------------------------------
     // Socket badges (accessible single-letter; color-coded)
@@ -260,27 +277,48 @@ object NodeStudioMath {
         minTouchPx: Float,
     ): HeaderControlRects {
         val z = clampZoom(zoom)
-        val widthPx = nodeWidthWorld * z
-        val controlDraw = controlDrawDp * densityPx * z
-        val controlTop = nodeTopLeftScreen.y + 4f * densityPx * z
-        val deleteLeft = nodeTopLeftScreen.x + widthPx - controlDraw - 4f * densityPx * z
-        val bypassLeft = deleteLeft - controlDraw - 4f * densityPx * z
-        val bypassCenterX = bypassLeft + controlDraw / 2f
-        val deleteCenterX = deleteLeft + controlDraw / 2f
-        val centerY = controlTop + controlDraw / 2f
-        val midX = (bypassCenterX + deleteCenterX) * 0.5f
-        val half = max(controlDraw, if (minTouchPx.isFinite()) minTouchPx else controlDraw) / 2f
-        return HeaderControlRects(
-            bypassLeft = bypassCenterX - half,
-            bypassTop = centerY - half,
-            bypassRight = min(bypassCenterX + half, midX),
-            bypassBottom = centerY + half,
-            deleteLeft = max(deleteCenterX - half, midX),
-            deleteTop = centerY - half,
-            deleteRight = deleteCenterX + half,
-            deleteBottom = centerY + half,
-        )
+        val safeX = safeFinite(nodeTopLeftScreen.x)
+        val safeY = safeFinite(nodeTopLeftScreen.y)
+        val safeDensity = if (densityPx.isFinite() && densityPx > 0f) densityPx else 1f
+        val safeControlDrawDp = if (controlDrawDp.isFinite() && controlDrawDp > 0f) controlDrawDp else 0f
+        val safeMinTouch = if (minTouchPx.isFinite()) minTouchPx.coerceAtLeast(0f) else 0f
+        val zero = HeaderControlRects(safeX, safeY, safeX, safeY, safeX, safeY, safeX, safeY)
+        if (!nodeWidthWorld.isFinite() || nodeWidthWorld <= 0f) return zero
+        // Double intermediates so extreme finite inputs never overflow before the final Float conversion.
+        val widthPx = nodeWidthWorld.toDouble() * z.toDouble()
+        val controlDraw = safeControlDrawDp.toDouble() * safeDensity.toDouble() * z.toDouble()
+        val controlTop = safeY.toDouble() + 4.0 * safeDensity.toDouble() * z.toDouble()
+        val deleteLeft = safeX.toDouble() + widthPx - controlDraw - 4.0 * safeDensity.toDouble() * z.toDouble()
+        val bypassLeft = deleteLeft - controlDraw - 4.0 * safeDensity.toDouble() * z.toDouble()
+        val bypassCenterX = bypassLeft + controlDraw / 2.0
+        val deleteCenterX = deleteLeft + controlDraw / 2.0
+        val centerY = controlTop + controlDraw / 2.0
+        val midX = (bypassCenterX + deleteCenterX) * 0.5
+        val half = max(controlDraw, safeMinTouch.toDouble()) / 2.0
+        val rects =
+            HeaderControlRects(
+                bypassLeft = (bypassCenterX - half).toFloat(),
+                bypassTop = (centerY - half).toFloat(),
+                bypassRight = min(bypassCenterX + half, midX).toFloat(),
+                bypassBottom = (centerY + half).toFloat(),
+                deleteLeft = max(deleteCenterX - half, midX).toFloat(),
+                deleteTop = (centerY - half).toFloat(),
+                deleteRight = (deleteCenterX + half).toFloat(),
+                deleteBottom = (centerY + half).toFloat(),
+            )
+        return if (rects.isFiniteRect()) rects else zero
     }
+
+    /** True when every header-control coordinate survived the Float conversion. */
+    private fun HeaderControlRects.isFiniteRect(): Boolean =
+        bypassLeft.isFinite() &&
+            bypassTop.isFinite() &&
+            bypassRight.isFinite() &&
+            bypassBottom.isFinite() &&
+            deleteLeft.isFinite() &&
+            deleteTop.isFinite() &&
+            deleteRight.isFinite() &&
+            deleteBottom.isFinite()
 
     // ------------------------------------------------------------------
     // Deterministic topological auto-layout
@@ -397,15 +435,20 @@ object NodeStudioMath {
         a: Vec2,
         b: Vec2,
     ): Float {
-        val dx = b.x - a.x
-        val dy = b.y - a.y
+        // Double intermediates: extreme finite endpoints must never overflow lenSq to Infinity.
+        val ax = a.x.toDouble()
+        val ay = a.y.toDouble()
+        val dx = b.x.toDouble() - ax
+        val dy = b.y.toDouble() - ay
         val lenSq = dx * dx + dy * dy
-        if (lenSq <= 1e-12f) return distance(p, a)
-        var t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq
-        t = t.coerceIn(0f, 1f)
-        val projX = a.x + t * dx
-        val projY = a.y + t * dy
-        return hypot((p.x - projX).toDouble(), (p.y - projY).toDouble()).toFloat()
+        if (!lenSq.isFinite() || lenSq <= 1e-12) return distance(p, a)
+        val px = p.x.toDouble() - ax
+        val py = p.y.toDouble() - ay
+        val t = ((px * dx + py * dy) / lenSq).coerceIn(0.0, 1.0)
+        val projX = ax + t * dx
+        val projY = ay + t * dy
+        val dist = hypot(p.x.toDouble() - projX, p.y.toDouble() - projY).toFloat()
+        return if (dist.isFinite()) dist else distance(p, a)
     }
 
     private fun upstreamAdjacency(graph: NodeGraph): Map<String, List<String>> =
@@ -547,13 +590,17 @@ data class WireGeometry(
             to: Vec2,
             horizontalOffsetPx: Float = DEFAULT_HORIZONTAL_OFFSET_PX,
         ): WireGeometry {
-            val offset = max(horizontalOffsetPx, abs(to.x - from.x) / 2f)
+            val safeFrom = Vec2(safeFinite(from.x), safeFinite(from.y))
+            val safeTo = Vec2(safeFinite(to.x), safeFinite(to.y))
+            val baseOffset = if (horizontalOffsetPx.isFinite()) horizontalOffsetPx else DEFAULT_HORIZONTAL_OFFSET_PX
+            val spanOffset = abs(safeTo.x - safeFrom.x) / 2f
+            val offset = max(baseOffset, if (spanOffset.isFinite()) spanOffset else baseOffset)
             return WireGeometry(
                 id = id,
-                p0 = from,
-                p1 = Vec2(from.x + offset, from.y),
-                p2 = Vec2(to.x - offset, to.y),
-                p3 = to,
+                p0 = safeFrom,
+                p1 = Vec2(safeFrom.x + offset, safeFrom.y),
+                p2 = Vec2(safeTo.x - offset, safeTo.y),
+                p3 = safeTo,
             )
         }
     }
@@ -596,10 +643,12 @@ data class NodeViewport(
         return copy(panOffsetXPx = pan.x, panOffsetYPx = pan.y, zoomScale = NodeStudioMath.clampZoom(newZoomScale))
     }
 
-    fun pannedBy(deltaPx: Vec2): NodeViewport =
-        copy(
-            panOffsetXPx = panOffsetXPx + deltaPx.x,
-            panOffsetYPx =
-                panOffsetYPx + deltaPx.y,
+    fun pannedBy(deltaPx: Vec2): NodeViewport {
+        val panX = panOffsetXPx + deltaPx.x
+        val panY = panOffsetYPx + deltaPx.y
+        return copy(
+            panOffsetXPx = if (deltaPx.x.isFinite() && panX.isFinite()) panX else panOffsetXPx,
+            panOffsetYPx = if (deltaPx.y.isFinite() && panY.isFinite()) panY else panOffsetYPx,
         )
+    }
 }

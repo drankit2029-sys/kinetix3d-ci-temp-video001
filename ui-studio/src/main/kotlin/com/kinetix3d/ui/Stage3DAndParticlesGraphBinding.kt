@@ -10,14 +10,17 @@
 package com.kinetix3d.ui
 
 import com.kinetix3d.model.GraphNode
+import com.kinetix3d.model.HardwareTier
 import com.kinetix3d.model.Keyframe
 import com.kinetix3d.model.KeyframeCurve
+import com.kinetix3d.model.KinetixOperatorSchema
 import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeInput
 import com.kinetix3d.model.NodeSchemaIds
 import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.ParamChannel
 import com.kinetix3d.model.ParamChannelSource
+import com.kinetix3d.model.ProceduralPointSystem
 import com.kinetix3d.model.Stage3DAndSimSchemas
 import com.kinetix3d.render.demoClipGraph
 import kotlinx.collections.immutable.PersistentMap
@@ -28,6 +31,15 @@ const val DEFAULT_STAGE3D_NODE_ID = "stage3d-main"
 
 /** Default node id for the upserted `kinetix.particles3d` node. */
 const val DEFAULT_PARTICLES3D_NODE_ID = "particles3d-main"
+
+/** Canonical node id for the v1.5 procedural point-distribution node. */
+const val DEFAULT_DISTRIBUTE_POINTS_NODE_ID = "v15-distribute-points-main"
+
+/** Canonical node id for the v1.5 `Instance on Points` node (rendered in Step 6.2). */
+const val DEFAULT_INSTANCE_ON_POINTS_NODE_ID = "v15-instance-on-points-main"
+
+/** Canonical node id for the v1.5 `Simulation Zone` node (rendered in Step 6.2). */
+const val DEFAULT_SIMULATION_ZONE_NODE_ID = "v15-simulation-zone-main"
 
 object Stage3DAndParticlesGraphBinding {
     // ---------------- kinetix.stage3d ----------------
@@ -59,11 +71,14 @@ object Stage3DAndParticlesGraphBinding {
             } else {
                 defaults.iblIntensity
             }
+        // TASK-059: finite, ordered clip planes (near >= 0.01, far >= near + 0.1).
+        val safeNear = finiteParam(params, "nearPlane", defaults.nearPlane).coerceIn(0.01f, 1_000_000f)
+        val safeFar = finiteParam(params, "farPlane", defaults.farPlane).coerceAtLeast(safeNear + 0.1f)
         return Stage3DInspectorState(
             iblIntensity = iblIntensity,
             fovDeg = finiteParam(params, "fov", defaults.fovDeg).coerceIn(1f, 179f),
-            nearPlane = finiteParam(params, "nearPlane", defaults.nearPlane),
-            farPlane = finiteParam(params, "farPlane", defaults.farPlane),
+            nearPlane = safeNear,
+            farPlane = safeFar,
             aperture = finiteParam(params, "aperture", defaults.aperture),
             keyLight = keyLight,
             fillLight = finiteParam(params, "fillLight", defaults.fillLight),
@@ -89,12 +104,15 @@ object Stage3DAndParticlesGraphBinding {
         isTier3: Boolean,
     ): Map<OverrideKey, Float> {
         val defaults = Stage3DInspectorState()
+        // TASK-059: finite, ordered clip planes (near >= 0.01, far >= near + 0.1).
+        val safeNear = sanitize(state.nearPlane, defaults.nearPlane).coerceIn(0.01f, 1_000_000f)
+        val safeFar = sanitize(state.farPlane, defaults.farPlane).coerceAtLeast(safeNear + 0.1f)
         return mapOf(
             OverrideKey(nodeId, "fov") to sanitize(state.fovDeg, defaults.fovDeg).coerceIn(1f, 179f),
             OverrideKey(nodeId, "iblIntensity") to sanitize(state.iblIntensity, defaults.iblIntensity).coerceIn(0f, 4f),
             OverrideKey(nodeId, "transparencyMode") to if (state.wboitEnabled && !isTier3) 2f else 0f,
-            OverrideKey(nodeId, "nearPlane") to sanitize(state.nearPlane, defaults.nearPlane),
-            OverrideKey(nodeId, "farPlane") to sanitize(state.farPlane, defaults.farPlane),
+            OverrideKey(nodeId, "nearPlane") to safeNear,
+            OverrideKey(nodeId, "farPlane") to safeFar,
             OverrideKey(nodeId, "aperture") to sanitize(state.aperture, defaults.aperture),
             OverrideKey(nodeId, "keyLight") to sanitize(state.keyLight, defaults.keyLight).coerceIn(0f, 4f),
             OverrideKey(nodeId, "fillLight") to sanitize(state.fillLight, defaults.fillLight).coerceIn(0f, 4f),
@@ -145,6 +163,9 @@ object Stage3DAndParticlesGraphBinding {
         val defaults = Stage3DInspectorState()
         val keyLight = sanitize(state.keyLight, defaults.keyLight).coerceIn(0f, 4f)
         val modeId = if (state.wboitEnabled && !isTier3) "wboit" else "opaque"
+        // TASK-059: finite, ordered clip planes (near >= 0.01, far >= near + 0.1).
+        val safeNear = sanitize(state.nearPlane, defaults.nearPlane).coerceIn(0.01f, 1_000_000f)
+        val safeFar = sanitize(state.farPlane, defaults.farPlane).coerceAtLeast(safeNear + 0.1f)
         val managed =
             persistentMapOf(
                 "fov" to ParamChannel.constant(sanitize(state.fovDeg, defaults.fovDeg).coerceIn(1f, 179f)),
@@ -153,8 +174,8 @@ object Stage3DAndParticlesGraphBinding {
                     ParamChannel.constant(sanitize(state.iblIntensity, defaults.iblIntensity).coerceIn(0f, 4f)),
                 "keyLight" to ParamChannel.constant(keyLight),
                 "transparencyMode" to ParamChannel.constant(if (state.wboitEnabled && !isTier3) 2f else 0f),
-                "nearPlane" to ParamChannel.constant(sanitize(state.nearPlane, defaults.nearPlane)),
-                "farPlane" to ParamChannel.constant(sanitize(state.farPlane, defaults.farPlane)),
+                "nearPlane" to ParamChannel.constant(safeNear),
+                "farPlane" to ParamChannel.constant(safeFar),
                 "aperture" to ParamChannel.constant(sanitize(state.aperture, defaults.aperture)),
                 "fillLight" to ParamChannel.constant(sanitize(state.fillLight, defaults.fillLight).coerceIn(0f, 4f)),
                 "rimLight" to ParamChannel.constant(sanitize(state.rimLight, defaults.rimLight).coerceIn(0f, 4f)),
@@ -360,6 +381,43 @@ object Stage3DAndParticlesGraphBinding {
         )
     }
 
+    // ---------------- v1.5 procedural nodes ----------------
+
+    /** TASK-059: resolves a v1.5 procedural operator from the isolated plugin registry. */
+    fun resolveV15ProceduralSchema(schemaId: String): KinetixOperatorSchema? =
+        ProceduralPointSystem.v15Registry.byId(schemaId)
+
+    /**
+     * TASK-059: inserts/updates the v1.5 distribute-points node with finite/positive
+     * guards and [ProceduralPointSystem.maxPointsForTier] clamping. Never rewires
+     * GROUP_OUTPUT's `clipSource` (IMAGE) input.
+     */
+    fun upsertDistributePointsNode(
+        graph: NodeGraph,
+        modeIndex: Int,
+        minDistance: Float,
+        maxPoints: Int,
+        seed: Int,
+        isTier3: Boolean,
+    ): NodeGraph {
+        val tier = if (isTier3) HardwareTier.TIER_3 else HardwareTier.TIER_1
+        val pointCap = ProceduralPointSystem.maxPointsForTier(tier, export = false).coerceAtLeast(1)
+        val safeMinDistance = if (minDistance.isFinite()) minDistance.coerceIn(0.01f, 100f) else 0.25f
+        val managed =
+            persistentMapOf(
+                "mode" to ParamChannel.constant(modeIndex.coerceIn(0, 3).toFloat()),
+                "minDistance" to ParamChannel.constant(safeMinDistance),
+                "maxPoints" to ParamChannel.constant(maxPoints.coerceIn(1, pointCap).toFloat()),
+                "seed" to ParamChannel.constant(seed.coerceIn(0, 999_999).toFloat()),
+            )
+        return upsertStandaloneNode(
+            graph = graph,
+            schemaId = ProceduralPointSystem.V15_DISTRIBUTE_POINTS_ID,
+            defaultNodeId = DEFAULT_DISTRIBUTE_POINTS_NODE_ID,
+            managedParams = managed,
+        )
+    }
+
     // ---------------- shared upsert ----------------
 
     private fun upsertNode(
@@ -376,16 +434,7 @@ object Stage3DAndParticlesGraphBinding {
             // any curve/expression channels for unmanaged keys survive untouched.
             // TASK-012B WS-C: a managed key that is CURVE/EXPRESSION-driven keeps
             // its curve + expression and only receives the new static value.
-            var params = existing.params
-            managedParams.forEach { (key, channel) ->
-                val existingChannel = params[key]
-                params =
-                    if (existingChannel != null && existingChannel.source() != ParamChannelSource.STATIC) {
-                        params.putting(key, existingChannel.copy(value = channel.value))
-                    } else {
-                        params.putting(key, channel)
-                    }
-            }
+            val params = mergeManagedParams(existing, managedParams)
             var inputs = existing.inputs
             managedInputs?.forEach { (key, input) ->
                 inputs = if (input != null) inputs.putting(key, input) else inputs.removing(key)
@@ -440,10 +489,50 @@ object Stage3DAndParticlesGraphBinding {
         graph: NodeGraph,
         defaultNodeId: String,
     ): String {
-        if (!graph.nodes.containsKey(defaultNodeId)) return defaultNodeId
+        val base = defaultNodeId.ifBlank { "node" }
+        if (!graph.nodes.containsKey(base)) return base
         var suffix = 2
-        while (graph.nodes.containsKey("$defaultNodeId-$suffix")) suffix++
-        return "$defaultNodeId-$suffix"
+        while (graph.nodes.containsKey("$base-$suffix")) suffix++
+        return "$base-$suffix"
+    }
+
+    /**
+     * TASK-059: inserts/updates a standalone node (no GROUP_OUTPUT rewiring),
+     * preserving curve/expression channels for managed keys exactly like
+     * [upsertNode].
+     */
+    private fun upsertStandaloneNode(
+        graph: NodeGraph,
+        schemaId: String,
+        defaultNodeId: String,
+        managedParams: kotlinx.collections.immutable.PersistentMap<String, ParamChannel>,
+    ): NodeGraph {
+        val existing = graph.nodes.values.firstOrNull { it.schemaId == schemaId }
+        if (existing != null) {
+            val updated = existing.copy(params = mergeManagedParams(existing, managedParams))
+            return graph.copy(nodes = graph.nodes.putting(existing.nodeId, updated))
+        }
+        val nodeId = freeNodeId(graph, defaultNodeId)
+        val newNode = GraphNode(nodeId = nodeId, schemaId = schemaId, params = managedParams)
+        return graph.copy(nodes = graph.nodes.putting(nodeId, newNode))
+    }
+
+    /** Merges managed channels, keeping CURVE/EXPRESSION sources and only replacing their value. */
+    private fun mergeManagedParams(
+        existing: GraphNode,
+        managedParams: kotlinx.collections.immutable.PersistentMap<String, ParamChannel>,
+    ): kotlinx.collections.immutable.PersistentMap<String, ParamChannel> {
+        var params = existing.params
+        managedParams.forEach { (key, channel) ->
+            val existingChannel = params[key]
+            params =
+                if (existingChannel != null && existingChannel.source() != ParamChannelSource.STATIC) {
+                    params.putting(key, existingChannel.copy(value = channel.value))
+                } else {
+                    params.putting(key, channel)
+                }
+        }
+        return params
     }
 
     private fun sanitize(
