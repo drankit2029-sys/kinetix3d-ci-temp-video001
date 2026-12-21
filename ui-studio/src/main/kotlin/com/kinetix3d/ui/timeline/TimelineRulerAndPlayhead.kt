@@ -370,7 +370,10 @@ internal fun TimelineRulerAndPlayhead(
                                     tickUs += drawStepUs
                                 }
                                 if (labels != null && labels.isNotEmpty()) {
-                                    val labelRects = labels.map { it.first to it.second.size.width.toFloat() }
+                                    val labelRects = ArrayList<Pair<Float, Float>>(labels.size)
+                                    for ((left, layout) in labels) {
+                                        labelRects += left to layout.size.width.toFloat()
+                                    }
                                     val visible = filterNonOverlappingTickLabels(labelRects, viewportWidth, minGapPx)
                                     clipRect(0f, 0f, size.width, bandPx) {
                                         visible.forEach { index ->
@@ -423,7 +426,8 @@ internal fun TimelineRulerAndPlayhead(
                 Canvas(modifier = Modifier.width(12.dp).height(16.dp)) {
                     val capW = size.width
                     val capH = size.height
-                    val path = Path().apply {
+                    val path =
+                        Path().apply {
                             moveTo(capW * 0.2f, 0f)
                             lineTo(capW * 0.8f, 0f)
                             lineTo(capW * 0.8f, capH * 0.62f)
@@ -443,7 +447,8 @@ private fun DrawScope.drawDiamond(
     radius: Float,
     color: Color,
 ) {
-    val path = Path().apply {
+    val path =
+        Path().apply {
             moveTo(center.x, center.y - radius)
             lineTo(center.x + radius, center.y)
             lineTo(center.x, center.y + radius)
