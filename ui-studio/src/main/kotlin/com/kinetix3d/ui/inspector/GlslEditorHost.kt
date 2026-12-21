@@ -19,6 +19,7 @@ import com.kinetix3d.model.ParamChannel
 import com.kinetix3d.model.Stage3DAndSimSchemas
 import com.kinetix3d.model.TransientOverrideMap
 import com.kinetix3d.render.glsl.BuiltinGlslRecipes
+import com.kinetix3d.render.glsl.GlslParam
 import com.kinetix3d.render.glsl.GlslSandboxValidator
 import com.kinetix3d.render.glsl.GlslValidationResult
 import com.kinetix3d.ui.GlslCompileErrorUi
@@ -40,8 +41,12 @@ internal fun glslParamChannels(
     name: String,
     values: FloatArray,
 ): Map<String, ParamChannel> {
-    fun v(i: Int): Float = values.getOrElse(i) { 0f }
+    fun v(i: Int): Float = values.getOrElse(i) { 0f }.takeIf { it.isFinite() } ?: 0f
     return when (values.size) {
+        0 -> {
+            emptyMap()
+        }
+
         1 -> {
             mapOf(name to ParamChannel.constant(v(0)))
         }
@@ -73,10 +78,51 @@ internal fun glslParamOverrides(
     name: String,
     values: FloatArray,
 ): Map<OverrideKey, Float> {
-    fun v(i: Int): Float = values.getOrElse(i) { 0f }
+    if (values.isEmpty()) return emptyMap()
+
+    fun v(i: Int): Float = values.getOrElse(i) { 0f }.takeIf { it.isFinite() } ?: 0f
     val keys = listOf(name, "$name.y", "$name.z", "$name.w")
     return keys.take(values.size.coerceIn(1, 4)).mapIndexed { i, key -> OverrideKey(nodeId, key) to v(i) }.toMap()
 }
+
+/**
+ * Clamps one validator param into a renderable [GlslParamUi]: non-finite bounds fall back to
+ * 0f/1f, inverted bounds swap deterministically, and every default component is normalized
+ * (-0.0f -> 0.0f), clamped into the sanitized range, or replaced by the minimum when non-finite.
+ */
+internal fun sanitizeGlslParam(param: GlslParam): GlslParamUi {
+    val rawMin = param.min.takeIf { it.isFinite() } ?: 0f
+    val rawMax = param.max.takeIf { it.isFinite() } ?: 1f
+    val (safeMin, safeMax) =
+        (if (rawMin <= rawMax) rawMin to rawMax else rawMax to rawMin)
+            .let { (lo, hi) ->
+                (if (lo == 0f) 0f else lo) to (if (hi == 0f) 0f else hi)
+            }
+    val safeDefault =
+        param.defaultValue.map { raw ->
+            val v = if (raw == 0f) 0f else raw
+            if (v.isFinite()) v.coerceIn(safeMin, safeMax) else safeMin
+        }
+    return GlslParamUi(param.name, param.glslType, safeDefault, safeMin, safeMax)
+}
+
+/** Maps validator output into the sheet UI model, sanitizing every exposed param. */
+internal fun glslValidationUiFor(src: String): GlslValidationUi =
+    when (val result = GlslSandboxValidator.validate(src)) {
+        is GlslValidationResult.Valid -> {
+            GlslValidationUi(
+                error = null,
+                params = result.params.map { sanitizeGlslParam(it) },
+            )
+        }
+
+        is GlslValidationResult.Invalid -> {
+            GlslValidationUi(
+                error = result.errors.firstOrNull()?.let { GlslCompileErrorUi(it.line, it.message) },
+                params = GlslSandboxValidator.extractParamAnnotations(src).map { sanitizeGlslParam(it) },
+            )
+        }
+    }
 
 /** Merges GLSL `@param` channels into [graph]'s sandbox node (upserting it when absent). */
 internal fun upsertGlslParamChannels(
@@ -101,6 +147,12 @@ internal fun upsertGlslParamChannels(
  * Hosts the live GLSL editor sheet. Apply is validation-gated and commits the
  * sandbox source through one track-lock-guarded Undo transaction; a `@param`
  * release on a valid draft auto-upserts the sandbox node + channels atomically.
+ *
+ * Touch targets: all chrome is delegated to [LiveGlslEditorSheet] and this host
+ * neither reads nor overrides `LocalLargeTouchTargets` (the existing
+ * `testTagsAsResourceId` wrapper stays intact). Propagating the opt-in target
+ * inside the sheet - including its hardcoded `GLSL_ACTION_MIN_TARGET` for
+ * Reset/Apply - is tracked for a future wave that owns LiveGlslEditorSheet.kt.
  */
 @Composable
 internal fun GlslEditorHost(
@@ -142,35 +194,7 @@ internal fun GlslEditorHost(
             compileError = nodeGraph.glslCompileErrorState.value,
             layoutMode = layoutMode,
             recipes = BuiltinGlslRecipes.ALL.map { GlslRecipeUi(it.id, it.name, it.source) },
-            validateGlsl = { src ->
-                when (val result = GlslSandboxValidator.validate(src)) {
-                    is GlslValidationResult.Valid -> {
-                        GlslValidationUi(
-                            error = null,
-                            params =
-                                result.params.map {
-                                    GlslParamUi(
-                                        it.name,
-                                        it.glslType,
-                                        it.defaultValue,
-                                        it.min,
-                                        it.max,
-                                    )
-                                },
-                        )
-                    }
-
-                    is GlslValidationResult.Invalid -> {
-                        GlslValidationUi(
-                            error = result.errors.firstOrNull()?.let { GlslCompileErrorUi(it.line, it.message) },
-                            params =
-                                GlslSandboxValidator.extractParamAnnotations(src).map {
-                                    GlslParamUi(it.name, it.glslType, it.defaultValue, it.min, it.max)
-                                },
-                        )
-                    }
-                }
-            },
+            validateGlsl = ::glslValidationUiFor,
             onParamPreview = { name, values ->
                 val glslNodeId =
                     effectiveNodeGraph.nodes.values
@@ -184,6 +208,14 @@ internal fun GlslEditorHost(
                 }
             },
             onParamCommit = { name, values ->
+                if (values.isEmpty()) {
+                    // No components: clear any stale preview instead of emitting a 4-component
+                    // constant map (mirrors handleOmniTrackpadCommit's transient cleanup) and
+                    // never create a no-op Undo entry.
+                    nodeGraph.transientMutationManager.clearAll()
+                    holder.renderViewState.value?.setTransientOverrides(TransientOverrideMap.EMPTY)
+                    return@LiveGlslEditorSheet
+                }
                 if (isLocked) {
                     lockedAttempt()
                 } else if (!nodeGraph.isGlslValid(nodeGraph.glslDraftState.value)) {

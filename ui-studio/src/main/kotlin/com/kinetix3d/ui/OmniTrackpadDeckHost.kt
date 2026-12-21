@@ -14,6 +14,7 @@ import com.kinetix3d.model.NodeGraph
 import com.kinetix3d.model.NodeInput
 import com.kinetix3d.model.OverrideKey
 import com.kinetix3d.model.ParamChannel
+import com.kinetix3d.model.PolygonShape
 import com.kinetix3d.model.Stage3DAndSimSchemas
 import com.kinetix3d.model.TransformBlock
 import com.kinetix3d.model.TransientOverrideMap
@@ -67,25 +68,28 @@ internal fun handleOmniTrackpadCommit(
         } else {
             emptyList()
         }
-    var remaining: Map<OverrideKey, Float> = committed.asMap()
+    var remaining: Map<OverrideKey, Float> = committed.asMap().filterValues { it.isFinite() }
     var updatedGraph = graph
     if (stageNode != null && cameraEntries.isNotEmpty() && commitClipId.isNotEmpty()) {
         var params = stageNode.params
         for (e in cameraEntries) {
+            if (!e.value.isFinite()) continue
             val v = if (e.key.propertyPath == "fov") e.value.coerceIn(15f, 120f) else e.value
             params = params.putting(e.key.propertyPath, ParamChannel.constant(v))
         }
-        updatedGraph = graph.copy(nodes = graph.nodes.putting(stageNode.nodeId, stageNode.copy(params = params)))
+        if (params != stageNode.params) {
+            updatedGraph = graph.copy(nodes = graph.nodes.putting(stageNode.nodeId, stageNode.copy(params = params)))
+        }
         val cameraKeySet = cameraEntries.map { it.key }.toSet()
-        remaining = remaining.filterKeys { it !in cameraKeySet }
+        remaining = remaining.filterKeys { it !in cameraKeySet }.filterValues { it.isFinite() }
     }
-    if (commitClipId.isNotEmpty()) {
+    if (commitClipId.isNotEmpty() && (remaining.isNotEmpty() || updatedGraph != graph)) {
         // One gesture = exactly one atomic Undo/Persist entry (graph + transform).
         val committedAtomically =
             holder.timeline.commitClipNodeGraphAndTransform(
                 clipId = commitClipId,
                 graph = updatedGraph,
-                overrides = TransientOverrideMap.of(remaining),
+                overrides = TransientOverrideMap.of(remaining.filterValues { it.isFinite() }),
                 clipLocalTimeUs = clipLocalTimeUsFor(holder, commitClipId),
                 label = "stage3d camera saved",
             )
@@ -95,6 +99,35 @@ internal fun handleOmniTrackpadCommit(
     }
     holder.nodeGraph.transientMutationManager.clearAll()
     holder.renderViewState.value?.setTransientOverrides(TransientOverrideMap.EMPTY)
+}
+
+/** Clamps a clip-local playhead into `[0, durationUs]`; negative/zero durations collapse to 0. */
+internal fun clampClipPlayheadUs(
+    playheadUs: Long,
+    durationUs: Long,
+): Long = playheadUs.coerceIn(0L, durationUs.coerceAtLeast(0L))
+
+/**
+ * Applies one cumulative pen nudge to [polygon]'s vertex [vertexIndex] with finite guards on
+ * the delta, the captured vertex and the feather; returns null when the index is out of range.
+ */
+internal fun nudgePenVertexShape(
+    polygon: PolygonShape,
+    vertexIndex: Int,
+    dx: Float,
+    dy: Float,
+    feather: Float,
+): PolygonShape? {
+    val v = polygon.vertices.getOrNull(vertexIndex) ?: return null
+    val safeDx = if (dx.isFinite()) dx else 0f
+    val safeDy = if (dy.isFinite()) dy else 0f
+    val safeX = if (v.x.isFinite()) v.x else 0f
+    val safeY = if (v.y.isFinite()) v.y else 0f
+    val safeFeather =
+        (if (feather.isFinite()) feather else polygon.feather.takeIf { it.isFinite() } ?: 0f).coerceIn(0f, 0.12f)
+    val verts = polygon.vertices.toMutableList()
+    verts[vertexIndex] = v.copy(x = (safeX + safeDx).coerceIn(0f, 1f), y = (safeY + safeDy).coerceIn(0f, 1f))
+    return polygon.copy(vertices = verts, feather = safeFeather)
 }
 
 @Composable
@@ -127,7 +160,8 @@ internal fun OmniTrackpadDeckHost(
                     val mediaH = if (rotated) asset.width else asset.height
                     val compAspect = comp.settings.width.toFloat() / comp.settings.height.toFloat()
                     val mediaAspect = mediaW.toFloat() / mediaH.toFloat()
-                    maxOf(compAspect / mediaAspect, mediaAspect / compAspect).coerceIn(1f, 4f)
+                    val rawFill = maxOf(compAspect / mediaAspect, mediaAspect / compAspect)
+                    if (rawFill.isFinite()) rawFill.coerceIn(1f, 4f) else 1f
                 } else {
                     1f
                 }
@@ -142,12 +176,10 @@ internal fun OmniTrackpadDeckHost(
                 holder.timeline.demoState
                     .activeComposition()
                     .clips[clipId]
-            if (c !=
-                null
-            ) {
-                (holder.playheadUsState.longValue - c.timelineInUs).coerceIn(0L, c.durationUs)
+            if (c != null) {
+                clampClipPlayheadUs(holder.playheadUsState.longValue - c.timelineInUs, c.durationUs)
             } else {
-                holder.playheadUsState.longValue
+                holder.playheadUsState.longValue.coerceAtLeast(0L)
             }
         },
         stage3DNodeId = camera.nodeId,
@@ -158,20 +190,23 @@ internal fun OmniTrackpadDeckHost(
         onToggleUniformScaleLock = { holder.uniformScaleLockState.value = !holder.uniformScaleLockState.value },
         onModeChanged = { holder.activeTrackpadModeState.value = it },
         hasActivePolygon = hasPolygon,
-        initialPenFeather = polygonShape?.feather ?: 0f,
+        initialPenFeather = (polygonShape?.feather?.takeIf { it.isFinite() } ?: 0f).coerceIn(0f, 0.12f),
         fillScale = fillScale,
         onPenVertexNudge = { dx, dy, feather, commit ->
-            if (clipId.isNotEmpty() && polygonShape != null) {
+            // Re-read the latest polygon state so rapid back-to-back nudges before
+            // recomposition never overwrite against a stale closure-captured shape.
+            val livePolygons =
+                holder.timeline.demoState
+                    .activeComposition()
+                    .polygons
+            val livePolygon = polygonShape?.let { livePolygons[it.polygonId] ?: it }
+            if (clipId.isNotEmpty() && livePolygon != null) {
                 if (holder.timeline.isClipOnLockedTrack(clipId)) {
                     if (commit) holder.postStatusBanner("Unlock track to edit")
                 } else {
                     val idx = holder.selectedPenVertexIndexState.value ?: 0
-                    val verts = polygonShape.vertices.toMutableList()
-                    if (idx in verts.indices) {
-                        val v = verts[idx]
-                        // dx/dy are cumulative from gesture start, so the preview never snaps back.
-                        verts[idx] = v.copy(x = (v.x + dx).coerceIn(0f, 1f), y = (v.y + dy).coerceIn(0f, 1f))
-                        val updated = polygonShape.copy(vertices = verts, feather = feather.coerceIn(0f, 0.12f))
+                    val updated = nudgePenVertexShape(livePolygon, idx, dx, dy, feather)
+                    if (updated != null) {
                         if (commit) {
                             holder.timeline.commitPolygonContour(clipId, updated)
                             val committedPolygons =
@@ -180,7 +215,7 @@ internal fun OmniTrackpadDeckHost(
                                     .polygons
                             holder.renderViewState.value?.setPolygons(committedPolygons)
                         } else {
-                            val previewPolygons = comp.polygons.putting(updated.polygonId, updated)
+                            val previewPolygons = livePolygons.putting(updated.polygonId, updated)
                             holder.renderViewState.value?.setPolygons(previewPolygons)
                         }
                     }
@@ -210,7 +245,7 @@ internal fun OmniTrackpadDeckHost(
                     .clips[clipId]
             holder.playheadUsState.longValue =
                 if (c != null) {
-                    c.timelineInUs + localUs.coerceIn(0L, c.durationUs)
+                    c.timelineInUs + clampClipPlayheadUs(localUs, c.durationUs)
                 } else {
                     localUs.coerceAtLeast(0L)
                 }
