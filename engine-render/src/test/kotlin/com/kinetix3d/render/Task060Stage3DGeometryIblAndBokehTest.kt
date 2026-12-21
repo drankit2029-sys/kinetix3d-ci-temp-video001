@@ -211,9 +211,9 @@ class Task060Stage3DGeometryIblAndBokehTest {
 
     @Test
     fun `auto IBL uniform gray yields constant L0 and near zero higher bands`() {
-        val bytes = grayImage(8, 4, 128)
-        val result = AutoIblShSampler.sampleFromRgba8888(bytes, 8, 4, maxStride = 1)
-        assertEquals(32, result.validPixelCount)
+        val bytes = grayImage(8, 32, 128)
+        val result = AutoIblShSampler.sampleFromRgba8888(bytes, 8, 32, maxStride = 1)
+        assertEquals(256, result.validPixelCount)
         assertEquals(result.shIrradiance[0], result.shIrradiance[1], 1e-5f)
         assertEquals(result.shIrradiance[1], result.shIrradiance[2], 1e-5f)
         val linear = (128f / 255f) * (128f / 255f)

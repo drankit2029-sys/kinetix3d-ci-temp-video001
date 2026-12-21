@@ -69,10 +69,10 @@ class FrustumPlanes3D(
             out: FloatArray,
             offset: Int,
         ): Boolean {
-            val nx = vp[row] + sign * vp[3]
-            val ny = vp[4 + row] + sign * vp[7]
-            val nz = vp[8 + row] + sign * vp[11]
-            val d = vp[12 + row] + sign * vp[15]
+            val nx = vp[3] + sign * vp[row]
+            val ny = vp[7] + sign * vp[4 + row]
+            val nz = vp[11] + sign * vp[8 + row]
+            val d = vp[15] + sign * vp[12 + row]
             val length = sqrt(nx * nx + ny * ny + nz * nz)
             if (!length.isFinite() || length < MIN_NORMAL_LENGTH) return false
             out[offset] = nx / length
