@@ -273,8 +273,6 @@ fun BoxScope.Stage3DViewportOverlay(
     }
 }
 
-private fun isFiniteOffset(o: Offset): Boolean = o.x.isFinite() && o.y.isFinite()
-
 private fun isFiniteCamera(c: Stage3DCamera): Boolean =
     c.yawDeg.isFinite() && c.pitchDeg.isFinite() && c.dolly.isFinite() && c.fovDeg.isFinite() &&
         isFiniteOffset(c.panOffset)

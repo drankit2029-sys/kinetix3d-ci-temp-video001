@@ -46,7 +46,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.isSp
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.model.TimelineMarker
 import com.kinetix3d.ui.BeatSnapMath
@@ -69,7 +69,7 @@ internal fun scaledRulerTickStyle(
     base: TextStyle,
     fontScale: Float,
 ): TextStyle {
-    val baseSp = if (base.fontSize.isSp) base.fontSize.value else 8f
+    val baseSp = if (base.fontSize.type == TextUnitType.Sp) base.fontSize.value else 8f
     if (!fontScale.isFinite() || fontScale <= 2.0f) return base
     return base.copy(fontSize = (baseSp * (2.0f / fontScale)).sp)
 }
