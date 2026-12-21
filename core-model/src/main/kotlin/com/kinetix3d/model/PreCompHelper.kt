@@ -196,14 +196,30 @@ object PreCompHelper {
         val pc = state.activeComposition()
         if (subCompId.isBlank()) return failure(state, PreCompCode.MISSING_TARGET_COMP, "Blank subCompId")
         if (preCompClipId.isBlank()) return failure(state, PreCompCode.MISSING_CLIP, "Blank preCompClipId")
-        if (subCompId in state.compositions) return failure(state, PreCompCode.DUPLICATE_SUBCOMP_ID, "Exists", subCompId)
+        if (subCompId in
+            state.compositions
+        ) {
+            return failure(state, PreCompCode.DUPLICATE_SUBCOMP_ID, "Exists", subCompId)
+        }
         if (clipIds.isEmpty()) return failure(state, PreCompCode.EMPTY_SELECTION, "Empty selection")
         val selected = clipIds.mapNotNull { pc.clips[it] }
-        if (selected.size != clipIds.size) return failure(state, PreCompCode.MISSING_CLIP, "Missing clips", pc.compositionId)
-        if (preCompClipId in pc.clips.keys - clipIds) return failure(state, PreCompCode.DUPLICATE_SUBCOMP_ID, "Id collision")
+        if (selected.size !=
+            clipIds.size
+        ) {
+            return failure(state, PreCompCode.MISSING_CLIP, "Missing clips", pc.compositionId)
+        }
+        if (preCompClipId in
+            pc.clips.keys - clipIds
+        ) {
+            return failure(state, PreCompCode.DUPLICATE_SUBCOMP_ID, "Id collision")
+        }
         val trackIds = pc.tracks.map { it.trackId }.toSet()
         val badTrack = selected.firstOrNull { it.trackId !in trackIds }
-        if (badTrack != null) return failure(state, PreCompCode.MISSING_TRACK, "Track missing", clipId = badTrack.clipId)
+        if (badTrack !=
+            null
+        ) {
+            return failure(state, PreCompCode.MISSING_TRACK, "Track missing", clipId = badTrack.clipId)
+        }
         val minInUs = selected.minOf { it.timelineInUs }
         val maxOutUs = selected.maxOf { it.timelineOutUs }
         val spanUs = maxOutUs - minInUs
@@ -285,14 +301,22 @@ object PreCompHelper {
     ): PreCompMutationResult {
         val pc = state.activeComposition()
         val preCompClip =
-            pc.clips[preCompClipId] ?: return failure(state, PreCompCode.MISSING_CLIP, "Missing", clipId = preCompClipId)
+            pc.clips[preCompClipId]
+                ?: return failure(state, PreCompCode.MISSING_CLIP, "Missing", clipId = preCompClipId)
         val payload =
-            preCompClip.payload as? PreCompClipPayload ?: return failure(state, PreCompCode.NOT_A_PRECOMP_CLIP, "Not pre-comp")
+            preCompClip.payload as? PreCompClipPayload
+                ?: return failure(state, PreCompCode.NOT_A_PRECOMP_CLIP, "Not pre-comp")
         val remap = preCompClip.timeRemap
         if (preCompClip.reversed || preCompClip.sourceOutUs <= preCompClip.sourceInUs ||
             remap !is TimeRemapSpec.ConstantRate || remap.rate != 1f
         ) {
-            return failure(state, PreCompCode.UNSUPPORTED_REMAP_UNPACK, "Unsupported remap", pc.compositionId, preCompClipId)
+            return failure(
+                state,
+                PreCompCode.UNSUPPORTED_REMAP_UNPACK,
+                "Unsupported remap",
+                pc.compositionId,
+                preCompClipId,
+            )
         }
         val targetCompId = payload.targetCompId
         val target =
@@ -332,7 +356,12 @@ object PreCompHelper {
             val tailTrim = (shiftedEnd - clampedOut).coerceAtLeast(0L)
             val clampedSpan = (clampedOut - clampedIn).coerceAtLeast(0L)
             if (child.timeRemap is TimeRemapSpec.VelocityBezierCurve && (headTrim > 0L || tailTrim > 0L)) {
-                return failure(state, PreCompCode.UNSUPPORTED_CHILD_SPEED_RAMP_TRIM, "Partial trim", clipId = child.clipId)
+                return failure(
+                    state,
+                    PreCompCode.UNSUPPORTED_CHILD_SPEED_RAMP_TRIM,
+                    "Partial trim",
+                    clipId = child.clipId,
+                )
             }
             val trimmed =
                 if (child.timeRemap is TimeRemapSpec.ConstantRate) {
@@ -423,7 +452,13 @@ object PreCompHelper {
                 ?: return failure(state, PreCompCode.MISSING_CLIP, "Clip missing", comp.compositionId, preCompClipId)
         val payload =
             clip.payload as? PreCompClipPayload
-                ?: return failure(state, PreCompCode.NOT_A_PRECOMP_CLIP, "Not a pre-comp", comp.compositionId, preCompClipId)
+                ?: return failure(
+                    state,
+                    PreCompCode.NOT_A_PRECOMP_CLIP,
+                    "Not a pre-comp",
+                    comp.compositionId,
+                    preCompClipId,
+                )
         val updated = clip.copy(payload = payload.copy(collapseTransformations = !payload.collapseTransformations))
         val updatedComp = comp.copy(clips = comp.clips.putting(preCompClipId, updated))
         return PreCompMutationResult(
