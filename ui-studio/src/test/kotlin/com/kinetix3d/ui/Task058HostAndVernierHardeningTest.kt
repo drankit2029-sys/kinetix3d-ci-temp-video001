@@ -54,7 +54,6 @@ import com.kinetix3d.model.TransformBlock
 import com.kinetix3d.model.TransientOverrideMap
 import com.kinetix3d.model.Vec3
 import com.kinetix3d.platform.api.HapticsAndInputApiManager
-import com.kinetix3d.model.ParamChannel
 import com.kinetix3d.render.glsl.GlslParam
 import com.kinetix3d.render.glsl.GlslParamType
 import com.kinetix3d.ui.inspector.GlslEditorHost
