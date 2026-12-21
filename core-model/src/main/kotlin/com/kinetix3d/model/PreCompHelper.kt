@@ -8,7 +8,7 @@ package com.kinetix3d.model
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.collections.immutable.toPersistentMap
 
-private typealias PreCompCode = PreCompDiagnosticCode
+private typealias Diag = PreCompDiagnosticCode
 
 enum class PreCompDiagnosticCode {
     EMPTY_SELECTION,
@@ -176,9 +176,9 @@ object PreCompHelper {
             val lower = message.lowercase()
             val code =
                 when {
-                    "cycle" in lower -> PreCompCode.CYCLE_DETECTED
-                    "track" in lower -> PreCompCode.MISSING_TRACK
-                    else -> PreCompCode.MISSING_CLIP
+                    "cycle" in lower -> Diag.CYCLE_DETECTED
+                    "track" in lower -> Diag.MISSING_TRACK
+                    else -> Diag.MISSING_CLIP
                 }
             PreCompDiagnostic(code, message, compId)
         }
@@ -194,36 +194,20 @@ object PreCompHelper {
         maxDepth: Int = DEFAULT_MAX_DEPTH,
     ): PreCompMutationResult {
         val pc = state.activeComposition()
-        if (subCompId.isBlank()) return failure(state, PreCompCode.MISSING_TARGET_COMP, "Blank subCompId")
-        if (preCompClipId.isBlank()) return failure(state, PreCompCode.MISSING_CLIP, "Blank preCompClipId")
-        if (subCompId in
-            state.compositions
-        ) {
-            return failure(state, PreCompCode.DUPLICATE_SUBCOMP_ID, "Exists", subCompId)
-        }
-        if (clipIds.isEmpty()) return failure(state, PreCompCode.EMPTY_SELECTION, "Empty selection")
+        if (subCompId.isBlank()) return failure(state, Diag.MISSING_TARGET_COMP, "Blank subCompId")
+        if (preCompClipId.isBlank()) return failure(state, Diag.MISSING_CLIP, "Blank preCompClipId")
+        if (subCompId in state.compositions) return failure(state, Diag.DUPLICATE_SUBCOMP_ID, "Exists", subCompId)
+        if (clipIds.isEmpty()) return failure(state, Diag.EMPTY_SELECTION, "Empty selection")
         val selected = clipIds.mapNotNull { pc.clips[it] }
-        if (selected.size !=
-            clipIds.size
-        ) {
-            return failure(state, PreCompCode.MISSING_CLIP, "Missing clips", pc.compositionId)
-        }
-        if (preCompClipId in
-            pc.clips.keys - clipIds
-        ) {
-            return failure(state, PreCompCode.DUPLICATE_SUBCOMP_ID, "Id collision")
-        }
+        if (selected.size != clipIds.size) return failure(state, Diag.MISSING_CLIP, "Missing clips", pc.compositionId)
+        if (preCompClipId in pc.clips.keys - clipIds) return failure(state, Diag.DUPLICATE_SUBCOMP_ID, "Id collision")
         val trackIds = pc.tracks.map { it.trackId }.toSet()
         val badTrack = selected.firstOrNull { it.trackId !in trackIds }
-        if (badTrack !=
-            null
-        ) {
-            return failure(state, PreCompCode.MISSING_TRACK, "Track missing", clipId = badTrack.clipId)
-        }
+        if (badTrack != null) return failure(state, Diag.MISSING_TRACK, "Track missing", clipId = badTrack.clipId)
         val minInUs = selected.minOf { it.timelineInUs }
         val maxOutUs = selected.maxOf { it.timelineOutUs }
         val spanUs = maxOutUs - minInUs
-        if (spanUs <= 0L) return failure(state, PreCompCode.EMPTY_SELECTION, "Empty span")
+        if (spanUs <= 0L) return failure(state, Diag.EMPTY_SELECTION, "Empty span")
 
         val selectedTracks = selected.map { it.trackId }.toSet()
         val keptTracks = pc.tracks.filter { it.trackId in selectedTracks }
@@ -301,26 +285,18 @@ object PreCompHelper {
     ): PreCompMutationResult {
         val pc = state.activeComposition()
         val preCompClip =
-            pc.clips[preCompClipId]
-                ?: return failure(state, PreCompCode.MISSING_CLIP, "Missing", clipId = preCompClipId)
+            pc.clips[preCompClipId] ?: return failure(state, Diag.MISSING_CLIP, "Missing", clipId = preCompClipId)
         val payload =
-            preCompClip.payload as? PreCompClipPayload
-                ?: return failure(state, PreCompCode.NOT_A_PRECOMP_CLIP, "Not pre-comp")
+            preCompClip.payload as? PreCompClipPayload ?: return failure(state, Diag.NOT_A_PRECOMP_CLIP, "Not pre-comp")
         val remap = preCompClip.timeRemap
         if (preCompClip.reversed || preCompClip.sourceOutUs <= preCompClip.sourceInUs ||
             remap !is TimeRemapSpec.ConstantRate || remap.rate != 1f
         ) {
-            return failure(
-                state,
-                PreCompCode.UNSUPPORTED_REMAP_UNPACK,
-                "Unsupported remap",
-                pc.compositionId,
-                preCompClipId,
-            )
+            return failure(state, Diag.UNSUPPORTED_REMAP_UNPACK, "Unsupported remap", pc.compositionId, preCompClipId)
         }
         val targetCompId = payload.targetCompId
         val target =
-            state.compositions[targetCompId] ?: return failure(state, PreCompCode.MISSING_TARGET_COMP, "Target missing")
+            state.compositions[targetCompId] ?: return failure(state, Diag.MISSING_TARGET_COMP, "Target missing")
         val offsetUs = preCompClip.timelineInUs - preCompClip.sourceInUs
         val (windowStart, windowEnd) = preCompClip.timelineInUs to preCompClip.timelineOutUs
 
@@ -356,12 +332,7 @@ object PreCompHelper {
             val tailTrim = (shiftedEnd - clampedOut).coerceAtLeast(0L)
             val clampedSpan = (clampedOut - clampedIn).coerceAtLeast(0L)
             if (child.timeRemap is TimeRemapSpec.VelocityBezierCurve && (headTrim > 0L || tailTrim > 0L)) {
-                return failure(
-                    state,
-                    PreCompCode.UNSUPPORTED_CHILD_SPEED_RAMP_TRIM,
-                    "Partial trim",
-                    clipId = child.clipId,
-                )
+                return failure(state, Diag.UNSUPPORTED_CHILD_SPEED_RAMP_TRIM, "Partial trim", clipId = child.clipId)
             }
             val trimmed =
                 if (child.timeRemap is TimeRemapSpec.ConstantRate) {
@@ -377,7 +348,7 @@ object PreCompHelper {
         }
         val badTrack = survivors.firstOrNull { it.trackId !in trackIdMap }
         if (badTrack != null) {
-            return failure(state, PreCompCode.MISSING_TRACK, "Unknown child track", targetCompId, badTrack.clipId)
+            return failure(state, Diag.MISSING_TRACK, "Unknown child track", targetCompId, badTrack.clipId)
         }
 
         val survivingTransitions =
@@ -449,16 +420,10 @@ object PreCompHelper {
         val comp = state.activeComposition()
         val clip =
             comp.clips[preCompClipId]
-                ?: return failure(state, PreCompCode.MISSING_CLIP, "Clip missing", comp.compositionId, preCompClipId)
+                ?: return failure(state, Diag.MISSING_CLIP, "Clip missing", comp.compositionId, preCompClipId)
         val payload =
             clip.payload as? PreCompClipPayload
-                ?: return failure(
-                    state,
-                    PreCompCode.NOT_A_PRECOMP_CLIP,
-                    "Not a pre-comp",
-                    comp.compositionId,
-                    preCompClipId,
-                )
+                ?: return failure(state, Diag.NOT_A_PRECOMP_CLIP, "Not a pre-comp", comp.compositionId, preCompClipId)
         val updated = clip.copy(payload = payload.copy(collapseTransformations = !payload.collapseTransformations))
         val updatedComp = comp.copy(clips = comp.clips.putting(preCompClipId, updated))
         return PreCompMutationResult(
@@ -474,7 +439,7 @@ object PreCompHelper {
         if (compId in state.compositions) {
             PreCompMutationResult(state.copy(activeCompId = compId))
         } else {
-            failure(state, PreCompCode.MISSING_TARGET_COMP, "Composition missing", compId)
+            failure(state, Diag.MISSING_TARGET_COMP, "Composition missing", compId)
         }
 
     /** Direct child pre-comp edges of [compId], sorted deterministically. */
@@ -513,7 +478,7 @@ object PreCompHelper {
                 when (colors[childId] ?: UNVISITED) {
                     VISITING -> {
                         diagnostics +=
-                            PreCompDiagnostic(PreCompCode.CYCLE_DETECTED, "Cycle -> $childId", compId, clipId)
+                            PreCompDiagnostic(Diag.CYCLE_DETECTED, "Cycle -> $childId", compId, clipId)
                     }
 
                     VISITED -> {
@@ -522,7 +487,7 @@ object PreCompHelper {
                         if (totalDepth > maxObservedDepth) maxObservedDepth = totalDepth
                         if (totalDepth > safeMaxDepth) {
                             diagnostics +=
-                                PreCompDiagnostic(PreCompCode.MAX_DEPTH_EXCEEDED, "Depth $totalDepth", compId, clipId)
+                                PreCompDiagnostic(Diag.MAX_DEPTH_EXCEEDED, "Depth $totalDepth", compId, clipId)
                         }
                         if (1 + childDepth > deepestChild) deepestChild = 1 + childDepth
                     }
@@ -530,13 +495,13 @@ object PreCompHelper {
                     else -> {
                         if (childId !in state.compositions) {
                             diagnostics +=
-                                PreCompDiagnostic(PreCompCode.MISSING_TARGET_COMP, "Target missing", compId, clipId)
+                                PreCompDiagnostic(Diag.MISSING_TARGET_COMP, "Target missing", compId, clipId)
                             continue
                         }
                         if (depth + 1 > safeMaxDepth) {
                             if (depth + 1 > maxObservedDepth) maxObservedDepth = depth + 1
                             diagnostics +=
-                                PreCompDiagnostic(PreCompCode.MAX_DEPTH_EXCEEDED, "Depth ${depth + 1}", compId, clipId)
+                                PreCompDiagnostic(Diag.MAX_DEPTH_EXCEEDED, "Depth ${depth + 1}", compId, clipId)
                         }
                         dfs(childId, depth + 1)
                         val childDepth = subtreeDepth[childId] ?: 0
