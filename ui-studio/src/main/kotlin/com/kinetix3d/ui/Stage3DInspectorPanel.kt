@@ -8,8 +8,11 @@
 package com.kinetix3d.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -27,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -34,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -45,7 +53,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinetix3d.ui.theme.LocalKinetixColors
@@ -56,7 +63,11 @@ import com.kinetix3d.ui.theme.StudioDensityTokens
 import com.kinetix3d.ui.theme.StudioIcons
 import com.kinetix3d.ui.theme.StudioShapeTokens
 import com.kinetix3d.ui.theme.studioSurfaceClickable
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+
+const val IBL_PROBE_SCALAR = "SCALAR"
+const val IBL_PROBE_SH_L2 = "SH_L2_CUBEMAP"
 
 /** Hoisted inspector values for the 3D stage. */
 data class Stage3DInspectorState(
@@ -71,6 +82,10 @@ data class Stage3DInspectorState(
     val wboitEnabled: Boolean = true,
     /** Manual studio IBL multiplier (0..4); stays active when autoIbl is off. */
     val iblIntensity: Float = 1.0f,
+    /** Auto-IBL probe mode: [IBL_PROBE_SCALAR] or [IBL_PROBE_SH_L2]. */
+    val iblProbeMode: String = IBL_PROBE_SCALAR,
+    /** Scene camera focus distance in meters (0.2..100). */
+    val focusDistance: Float = 5.0f,
 )
 
 /**
@@ -92,7 +107,7 @@ fun Stage3DInspectorPanel(
     onStateChange: (Stage3DInspectorState) -> Unit = {},
     onStateCommit: (Stage3DInspectorState) -> Unit = {},
     onImportGlb: () -> Unit = {},
-    onResetCamera: () -> Unit = {},
+    onResetCamera: (() -> Unit)? = null,
     onRemoveGlb: (() -> Unit)? = null,
     glbError: String? = null,
     loadedModelName: String? = null,
@@ -120,6 +135,16 @@ fun Stage3DInspectorPanel(
     latestState[0] = state
     val currentOnStateCommit by rememberUpdatedState(onStateCommit)
     val currentOnLockedAttempt by rememberUpdatedState(onLockedAttempt)
+    val lockedAttempt: () -> Unit = { currentOnLockedAttempt?.invoke() }
+    var resetFeedback by remember { mutableStateOf(false) }
+    var resetNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(resetFeedback, resetNonce, isLocked) {
+        if (isLocked) resetFeedback = false
+        if (resetFeedback) {
+            delay(2_000L)
+            resetFeedback = false
+        }
+    }
 
     fun update(next: Stage3DInspectorState) {
         if (isLocked) {
@@ -134,8 +159,9 @@ fun Stage3DInspectorPanel(
 
     fun applyPreset(next: Stage3DInspectorState) {
         if (isLocked) return currentOnLockedAttempt?.invoke() ?: Unit
-        update(next)
-        currentOnStateCommit(next)
+        val safeNext = next.sanitized()
+        update(safeNext)
+        currentOnStateCommit(safeNext)
     }
     val onSliderFinished: () -> Unit = {
         if (isLocked) currentOnLockedAttempt?.invoke() else currentOnStateCommit(latestState[0])
@@ -154,6 +180,11 @@ fun Stage3DInspectorPanel(
     }
     val effectiveWboit = state.wboitEnabled && !isTier3
     val colors = LocalKinetixColors.current
+    val plateModifier =
+        Modifier
+            .fillMaxWidth()
+            .background(colors.surfaceElevated, RoundedCornerShape(StudioShapeTokens.radiusMd))
+            .padding(horizontal = 2.dp, vertical = 4.dp)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -339,19 +370,22 @@ fun Stage3DInspectorPanel(
                             if (isLocked) {
                                 currentOnLockedAttempt?.invoke()
                             } else {
-                                // Reset ONLY camera fields; persistence is delegated
-                                // strictly to onResetCamera() so PBR lights / IBL / WBOIT
-                                // are preserved and exactly one Undo entry is recorded.
+                                // Reset ONLY camera fields; a host onResetCamera keeps a
+                                // single Undo entry, otherwise persist via onStateCommit.
                                 val reset =
-                                    latestState[0].copy(
-                                        fovDeg = 45f,
-                                        nearPlane = 0.1f,
-                                        farPlane = 100f,
-                                        aperture = 2.8f,
-                                    )
+                                    latestState[0]
+                                        .copy(
+                                            fovDeg = 45f,
+                                            nearPlane = 0.1f,
+                                            farPlane = 100f,
+                                            aperture = 2.8f,
+                                            focusDistance = 5f,
+                                        ).sanitized()
                                 state = reset
                                 latestState[0] = reset
-                                onResetCamera()
+                                if (onResetCamera != null) onResetCamera() else currentOnStateCommit(reset)
+                                resetFeedback = true
+                                resetNonce++
                             }
                         }.padding(horizontal = 10.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
@@ -361,9 +395,17 @@ fun Stage3DInspectorPanel(
                     color = colors.inkPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
+                    maxLines = 2,
+                    softWrap = true,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (resetFeedback) {
+                Text(
+                    text = "Camera reset to defaults",
+                    color = colors.accentPrimary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
         }
@@ -412,42 +454,77 @@ fun Stage3DInspectorPanel(
                     )
                 }
             }
-            InspectorSliderRow(
-                label = "FOV",
-                valueText = "${state.fovDeg.roundToInt()}°",
-                value = state.fovDeg,
-                valueRange = 10f..120f,
-                onValueChange = { update(state.copy(fovDeg = it)) },
-                onValueChangeFinished = onSliderFinished,
-                onDragStateChanged = { dragging -> isDragging[0] = dragging },
-            )
-            InspectorSliderRow(
-                label = "Near",
-                valueText = String.format(java.util.Locale.US, "%.2f", state.nearPlane),
-                value = state.nearPlane,
-                valueRange = 0.01f..1f,
-                onValueChange = { update(state.copy(nearPlane = it)) },
-                onValueChangeFinished = onSliderFinished,
-                onDragStateChanged = { dragging -> isDragging[0] = dragging },
-            )
-            InspectorSliderRow(
-                label = "Far",
-                valueText = "${state.farPlane.roundToInt()}",
-                value = state.farPlane,
-                valueRange = 10f..500f,
-                onValueChange = { update(state.copy(farPlane = it)) },
-                onValueChangeFinished = onSliderFinished,
-                onDragStateChanged = { dragging -> isDragging[0] = dragging },
-            )
-            InspectorSliderRow(
-                label = "Aperture",
-                valueText = String.format(java.util.Locale.US, "f/%.1f", state.aperture),
-                value = state.aperture,
-                valueRange = 1.4f..16f,
-                onValueChange = { update(state.copy(aperture = it)) },
-                onValueChangeFinished = onSliderFinished,
-                onDragStateChanged = { dragging -> isDragging[0] = dragging },
-            )
+            Column(
+                modifier = plateModifier,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                InspectorSliderRow(
+                    label = "FOV",
+                    valueText = "${state.fovDeg.roundToInt()}°",
+                    value = state.fovDeg,
+                    valueRange = 10f..120f,
+                    onValueChange = { update(state.copy(fovDeg = it)) },
+                    onValueChangeFinished = onSliderFinished,
+                    onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                    minTouchTarget = touchTarget,
+                    testTag = "stage3d_fov",
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
+                )
+                InspectorSliderRow(
+                    label = "Near",
+                    valueText = String.format(java.util.Locale.US, "%.2f", state.nearPlane),
+                    value = state.nearPlane,
+                    valueRange = 0.01f..1f,
+                    onValueChange = { update(state.copy(nearPlane = it)) },
+                    onValueChangeFinished = onSliderFinished,
+                    onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                    minTouchTarget = touchTarget,
+                    testTag = "stage3d_near",
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
+                )
+                InspectorSliderRow(
+                    label = "Far",
+                    valueText = "${state.farPlane.roundToInt()}",
+                    value = state.farPlane,
+                    valueRange = 10f..500f,
+                    onValueChange = { update(state.copy(farPlane = it)) },
+                    onValueChangeFinished = onSliderFinished,
+                    onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                    minTouchTarget = touchTarget,
+                    testTag = "stage3d_far",
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
+                )
+                Text("Scene camera focus & aperture", color = colors.inkSecondary, fontSize = 10.sp)
+                InspectorSliderRow(
+                    label = "Aperture",
+                    valueText = String.format(java.util.Locale.US, "f/%.1f", state.aperture),
+                    value = state.aperture,
+                    valueRange = 1.4f..16f,
+                    onValueChange = { update(state.copy(aperture = it)) },
+                    onValueChangeFinished = onSliderFinished,
+                    onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                    minTouchTarget = touchTarget,
+                    testTag = "stage3d_aperture_bokeh",
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
+                )
+                InspectorSliderRow(
+                    label = "Focus",
+                    valueText = String.format(java.util.Locale.US, "%.1fm", state.focusDistance),
+                    value = state.focusDistance,
+                    valueRange = 0.2f..100f,
+                    onValueChange = { update(state.copy(focusDistance = it)) },
+                    onValueChangeFinished = onSliderFinished,
+                    onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                    minTouchTarget = touchTarget,
+                    testTag = "stage3d_focus_distance",
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
+                )
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
@@ -466,55 +543,102 @@ fun Stage3DInspectorPanel(
             initiallyExpanded = false,
             statusText = if (state.autoIbl) "AUTO-IBL" else "MANUAL IBL",
         ) {
-            InspectorSliderRow(
-                label = "Key",
-                valueText = "${(state.keyLight * 100).roundToInt()}%",
-                value = state.keyLight,
-                valueRange = 0f..2f,
-                onValueChange = { update(state.copy(keyLight = it)) },
-                onValueChangeFinished = onSliderFinished,
-                onDragStateChanged = { dragging -> isDragging[0] = dragging },
-            )
-            InspectorSliderRow(
-                label = "Fill",
-                valueText = "${(state.fillLight * 100).roundToInt()}%",
-                value = state.fillLight,
-                valueRange = 0f..2f,
-                onValueChange = { update(state.copy(fillLight = it)) },
-                onValueChangeFinished = onSliderFinished,
-                onDragStateChanged = { dragging -> isDragging[0] = dragging },
-            )
-            InspectorSliderRow(
-                label = "Rim",
-                valueText = "${(state.rimLight * 100).roundToInt()}%",
-                value = state.rimLight,
-                valueRange = 0f..2f,
-                onValueChange = { update(state.copy(rimLight = it)) },
-                onValueChangeFinished = onSliderFinished,
-                onDragStateChanged = { dragging -> isDragging[0] = dragging },
-            )
-            InspectorSliderRow(
-                label = "IBL Intensity",
-                valueText = String.format(java.util.Locale.US, "%.2f", state.iblIntensity),
-                value = state.iblIntensity,
-                valueRange = 0f..4f,
-                onValueChange = { update(state.copy(iblIntensity = it)) },
-                onValueChangeFinished = onSliderFinished,
-                onDragStateChanged = { dragging -> isDragging[0] = dragging },
-            )
+            Column(
+                modifier = plateModifier,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                InspectorSliderRow(
+                    label = "Key",
+                    valueText = "${(state.keyLight * 100).roundToInt()}%",
+                    value = state.keyLight,
+                    valueRange = 0f..2f,
+                    onValueChange = { update(state.copy(keyLight = it)) },
+                    onValueChangeFinished = onSliderFinished,
+                    onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                    minTouchTarget = touchTarget,
+                    testTag = "stage3d_key",
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
+                )
+                InspectorSliderRow(
+                    label = "Fill",
+                    valueText = "${(state.fillLight * 100).roundToInt()}%",
+                    value = state.fillLight,
+                    valueRange = 0f..2f,
+                    onValueChange = { update(state.copy(fillLight = it)) },
+                    onValueChangeFinished = onSliderFinished,
+                    onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                    minTouchTarget = touchTarget,
+                    testTag = "stage3d_fill",
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
+                )
+                InspectorSliderRow(
+                    label = "Rim",
+                    valueText = "${(state.rimLight * 100).roundToInt()}%",
+                    value = state.rimLight,
+                    valueRange = 0f..2f,
+                    onValueChange = { update(state.copy(rimLight = it)) },
+                    onValueChangeFinished = onSliderFinished,
+                    onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                    minTouchTarget = touchTarget,
+                    testTag = "stage3d_rim",
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
+                )
+                InspectorSliderRow(
+                    label = "IBL Intensity",
+                    valueText = String.format(java.util.Locale.US, "%.2f", state.iblIntensity),
+                    value = state.iblIntensity,
+                    valueRange = 0f..4f,
+                    onValueChange = { update(state.copy(iblIntensity = it)) },
+                    onValueChangeFinished = onSliderFinished,
+                    onDragStateChanged = { dragging -> isDragging[0] = dragging },
+                    minTouchTarget = touchTarget,
+                    testTag = "stage3d_ibl_intensity",
+                    isLocked = isLocked,
+                    onLockedAttempt = lockedAttempt,
+                )
+                Text("Auto-IBL SH Probe Mode", color = colors.inkSecondary, fontSize = 10.sp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IblProbeModeChip(
+                        label = "Scalar",
+                        testTag = "stage3d_ibl_mode_scalar",
+                        selected = state.iblProbeMode == IBL_PROBE_SCALAR,
+                        isLocked = isLocked,
+                        minTouchTarget = touchTarget,
+                        onLockedAttempt = lockedAttempt,
+                    ) {
+                        applyPreset(state.copy(iblProbeMode = IBL_PROBE_SCALAR))
+                    }
+                    IblProbeModeChip(
+                        label = "SH-L2 Cubemap",
+                        testTag = "stage3d_ibl_mode_sh_l2",
+                        selected = state.iblProbeMode == IBL_PROBE_SH_L2,
+                        isLocked = isLocked,
+                        minTouchTarget = touchTarget,
+                        onLockedAttempt = lockedAttempt,
+                    ) {
+                        applyPreset(state.copy(iblProbeMode = IBL_PROBE_SH_L2))
+                    }
+                }
+            }
             InspectorToggleRow(
                 label = "Auto-IBL probe",
                 checked = state.autoIbl,
                 onCheckedChange = {
-                    if (isLocked) {
-                        currentOnLockedAttempt?.invoke()
-                    } else {
-                        val next = state.copy(autoIbl = it)
-                        update(next)
-                        currentOnStateCommit(next)
-                    }
+                    val next = state.copy(autoIbl = it)
+                    update(next)
+                    currentOnStateCommit(next)
                 },
                 minTouchTarget = touchTarget,
+                isLocked = isLocked,
+                onLockedAttempt = lockedAttempt,
+                testTag = "stage3d_toggle_auto_ibl",
             )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -538,13 +662,9 @@ fun Stage3DInspectorPanel(
                 label = "WBOIT (weighted blended OIT)",
                 checked = effectiveWboit,
                 onCheckedChange = {
-                    if (isLocked) {
-                        currentOnLockedAttempt?.invoke()
-                    } else {
-                        val next = state.copy(wboitEnabled = it)
-                        update(next)
-                        currentOnStateCommit(next)
-                    }
+                    val next = state.copy(wboitEnabled = it)
+                    update(next)
+                    currentOnStateCommit(next)
                 },
                 enabled = !isTier3,
                 supporting =
@@ -554,6 +674,9 @@ fun Stage3DInspectorPanel(
                         "Order-independent transparency at 8 samples."
                     },
                 minTouchTarget = touchTarget,
+                isLocked = isLocked,
+                onLockedAttempt = lockedAttempt,
+                testTag = "stage3d_toggle_wboit",
             )
         }
     }
@@ -567,6 +690,9 @@ private fun InspectorToggleRow(
     minTouchTarget: Dp,
     enabled: Boolean = true,
     supporting: String? = null,
+    isLocked: Boolean = false,
+    onLockedAttempt: () -> Unit = {},
+    testTag: String? = null,
 ) {
     val colors = LocalKinetixColors.current
     Row(
@@ -574,13 +700,15 @@ private fun InspectorToggleRow(
             Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = minTouchTarget)
+                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
                 .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
                 .toggleable(
                     value = checked,
                     enabled = enabled,
                     role = Role.Switch,
-                    onValueChange = onCheckedChange,
-                ).padding(horizontal = 4.dp, vertical = 6.dp),
+                    onValueChange = { if (isLocked) onLockedAttempt() else onCheckedChange(it) },
+                ).semantics(mergeDescendants = true) { stateDescription = if (checked) "On" else "Off" }
+                .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -590,15 +718,12 @@ private fun InspectorToggleRow(
                 color = if (enabled) colors.inkPrimary else colors.inkMuted,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                softWrap = true,
+                overflow = TextOverflow.Ellipsis,
             )
             if (supporting != null) {
-                Text(
-                    text = supporting,
-                    color = colors.inkSecondary,
-                    fontSize = 10.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(supporting, color = colors.inkSecondary, fontSize = 10.sp, maxLines = 2)
             }
         }
         ObsidianPillBadge(
@@ -626,9 +751,8 @@ private fun InspectorPresetChip(
                     containerColor = if (isLocked) colors.surfaceElevated else colors.surfaceControl,
                     role = Role.Button,
                     onClick = onClick,
-                ).semantics {
-                    if (isLocked) stateDescription = "Locked"
-                }.testTag(testTag)
+                ).semantics { if (isLocked) stateDescription = "Locked" }
+                .testTag(testTag)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -644,6 +768,45 @@ private fun InspectorPresetChip(
     }
 }
 
+/** TASK-060: Auto-IBL SH probe mode radio chip with 48.dp targets and wrapped labels. */
+@Composable
+private fun IblProbeModeChip(
+    label: String,
+    testTag: String,
+    selected: Boolean,
+    isLocked: Boolean,
+    minTouchTarget: Dp,
+    onLockedAttempt: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val colors = LocalKinetixColors.current
+    Box(
+        modifier =
+            Modifier
+                .defaultMinSize(minWidth = minTouchTarget, minHeight = minTouchTarget)
+                .testTag(testTag)
+                .clip(RoundedCornerShape(StudioShapeTokens.radiusMd))
+                .background(if (selected) colors.accentSoft else colors.surfaceControl)
+                .selectable(
+                    selected = selected,
+                    role = Role.RadioButton,
+                    onClick = { if (isLocked) onLockedAttempt() else onClick() },
+                ).semantics { if (isLocked) stateDescription = "Locked" }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) colors.accentPrimary else colors.inkPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            softWrap = true,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 private val LensPresets = listOf("24mm" to 53.1f, "35mm" to 37.8f, "50mm" to 27.0f, "85mm" to 16.1f)
 
 private data class LightPresetValues(
@@ -654,6 +817,7 @@ private data class LightPresetValues(
     val rimLight: Float,
     val iblIntensity: Float,
     val autoIbl: Boolean,
+    val iblProbeMode: String? = null,
 )
 
 private fun LightPresetValues.applyTo(state: Stage3DInspectorState): Stage3DInspectorState =
@@ -663,6 +827,7 @@ private fun LightPresetValues.applyTo(state: Stage3DInspectorState): Stage3DInsp
         rimLight = rimLight,
         iblIntensity = iblIntensity,
         autoIbl = autoIbl,
+        iblProbeMode = iblProbeMode ?: state.iblProbeMode,
     )
 
 private val LightPresets =
@@ -670,7 +835,7 @@ private val LightPresets =
         LightPresetValues("Studio", "studio", 1.15f, 0.55f, 0.65f, 1.1f, true),
         LightPresetValues("Rim Light", "rim_light", 0.85f, 0.25f, 1.45f, 0.8f, false),
         LightPresetValues("Daylight", "daylight", 1.4f, 0.75f, 0.4f, 1.6f, true),
-        LightPresetValues("Reset", "reset", 1f, 0.45f, 0.7f, 1.0f, true),
+        LightPresetValues("Reset", "reset", 1f, 0.45f, 0.7f, 1.0f, true, IBL_PROBE_SCALAR),
     )
 
 private fun finiteInRange(
@@ -689,7 +854,62 @@ private fun Stage3DInspectorState.sanitized(): Stage3DInspectorState =
         fillLight = finiteInRange(fillLight, 0.45f, 0f..2f),
         rimLight = finiteInRange(rimLight, 0.7f, 0f..2f),
         iblIntensity = finiteInRange(iblIntensity, 1.0f, 0f..4f),
+        focusDistance = finiteInRange(focusDistance, 5.0f, 0.2f..100f),
+        iblProbeMode = if (iblProbeMode == IBL_PROBE_SH_L2) IBL_PROBE_SH_L2 else IBL_PROBE_SCALAR,
     )
+
+/** TASK-060: responsive locked-slider shell shared with [Particles3DPhysicsPanel]. */
+@Composable
+internal fun LockedSliderShell(
+    label: String,
+    testTag: String?,
+    onLockedAttempt: () -> Unit,
+    slider: @Composable (Modifier) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stack = maxWidth <= 320.dp || (maxWidth <= 360.dp && LocalDensity.current.fontScale >= 1.15f)
+        if (stack) {
+            Column(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures { onLockedAttempt() } }) {
+                    slider(Modifier)
+                }
+                LockedSliderUnlockButton(label, testTag?.let { "${it}_lock" }, onLockedAttempt)
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).pointerInput(Unit) { detectTapGestures { onLockedAttempt() } }) {
+                    slider(Modifier)
+                }
+                LockedSliderUnlockButton(label, testTag?.let { "${it}_lock" }, onLockedAttempt)
+            }
+        }
+    }
+}
+
+/** TASK-060: sole focusable unlock action for a track-locked slider. */
+@Composable
+internal fun LockedSliderUnlockButton(
+    label: String,
+    testTag: String?,
+    onLockedAttempt: () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+                .semantics(mergeDescendants = true) { contentDescription = "Unlock $label" }
+                .clickable(role = Role.Button, onClickLabel = "Unlock track", onClick = onLockedAttempt),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = StudioIcons.Lock,
+            contentDescription = null,
+            tint = LocalKinetixColors.current.semanticWarn,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
 
 @Composable
 private fun InspectorSliderRow(
@@ -700,21 +920,38 @@ private fun InspectorSliderRow(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit = {},
     onDragStateChanged: (Boolean) -> Unit = {},
+    minTouchTarget: Dp = 48.dp,
+    testTag: String? = null,
+    isLocked: Boolean = false,
+    onLockedAttempt: () -> Unit = {},
 ) {
-    StudioCapsuleSlider(
-        label = label,
-        value = value,
-        valueRange = valueRange,
-        formattedValue = valueText,
-        onValueChange = { next ->
-            onDragStateChanged(true)
-            onValueChange(next)
-        },
-        onValueChangeFinished = {
-            onDragStateChanged(false)
-            onValueChangeFinished()
-        },
-        onValueChangeCancelled = { onDragStateChanged(false) },
-        modifier = Modifier.fillMaxWidth(),
-    )
+    val sliderModifier =
+        Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = minTouchTarget.coerceAtLeast(48.dp))
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+    val slider: @Composable (Modifier) -> Unit = { containerModifier ->
+        StudioCapsuleSlider(
+            label = label,
+            value = value,
+            valueRange = valueRange,
+            formattedValue = valueText,
+            onValueChange = { next ->
+                if (!isLocked) onDragStateChanged(true)
+                onValueChange(next)
+            },
+            onValueChangeFinished = {
+                onDragStateChanged(false)
+                onValueChangeFinished()
+            },
+            onValueChangeCancelled = { onDragStateChanged(false) },
+            enabled = !isLocked,
+            modifier = containerModifier.then(sliderModifier),
+        )
+    }
+    if (isLocked) {
+        LockedSliderShell(label, testTag, onLockedAttempt, slider)
+    } else {
+        slider(Modifier)
+    }
 }

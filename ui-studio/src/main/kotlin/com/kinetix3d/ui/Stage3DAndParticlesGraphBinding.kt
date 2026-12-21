@@ -74,6 +74,11 @@ object Stage3DAndParticlesGraphBinding {
         // TASK-059: finite, ordered clip planes (near >= 0.01, far >= near + 0.1).
         val safeNear = finiteParam(params, "nearPlane", defaults.nearPlane).coerceIn(0.01f, 1_000_000f)
         val safeFar = finiteParam(params, "farPlane", defaults.farPlane).coerceAtLeast(safeNear + 0.1f)
+        // TASK-060: Float-encoded probe mode (>= 0.5 => SH-L2 cubemap) + Bokeh focus distance.
+        val iblProbeMode =
+            if (finiteParam(params, "iblProbeMode", 0f) >= 0.5f) IBL_PROBE_SH_L2 else IBL_PROBE_SCALAR
+        val focusDistance =
+            finiteParam(params, "focusDistance", defaults.focusDistance).coerceIn(0.2f, 100f)
         return Stage3DInspectorState(
             iblIntensity = iblIntensity,
             fovDeg = finiteParam(params, "fov", defaults.fovDeg).coerceIn(1f, 179f),
@@ -90,13 +95,16 @@ object Stage3DAndParticlesGraphBinding {
                     "transparencyMode",
                     if (defaults.wboitEnabled) 2f else 0f,
                 ).toInt() == 2,
+            iblProbeMode = iblProbeMode,
+            focusDistance = focusDistance,
         )
     }
 
     /**
-     * Live transient overrides for ALL 10 Stage3D keys DagRenderExecutor reads
-     * (TASK-P0D §2.3). iblIntensity is decoupled from autoIbl: the manual studio
-     * IBL multiplier is emitted verbatim so softbox IBL stays on when autoIbl=false.
+     * Live transient overrides for ALL 12 Stage3D keys DagRenderExecutor reads
+     * (TASK-P0D §2.3, TASK-060). iblIntensity is decoupled from autoIbl: the manual
+     * studio IBL multiplier is emitted verbatim so softbox IBL stays on when
+     * autoIbl=false.
      */
     fun buildStage3DOverrides(
         nodeId: String,
@@ -118,6 +126,9 @@ object Stage3DAndParticlesGraphBinding {
             OverrideKey(nodeId, "fillLight") to sanitize(state.fillLight, defaults.fillLight).coerceIn(0f, 4f),
             OverrideKey(nodeId, "rimLight") to sanitize(state.rimLight, defaults.rimLight).coerceIn(0f, 4f),
             OverrideKey(nodeId, "autoIbl") to if (state.autoIbl) 1f else 0f,
+            OverrideKey(nodeId, "iblProbeMode") to if (state.iblProbeMode == IBL_PROBE_SH_L2) 1f else 0f,
+            OverrideKey(nodeId, "focusDistance") to
+                sanitize(state.focusDistance, defaults.focusDistance).coerceIn(0.2f, 100f),
         )
     }
 
@@ -180,6 +191,11 @@ object Stage3DAndParticlesGraphBinding {
                 "fillLight" to ParamChannel.constant(sanitize(state.fillLight, defaults.fillLight).coerceIn(0f, 4f)),
                 "rimLight" to ParamChannel.constant(sanitize(state.rimLight, defaults.rimLight).coerceIn(0f, 4f)),
                 "autoIbl" to ParamChannel.constant(if (state.autoIbl) 1f else 0f),
+                "iblProbeMode" to ParamChannel.constant(if (state.iblProbeMode == IBL_PROBE_SH_L2) 1f else 0f),
+                "focusDistance" to
+                    ParamChannel.constant(
+                        sanitize(state.focusDistance, defaults.focusDistance).coerceIn(0.2f, 100f),
+                    ),
             )
         val managedInputs =
             when {
@@ -302,6 +318,16 @@ object Stage3DAndParticlesGraphBinding {
             turbulence = finiteParam(params, "turbulence", defaults.turbulence),
             groundCollider = groundCollider,
             sphereCollider = finiteParam(params, "sphereCollider", if (defaults.sphereCollider) 1f else 0f) != 0f,
+            frustumCullEnabled =
+                finiteParam(params, "frustumCullEnabled", if (defaults.frustumCullEnabled) 1f else 0f) != 0f,
+            depthSortEnabled =
+                finiteParam(params, "depthSortEnabled", if (defaults.depthSortEnabled) 1f else 0f) != 0f,
+            bokehDofEnabled =
+                finiteParam(params, "bokehDofEnabled", if (defaults.bokehDofEnabled) 1f else 0f) != 0f,
+            bokehFocusDistance =
+                finiteParam(params, "bokehFocusDistance", defaults.bokehFocusDistance)
+                    .coerceIn(0.2f, 100f),
+            bokehFStop = finiteParam(params, "bokehFStop", defaults.bokehFStop).coerceIn(1.4f, 16f),
         )
     }
 
@@ -332,6 +358,13 @@ object Stage3DAndParticlesGraphBinding {
             OverrideKey(nodeId, "floorY") to if (state.groundCollider) 0.85f else 1.0f,
             OverrideKey(nodeId, "velocity") to safeState.velocity,
             OverrideKey(nodeId, "sphereCollider") to if (state.sphereCollider) 1f else 0f,
+            OverrideKey(nodeId, "frustumCullEnabled") to if (state.frustumCullEnabled) 1f else 0f,
+            OverrideKey(nodeId, "depthSortEnabled") to if (state.depthSortEnabled) 1f else 0f,
+            OverrideKey(nodeId, "bokehDofEnabled") to if (state.bokehDofEnabled) 1f else 0f,
+            OverrideKey(nodeId, "bokehFocusDistance") to
+                sanitize(state.bokehFocusDistance, defaults.bokehFocusDistance).coerceIn(0.2f, 100f),
+            OverrideKey(nodeId, "bokehFStop") to
+                sanitize(state.bokehFStop, defaults.bokehFStop).coerceIn(1.4f, 16f),
         )
     }
 
@@ -371,6 +404,15 @@ object Stage3DAndParticlesGraphBinding {
                 "lifetimeSec" to ParamChannel.constant(safeState.lifetimeSec),
                 "groundCollider" to ParamChannel.constant(if (state.groundCollider) 1f else 0f),
                 "sphereCollider" to ParamChannel.constant(if (state.sphereCollider) 1f else 0f),
+                "frustumCullEnabled" to ParamChannel.constant(if (state.frustumCullEnabled) 1f else 0f),
+                "depthSortEnabled" to ParamChannel.constant(if (state.depthSortEnabled) 1f else 0f),
+                "bokehDofEnabled" to ParamChannel.constant(if (state.bokehDofEnabled) 1f else 0f),
+                "bokehFocusDistance" to
+                    ParamChannel.constant(
+                        sanitize(state.bokehFocusDistance, defaults.bokehFocusDistance).coerceIn(0.2f, 100f),
+                    ),
+                "bokehFStop" to
+                    ParamChannel.constant(sanitize(state.bokehFStop, defaults.bokehFStop).coerceIn(1.4f, 16f)),
             )
         return upsertNode(
             graph = graph,

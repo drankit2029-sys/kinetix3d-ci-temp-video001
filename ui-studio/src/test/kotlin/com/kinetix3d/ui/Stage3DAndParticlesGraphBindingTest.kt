@@ -134,7 +134,7 @@ class Stage3DAndParticlesGraphBindingTest {
         // TASK-P0D §2.3: manual IBL is decoupled from autoIbl (stays 1.25f).
         assertEquals(1.25f, manual.getValue(OverrideKey("stage3d-main", "iblIntensity")))
         assertEquals(0f, manual.getValue(OverrideKey("stage3d-main", "transparencyMode")))
-        // All 10 live-drag keys are emitted with worker checks.
+        // All 12 live-drag keys are emitted with worker checks.
         val expectedKeys =
             setOf(
                 "fov",
@@ -147,6 +147,8 @@ class Stage3DAndParticlesGraphBindingTest {
                 "fillLight",
                 "rimLight",
                 "autoIbl",
+                "iblProbeMode",
+                "focusDistance",
             )
         assertEquals(expectedKeys, overrides.keys.map { it.propertyPath }.toSet())
 
