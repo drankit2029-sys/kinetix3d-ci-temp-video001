@@ -10,8 +10,10 @@ import com.kinetix3d.model.GraphNode
 import com.kinetix3d.model.KinetixOperatorSchema
 import com.kinetix3d.model.ParamChannel
 import com.kinetix3d.model.ParamSpec
+import com.kinetix3d.model.ProceduralPointSystem
 import com.kinetix3d.model.UnitType
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Sealed control description for one [ParamSpec], exhaustive over all 8 subtypes. */
@@ -123,30 +125,32 @@ object OperatorInspectorModel {
         val safe = if (value.isFinite()) value else 0f
         return when (unit) {
             UnitType.COMP_HEIGHT_NORM -> {
-                String.format(Locale.US, "%.1f%%", safe * 100f)
+                val rawPct = safe * 100f
+                val pct = if (!rawPct.isFinite() || abs(rawPct) < 0.05f) 0f else rawPct
+                String.format(Locale.US, "%.1f%%", pct)
             }
 
             UnitType.DEGREES -> {
-                String.format(Locale.US, "%.1f°", safe)
+                String.format(Locale.US, "%.1f°", snapTenth(safe))
             }
 
             UnitType.SECONDS -> {
-                String.format(Locale.US, "%.2fs", safe)
+                String.format(Locale.US, "%.2fs", snapHundredth(safe))
             }
 
             UnitType.HERTZ -> {
-                String.format(Locale.US, "%.1fHz", safe)
+                String.format(Locale.US, "%.1fHz", snapTenth(safe))
             }
 
             UnitType.STOPS -> {
-                String.format(Locale.US, "%+.2fEV", safe)
+                String.format(Locale.US, "%+.2fEV", snapHundredth(safe))
             }
 
             null -> {
                 if (isInt) {
-                    "${safe.roundToInt()}"
+                    "${safe.coerceIn(Int.MIN_VALUE.toFloat(), Int.MAX_VALUE.toFloat()).roundToInt()}"
                 } else {
-                    String.format(Locale.US, "%.2f", safe)
+                    String.format(Locale.US, "%.2f", snapHundredth(safe))
                 }
             }
         }
@@ -174,6 +178,10 @@ object OperatorInspectorModel {
                 )
             }
 
+            ProceduralPointSystem.V15_DISTRIBUTE_POINTS_ID to "mode" -> {
+                listOf("Poisson Disk", "Grid", "Path Samples", "Mesh Surface")
+            }
+
             else -> {
                 null
             }
@@ -198,7 +206,8 @@ object OperatorInspectorModel {
 
             is ParamSpec.IntParam -> {
                 val labels = discreteValueLabelsFor(schema.id, spec.key)
-                if (labels != null && labels.size == (spec.max - spec.min + 1).coerceAtMost(64)) {
+                val span = spec.max.toLong() - spec.min.toLong() + 1L
+                if (labels != null && span in 1L..64L && labels.size.toLong() == span) {
                     InspectorControlSpec.DiscreteChoiceControl(
                         spec.key,
                         spec.displayName,
@@ -290,8 +299,8 @@ object OperatorInspectorModel {
             is ParamSpec.FloatParam -> spec.min
             is ParamSpec.IntParam -> spec.min.toFloat()
             is ParamSpec.BoolParam -> 0f
-            is ParamSpec.Vec2Param -> minOf(spec.defaultX, spec.defaultY) - 1f
-            is ParamSpec.Vec3Param -> minOf(spec.defaultX, spec.defaultY, spec.defaultZ) - 1f
+            is ParamSpec.Vec2Param -> vecSliderBounds(spec.defaultX, spec.defaultY).first
+            is ParamSpec.Vec3Param -> vecSliderBounds(spec.defaultX, spec.defaultY, spec.defaultZ).first
             is ParamSpec.Color4fParam -> 0f
             is ParamSpec.QuaternionParam -> -180f
             is ParamSpec.SplineVerticesParam -> 0f
@@ -302,8 +311,8 @@ object OperatorInspectorModel {
             is ParamSpec.FloatParam -> spec.max
             is ParamSpec.IntParam -> spec.max.toFloat()
             is ParamSpec.BoolParam -> 1f
-            is ParamSpec.Vec2Param -> maxOf(spec.defaultX, spec.defaultY) + 1f
-            is ParamSpec.Vec3Param -> maxOf(spec.defaultX, spec.defaultY, spec.defaultZ) + 1f
+            is ParamSpec.Vec2Param -> vecSliderBounds(spec.defaultX, spec.defaultY).second
+            is ParamSpec.Vec3Param -> vecSliderBounds(spec.defaultX, spec.defaultY, spec.defaultZ).second
             is ParamSpec.Color4fParam -> 1f
             is ParamSpec.QuaternionParam -> 180f
             is ParamSpec.SplineVerticesParam -> 1f
@@ -313,7 +322,7 @@ object OperatorInspectorModel {
     fun channelValue(
         node: GraphNode,
         spec: ParamSpec,
-    ): Float = node.params[spec.key]?.value ?: defaultValue(spec)
+    ): Float = node.params[spec.key]?.value?.takeIf { it.isFinite() } ?: defaultValue(spec)
 
     /**
      * Component channels for a color param: separate `key.r/g/b/a` channels,
@@ -327,10 +336,10 @@ object OperatorInspectorModel {
         a: Float,
     ): Map<String, ParamChannel> =
         mapOf(
-            "$key.r" to ParamChannel.constant(r),
-            "$key.g" to ParamChannel.constant(g),
-            "$key.b" to ParamChannel.constant(b),
-            "$key.a" to ParamChannel.constant(a),
+            "$key.r" to ParamChannel.constant(safeColorComponent(r, 0f)),
+            "$key.g" to ParamChannel.constant(safeColorComponent(g, 0f)),
+            "$key.b" to ParamChannel.constant(safeColorComponent(b, 0f)),
+            "$key.a" to ParamChannel.constant(safeColorComponent(a, 1f)),
         )
 
     /** Transient override keys mirroring [colorChannels] for preview pushes. */
@@ -343,9 +352,36 @@ object OperatorInspectorModel {
         a: Float,
     ): Map<com.kinetix3d.model.OverrideKey, Float> =
         mapOf(
-            com.kinetix3d.model.OverrideKey(nodeId, "$key.r") to r,
-            com.kinetix3d.model.OverrideKey(nodeId, "$key.g") to g,
-            com.kinetix3d.model.OverrideKey(nodeId, "$key.b") to b,
-            com.kinetix3d.model.OverrideKey(nodeId, "$key.a") to a,
+            com.kinetix3d.model.OverrideKey(nodeId, "$key.r") to safeColorComponent(r, 0f),
+            com.kinetix3d.model.OverrideKey(nodeId, "$key.g") to safeColorComponent(g, 0f),
+            com.kinetix3d.model.OverrideKey(nodeId, "$key.b") to safeColorComponent(b, 0f),
+            com.kinetix3d.model.OverrideKey(nodeId, "$key.a") to safeColorComponent(a, 1f),
         )
 }
+
+/** Clamp for vector defaults so `±1f` stays representable in float32 (no ULP absorption). */
+private const val VEC_DEFAULT_CLAMP = 1_000_000f
+
+/**
+ * Finite, non-degenerate slider window for vector defaults: components are
+ * clamped to ±[VEC_DEFAULT_CLAMP] and `max` is forced strictly above `min`.
+ */
+private fun vecSliderBounds(vararg defaults: Float): Pair<Float, Float> {
+    val safe = defaults.map { if (it.isFinite()) it.coerceIn(-VEC_DEFAULT_CLAMP, VEC_DEFAULT_CLAMP) else 0f }
+    val min = safe.min() - 1f
+    var max = safe.max() + 1f
+    if (max <= min) max = min + 1f
+    return min to max
+}
+
+/** Snaps sub-rounding magnitudes so a `%.2f` branch never renders a negative zero. */
+private fun snapHundredth(value: Float): Float = if (abs(value) <= 0.005f) 0f else value
+
+/** Snaps sub-rounding magnitudes so a `%.1f` branch never renders a negative zero. */
+private fun snapTenth(value: Float): Float = if (abs(value) < 0.05f) 0f else value
+
+/** Non-finite color components fall back to [fallback] (0f for RGB, 1f for alpha). */
+private fun safeColorComponent(
+    value: Float,
+    fallback: Float,
+): Float = if (value.isFinite()) value else fallback
