@@ -304,7 +304,7 @@ class Task050SecondarySheetsA11yTest {
     fun `share diagnostics shows a polite notice that auto clears`() {
         var shared = 0
         privacy(onShare = { shared++ })
-        composeRule.onNodeWithText("Share PII-Redacted Diagnostics").performClick()
+        composeRule.onNodeWithText("Share PII-Redacted Diagnostics").performScrollTo().performClick()
         assertEquals(1, shared)
         val notice = composeRule.onNodeWithText("Preparing redacted diagnostics…").fetchSemanticsNode()
         assertEquals(LiveRegionMode.Polite, notice.config[SemanticsProperties.LiveRegion])
