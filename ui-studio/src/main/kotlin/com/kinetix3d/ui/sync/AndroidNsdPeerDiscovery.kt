@@ -154,13 +154,13 @@ class AndroidNsdPeerDiscovery internal constructor(
     }
 
     override fun onServiceLost(serviceName: String) {
-        synchronized(lock) {
-            activeServices.remove(serviceName)
-            if (activeCallbacks.remove(serviceName)) {
-                safeTeardown { nsdBackend.unregisterServiceInfoCallback(serviceName) }
+        val hadCallback =
+            synchronized(lock) {
+                activeServices.remove(serviceName)
+                activeCallbacks.remove(serviceName)
             }
-            if (peers.remove(serviceName) != null) publishPeers()
-        }
+        if (hadCallback) safeTeardown { nsdBackend.unregisterServiceInfoCallback(serviceName) }
+        if (synchronized(lock) { peers.remove(serviceName) != null }) publishPeers()
     }
 
     override fun onServiceInfo(
@@ -181,10 +181,9 @@ class AndroidNsdPeerDiscovery internal constructor(
                 ?: allowed.firstOrNull {
                     it is Inet6Address && it.isLinkLocalAddress && (it.scopeId != 0 || it.scopedInterface != null)
                 }
-        if (port !in 1..65535) {
-            onError("Skipped $serviceName: invalid port $port", null)
-        } else if (host != null) {
-            upsertPeer(DiscoveredLanPeer(serviceName, serviceName, host, port))
+        when {
+            port !in 1..65535 -> onError("Skipped $serviceName: invalid port $port", null)
+            host != null -> upsertPeer(DiscoveredLanPeer(serviceName, serviceName, host, port))
         }
         if (sdkInt < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) resolveNext()
     }
@@ -371,7 +370,22 @@ private class NsdManagerBackend(
         )
     }
 
-    private var registrationListener: NsdManager.RegistrationListener? = null
+    private val registrationListener =
+        object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = Unit
+
+            override fun onRegistrationFailed(
+                serviceInfo: NsdServiceInfo,
+                errorCode: Int,
+            ) = events.onFailure("NSD registration failed", errorCode)
+
+            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
+
+            override fun onUnregistrationFailed(
+                serviceInfo: NsdServiceInfo,
+                errorCode: Int,
+            ) = events.onFailure("NSD unregistration failed", errorCode)
+        }
 
     override fun registerService(
         name: String,
@@ -386,29 +400,10 @@ private class NsdManagerBackend(
                 this.port = port
                 peerId?.let { setAttribute("peerId", truncateUtf8(it, 255).toByteArray(Charsets.UTF_8)) }
             }
-        val listener =
-            object : NsdManager.RegistrationListener {
-                override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = Unit
-
-                override fun onRegistrationFailed(
-                    serviceInfo: NsdServiceInfo,
-                    errorCode: Int,
-                ) = events.onFailure("NSD registration failed", errorCode)
-
-                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
-
-                override fun onUnregistrationFailed(
-                    serviceInfo: NsdServiceInfo,
-                    errorCode: Int,
-                ) = events.onFailure("NSD unregistration failed", errorCode)
-            }
-        registrationListener = listener
-        nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, listener)
+        nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, registrationListener)
     }
 
-    override fun unregisterService() {
-        registrationListener?.let { nsdManager.unregisterService(it) }
-    }
+    override fun unregisterService() = nsdManager.unregisterService(registrationListener)
 }
 
 private fun sanitizeServiceName(displayName: String): String =
@@ -419,6 +414,5 @@ private fun truncateUtf8(
     maxBytes: Int,
 ): String {
     val bytes = value.toByteArray(Charsets.UTF_8)
-    if (bytes.size <= maxBytes) return value
-    return String(bytes, 0, maxBytes, Charsets.UTF_8).trimEnd('\uFFFD')
+    return if (bytes.size <= maxBytes) value else String(bytes, 0, maxBytes, Charsets.UTF_8).trimEnd('\uFFFD')
 }
