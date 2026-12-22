@@ -49,11 +49,12 @@ REQUIRED_OSS_TOKENS = (
 )
 
 FORBIDDEN_PERMISSIONS = {
-    "android.permission.INTERNET",
+    # LAN-only P2P (TASK-062B, approved 2026-12-22): INTERNET and
+    # ACCESS_NETWORK_STATE are permitted for local sockets/NSD; everything
+    # else here stays strictly forbidden.
     "android.permission.CAMERA",
     "android.permission.RECORD_AUDIO",
     "android.permission.READ_EXTERNAL_STORAGE",
-    "android.permission.ACCESS_NETWORK_STATE",
     "android.permission.READ_MEDIA_IMAGES",
     "android.permission.READ_MEDIA_VIDEO",
     "android.permission.READ_MEDIA_AUDIO",

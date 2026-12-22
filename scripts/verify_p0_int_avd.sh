@@ -188,15 +188,18 @@ import sys, xml.etree.ElementTree as ET
 
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
 FORBIDDEN_PREFIXES = (
-    "android.permission.INTERNET",
     "android.permission.CAMERA",
     "android.permission.RECORD_AUDIO",
     "android.permission.READ_MEDIA_",
     "android.permission.MANAGE_EXTERNAL_STORAGE",
     "android.permission.READ_EXTERNAL_STORAGE",
-    "android.permission.ACCESS_NETWORK_STATE",
 )
 ALLOWED_EXACT = {
+    # LAN-only P2P (TASK-062B, approved 2026-12-22).
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.ACCESS_WIFI_STATE",
+    "android.permission.CHANGE_WIFI_MULTICAST_STATE",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING",
     "android.permission.POST_NOTIFICATIONS",
