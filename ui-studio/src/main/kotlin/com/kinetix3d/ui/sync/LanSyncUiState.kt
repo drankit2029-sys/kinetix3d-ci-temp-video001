@@ -52,7 +52,7 @@ data class LanSyncUiState(
     val totalChunks: Int = 0,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
-    val manifestPermissionNote: String = "Transport runs in offline loopback mode until LAN permissions are approved.",
+    val manifestPermissionNote: String = "Local Wi-Fi/LAN P2P active on private subnets only (zero cloud traffic).",
 ) {
     /** Completed fraction of the active chunked transfer, clamped to 0..1. */
     val transferFraction: Float

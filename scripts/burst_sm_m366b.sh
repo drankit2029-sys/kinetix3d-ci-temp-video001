@@ -94,7 +94,7 @@ root = pathlib.Path(sys.argv[1])
 git_base = sys.argv[3]
 PINNED = {
     "settings.gradle.kts": "a2edbdbb9b22084c016fdb62cbc4e085682be8478f7158927a8d6d00ceed9dcc",
-    "app/src/main/AndroidManifest.xml": "c04faf45395bee98d89eee159bf3227fd846878be1ff8fd6818021c56f77ce9a",
+    "app/src/main/AndroidManifest.xml": "b141729d26da706235973431b3b9b1b42c8f850676ccbb2784dda0b50490173b",
     "core-model/src/main/kotlin/com/kinetix3d/model/ProjectState.kt": (
         "2d3136490a5bc2b8a7dfbf5fd34baabd4c4f10872feba4d314ad6c4bd7b70b8a"
     ),

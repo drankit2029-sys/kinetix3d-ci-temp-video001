@@ -20,11 +20,15 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!--
-      media3-common (pulled in by media3-extractor's container demuxing) declares
-      ACCESS_NETWORK_STATE for ExoPlayer data sources. The compositor path never
-      opens a network stream, so keep the least-privilege manifest by stripping it.
+      Local-LAN-only P2P sync (TASK-062B, approved 2026-12-22 04:35 IST).
+      Used strictly for user-initiated mDNS/NSD peer discovery and LAN .kproj delta
+      transfers. LanAddressPolicy restricts sockets to loopback, link-local, RFC 1918,
+      and IPv6 ULA (fc00::/7); public internet hosts are rejected. Zero telemetry or cloud.
     -->
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <application
         android:name=".KinetixApplication"
