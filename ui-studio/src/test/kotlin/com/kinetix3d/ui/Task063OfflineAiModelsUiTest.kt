@@ -237,13 +237,13 @@ class Task063OfflineAiModelsUiTest {
         tags.forEach { tag ->
             val layout = textLayout(tag)
             assertFalse(layout.didOverflowHeight, "$tag overflowed its height")
-            assertFalse(layout.didExceedMaxLines, "$tag exceeded its max lines")
+            assertFalse(layout.multiParagraph.didExceedMaxLines, "$tag exceeded its max lines")
             if (tag.startsWith("ai_model_chip_label_")) {
                 val paragraph = layout.multiParagraph
                 (0 until paragraph.lineCount).forEach { line ->
                     assertTrue(
-                        "$tag line $line wider than its constraint",
                         paragraph.getLineWidth(line) <= paragraph.width + 0.5f,
+                        "$tag line $line wider than its constraint",
                     )
                 }
             } else {
