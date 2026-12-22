@@ -221,6 +221,7 @@ private fun ModelKindChip(
                 .background(if (isSelected) colors.accentSoft else colors.surfaceControl, shape)
                 .border(if (isFocused) 1.5.dp else 1.dp, borderColor, shape)
                 .testTag("ai_model_chip_${kind.name.lowercase(Locale.ROOT)}")
+                .focusable()
                 .selectable(
                     selected = isSelected,
                     interactionSource = interactionSource,
@@ -517,6 +518,7 @@ private fun ActionButton(
         modifier =
             modifier
                 .testTag(tag)
+                .focusable()
                 .studioSurfaceClickable(
                     shape = RoundedCornerShape(StudioShapeTokens.radiusMd),
                     containerColor = containerColor,
@@ -530,7 +532,7 @@ private fun ActionButton(
                     innerH = 12.dp,
                     innerV = 6.dp,
                     onClick = onClick,
-                ).focusable(),
+                ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
