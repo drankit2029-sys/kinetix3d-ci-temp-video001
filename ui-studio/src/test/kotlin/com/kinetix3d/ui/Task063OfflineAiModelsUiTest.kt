@@ -227,12 +227,28 @@ class Task063OfflineAiModelsUiTest {
     /**
      * Asserts no horizontal/vertical text clipping via TextLayoutResult. Chip labels live
      * inside mergeDescendants chips, so every lookup walks the unmerged tree.
+     *
+     * didOverflowWidth is `size.width < multiParagraph.width` in Compose 1.13.1, i.e. it is
+     * true for any text narrower than its constraint. Full-row texts fill their width so the
+     * flag is meaningful there; content-sized chip labels instead check every laid-out line
+     * against the constraint width.
      */
     private fun assertNoTextOverflow(vararg tags: String) {
         tags.forEach { tag ->
             val layout = textLayout(tag)
-            assertFalse(layout.didOverflowWidth, "$tag overflowed its width")
             assertFalse(layout.didOverflowHeight, "$tag overflowed its height")
+            assertFalse(layout.didExceedMaxLines, "$tag exceeded its max lines")
+            if (tag.startsWith("ai_model_chip_label_")) {
+                val paragraph = layout.multiParagraph
+                (0 until paragraph.lineCount).forEach { line ->
+                    assertTrue(
+                        "$tag line $line wider than its constraint",
+                        paragraph.getLineWidth(line) <= paragraph.width + 0.5f,
+                    )
+                }
+            } else {
+                assertFalse(layout.didOverflowWidth, "$tag overflowed its width")
+            }
         }
     }
 
@@ -597,9 +613,11 @@ class Task063OfflineAiModelsUiTest {
             composeRule.onNodeWithTag(tag).assertWidthIsAtLeast(48.dp)
             composeRule.onNodeWithTag(tag).assertHeightIsAtLeast(48.dp)
         }
-        composeRule.onNodeWithTag("ai_models_load_button").requestFocus()
+        composeRule.onNodeWithTag("ai_models_load_button").performScrollTo().requestFocus()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("ai_models_load_button").assertIsFocused()
-        composeRule.onNodeWithTag(chipTag(AiModelKind.SAM2)).requestFocus()
+        composeRule.onNodeWithTag(chipTag(AiModelKind.SAM2)).performScrollTo().requestFocus()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(chipTag(AiModelKind.SAM2)).assertIsFocused()
     }
 
@@ -749,9 +767,8 @@ class Task063OfflineAiModelsUiTest {
     @Config(qualifiers = "w640dp-h320dp-420dpi")
     fun `font scale 200 w640 h320 stacks no overflow and scrolls`() {
         mountPanel(state = mutableStateOf(installedState()), fontScale = 2f)
-        composeRule.onNodeWithTag("ai_models_load_button").performScrollTo()
-        val load = composeRule.onNodeWithTag("ai_models_load_button").getBoundsInRoot()
-        val remove = composeRule.onNodeWithTag("ai_models_remove_button").getBoundsInRoot()
+        val load = composeRule.onNodeWithTag("ai_models_load_button").performScrollTo().getBoundsInRoot()
+        val remove = composeRule.onNodeWithTag("ai_models_remove_button").performScrollTo().getBoundsInRoot()
         assertTrue(remove.top >= load.bottom, "expected stacked actions at w640 fontScale 2")
         assertNoTextOverflow(*textTagsToCheck().toTypedArray())
         composeRule.onNodeWithTag("ai_models_remove_button").performScrollTo().assertIsDisplayed()

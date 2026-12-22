@@ -172,7 +172,7 @@ private fun PanelHeader(state: OfflineAiModelsUiState) {
         style = MaterialTheme.typography.bodySmall,
         softWrap = true,
         maxLines = Int.MAX_VALUE,
-        modifier = Modifier.testTag("ai_models_summary"),
+        modifier = Modifier.fillMaxWidth().testTag("ai_models_summary"),
     )
 }
 
@@ -265,7 +265,7 @@ private fun DetailCard(state: OfflineAiModelsUiState) {
             style = MaterialTheme.typography.bodyMedium,
             softWrap = true,
             maxLines = Int.MAX_VALUE,
-            modifier = Modifier.testTag("ai_models_detail_kind"),
+            modifier = Modifier.fillMaxWidth().testTag("ai_models_detail_kind"),
         )
         Text(
             text = modelPackStatusLabel(row.status),
@@ -279,7 +279,7 @@ private fun DetailCard(state: OfflineAiModelsUiState) {
             style = MaterialTheme.typography.labelMedium,
             softWrap = true,
             maxLines = Int.MAX_VALUE,
-            modifier = Modifier.testTag("ai_models_detail_status"),
+            modifier = Modifier.fillMaxWidth().testTag("ai_models_detail_status"),
         )
         if (row.status == ModelPackStatus.INSTALLED) {
             DetailValue("Pack", row.installedPackId, "ai_models_detail_pack_id")
@@ -307,7 +307,7 @@ private fun DetailValue(
         style = style,
         softWrap = true,
         maxLines = Int.MAX_VALUE,
-        modifier = Modifier.testTag(tag),
+        modifier = Modifier.fillMaxWidth().testTag(tag),
     )
 }
 
