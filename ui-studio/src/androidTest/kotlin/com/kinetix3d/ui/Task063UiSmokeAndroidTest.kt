@@ -119,7 +119,11 @@ class Task063UiSmokeAndroidTest {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.0f)) {
                 KinetixTheme(largeTouchTargets = largeTargets) {
                     OfflineAiModelsPanel(
-                        state = installedState().copy(pendingRemoveKind = AiModelKind.SAM2, errorMessage = "Unsafe pack"),
+                        state =
+                            installedState().copy(
+                                pendingRemoveKind = AiModelKind.SAM2,
+                                errorMessage = "Unsafe pack",
+                            ),
                         onSelectKind = {},
                         onLoadLocalPack = {},
                         onRequestRemove = {},
@@ -133,7 +137,12 @@ class Task063UiSmokeAndroidTest {
         val compactMax = with(rule.density) { 48.dp.toPx() }
         rule.onNodeWithTag("ai_models_load_button").assertHeightIsAtLeast(32.dp)
         rule.onNodeWithTag("ai_models_remove_button").assertHeightIsAtLeast(32.dp)
-        assertTrue(rule.onNodeWithTag("ai_models_load_button").fetchSemanticsNode().boundsInRoot.height < compactMax)
+        assertTrue(
+            rule
+                .onNodeWithTag("ai_models_load_button")
+                .fetchSemanticsNode()
+                .boundsInRoot.height < compactMax,
+        )
         largeTargets = true
         rule.waitForIdle()
         listOf(

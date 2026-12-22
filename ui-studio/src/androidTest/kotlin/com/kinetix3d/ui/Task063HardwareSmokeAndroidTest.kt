@@ -79,14 +79,23 @@ class Task063HardwareSmokeAndroidTest {
                 sizeBytes = bytes.size.toLong(),
             )
         val registry = OfflineModelPackRegistry()
-        assertTrue(registry.installOrReplace(manifest, "/data/local/tmp/packs/sam2_test.kmodel", 1_000L, bytes) is ModelPackValidationResult.Valid)
+        assertTrue(
+            registry.installOrReplace(
+                manifest,
+                "/data/local/tmp/packs/sam2_test.kmodel",
+                1_000L,
+                bytes,
+            ) is ModelPackValidationResult.Valid,
+        )
         assertEquals(ModelPackStatus.INSTALLED, registry.statusOf(AiModelKind.SAM2))
         val installed = registry.get(AiModelKind.SAM2)!!
         assertEquals(manifest.packId, installed.manifest.packId)
         val tampered = bytes.copyOf().also { it[10] = (it[10].toInt() xor 0xFF).toByte() }
         val rejected = registry.installOrReplace(manifest, "/data/local/tmp/packs/sam2_test.kmodel", 2_000L, tampered)
         assertTrue(rejected is ModelPackValidationResult.Invalid)
-        assertTrue((rejected as ModelPackValidationResult.Invalid).errors.contains(ModelPackValidationError.SHA256_MISMATCH))
+        assertTrue(
+            (rejected as ModelPackValidationResult.Invalid).errors.contains(ModelPackValidationError.SHA256_MISMATCH),
+        )
         assertEquals(installed, registry.get(AiModelKind.SAM2))
         assertTrue(registry.remove(AiModelKind.SAM2))
         assertFalse(registry.remove(AiModelKind.SAM2))
@@ -116,7 +125,16 @@ class Task063HardwareSmokeAndroidTest {
     fun whisper_and_rife_cpu_fallbacks_contract() =
         runBlocking {
             val rate = 16_000
-            val samples = FloatArray(rate) { i -> if (i < rate / 2) (0.6 * sin(2.0 * PI * 440.0 * i / rate)).toFloat() else 0f }
+            val samples =
+                FloatArray(rate) { i ->
+                    if (i <
+                        rate / 2
+                    ) {
+                        (0.6 * sin(2.0 * PI * 440.0 * i / rate)).toFloat()
+                    } else {
+                        0f
+                    }
+                }
             val result = WhisperCaptionRunner().transcribe(MonoPcmBuffer(rate, samples))
             assertEquals(PreferredNpuBackend.XNNPACK_CPU, result.usedBackend)
             assertTrue(result.segments.isNotEmpty())
@@ -125,7 +143,14 @@ class Task063HardwareSmokeAndroidTest {
             assertEquals(result.segments.size, track.cues.size)
             track.cues.zipWithNext().forEach { (a, b) -> assertTrue(a.endUs <= b.startUs) }
             val a = frame().let { RgbFrameBuffer(it.width, it.height, ByteArray(it.rgbBytes.size)) }
-            val b = frame().let { RgbFrameBuffer(it.width, it.height, ByteArray(it.rgbBytes.size) { p -> 200.toByte() }) }
+            val b =
+                frame().let {
+                    RgbFrameBuffer(
+                        it.width,
+                        it.height,
+                        ByteArray(it.rgbBytes.size) { p -> 200.toByte() },
+                    )
+                }
             val rife = RifeSlowMoRunner()
             val at0 = rife.interpolate(a, b, 0f)
             val at1 = rife.interpolate(a, b, 1f)
