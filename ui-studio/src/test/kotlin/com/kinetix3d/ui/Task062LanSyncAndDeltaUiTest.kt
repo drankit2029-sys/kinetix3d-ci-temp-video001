@@ -170,11 +170,20 @@ class Task062LanSyncAndDeltaUiTest {
         return results.firstOrNull() ?: error("expected a GetTextLayoutResult action")
     }
 
+    // Robolectric/Compose reports TextLayoutResult.size as the content size while
+    // MultiParagraph.width is the full constraint, so didOverflowWidth (and therefore
+    // hasVisualOverflow) is vacuously true even for a plain short Text (verified with an
+    // isolated probe). Assert the meaningful no-clipping invariants instead.
     private fun assertNoTextOverflow(vararg tags: String) {
         tags.forEach { tag ->
+            val node = composeRule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
             val layout = composeRule.onNodeWithTag(tag, useUnmergedTree = true).textLayout()
             assertFalse(layout.didOverflowHeight, "$tag overflowed its height")
-            assertFalse(layout.hasVisualOverflow, "$tag has visual overflow")
+            assertFalse(layout.multiParagraph.didExceedMaxLines, "$tag exceeded its max lines")
+            assertTrue(
+                layout.size.width <= node.size.width,
+                "$tag text ${layout.size.width} wider than node ${node.size.width}",
+            )
         }
     }
 
@@ -193,14 +202,16 @@ class Task062LanSyncAndDeltaUiTest {
 
     private fun assertScaleLayoutFits() {
         assertNoTextOverflow("lan_sync_phase_badge")
-        val note =
+        val noteNode =
             composeRule
                 .onNodeWithText(
                     "Transport runs in offline loopback mode until LAN permissions are approved.",
                     useUnmergedTree = true,
-                ).textLayout()
+                )
+        val note = noteNode.textLayout()
         assertFalse(note.didOverflowHeight)
-        assertFalse(note.hasVisualOverflow)
+        assertFalse(note.multiParagraph.didExceedMaxLines)
+        assertTrue(note.size.width <= noteNode.fetchSemanticsNode().size.width)
         composeRule.onNodeWithTag("lan_sync_reset_pairing_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("lan_sync_generate_delta_button").performScrollTo().assertIsDisplayed()
     }
