@@ -275,7 +275,7 @@ class Task063Phase7AiRunnersTest {
             val runner = Sam2SegmentationRunner()
             val prompts = listOf(Sam2PromptPoint(0.2f, 0.2f, true), Sam2PromptPoint(0.9f, 0.9f, false))
             val first = runner.segment(frame(), prompts)
-            assertEquals(first.matte, runner.segment(frame(), prompts))
+            assertEquals(first.matte, runner.segment(frame(), prompts).matte)
             assertEquals(PreferredNpuBackend.XNNPACK_CPU, first.usedBackend)
             assertEquals("delegate_unavailable", first.fallbackReason)
             assertTrue(first.matte.foregroundCoverage.isFinite() && first.matte.foregroundCoverage in 0f..1f)
