@@ -273,11 +273,9 @@ class AndroidNsdPeerDiscovery internal constructor(
 }
 
 private class WifiMulticastLockHandle(
-    private val lock: WifiManager.MulticastLock,
+    rawLock: WifiManager.MulticastLock,
 ) : MulticastLockHandle {
-    init {
-        lock.setReferenceCounted(false)
-    }
+    private val lock = rawLock.also { it.setReferenceCounted(false) }
 
     override fun acquire() = lock.acquire()
 
@@ -298,9 +296,7 @@ private class NsdManagerBackend(
     private val infoCallbacks = mutableMapOf<String, NsdManager.ServiceInfoCallback>()
     private var events: NsdEvents = object : NsdEvents {}
 
-    override fun bind(events: NsdEvents) {
-        this.events = events
-    }
+    override fun bind(events: NsdEvents) { this.events = events }
 
     override fun discoverServices(serviceType: String) {
         nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, this)
@@ -392,13 +388,17 @@ private class NsdManagerBackend(
             object : NsdManager.RegistrationListener {
                 override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = Unit
 
-                override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) =
-                    events.onFailure("NSD registration failed", errorCode)
+                override fun onRegistrationFailed(
+                    serviceInfo: NsdServiceInfo,
+                    errorCode: Int,
+                ) = events.onFailure("NSD registration failed", errorCode)
 
                 override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
 
-                override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) =
-                    events.onFailure("NSD unregistration failed", errorCode)
+                override fun onUnregistrationFailed(
+                    serviceInfo: NsdServiceInfo,
+                    errorCode: Int,
+                ) = events.onFailure("NSD unregistration failed", errorCode)
             }
         registrationListener = listener
         nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, listener)
