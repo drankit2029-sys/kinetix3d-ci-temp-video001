@@ -293,8 +293,7 @@ private class NsdManagerBackend(
     private val nsdManager: NsdManager,
     private val mainExecutor: Executor,
 ) : NsdBackend,
-    NsdManager.DiscoveryListener,
-    NsdManager.RegistrationListener {
+    NsdManager.DiscoveryListener {
     private val discovered = mutableMapOf<String, NsdServiceInfo>()
     private val infoCallbacks = mutableMapOf<String, NsdManager.ServiceInfoCallback>()
     private var events: NsdEvents = object : NsdEvents {}
@@ -374,6 +373,8 @@ private class NsdManagerBackend(
         )
     }
 
+    private var registrationListener: NsdManager.RegistrationListener? = null
+
     override fun registerService(
         name: String,
         type: String,
@@ -387,24 +388,23 @@ private class NsdManagerBackend(
                 this.port = port
                 peerId?.let { setAttribute("peerId", truncateUtf8(it, 255).toByteArray(Charsets.UTF_8)) }
             }
-        nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, this)
+        val listener =
+            object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = Unit
+
+                override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) =
+                    events.onFailure("NSD registration failed", errorCode)
+
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
+
+                override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) =
+                    events.onFailure("NSD unregistration failed", errorCode)
+            }
+        registrationListener = listener
+        nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, listener)
     }
 
-    override fun unregisterService() = nsdManager.unregisterService(this)
-
-    override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = Unit
-
-    override fun onRegistrationFailed(
-        serviceInfo: NsdServiceInfo,
-        errorCode: Int,
-    ) = events.onFailure("NSD registration failed", errorCode)
-
-    override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
-
-    override fun onUnregistrationFailed(
-        serviceInfo: NsdServiceInfo,
-        errorCode: Int,
-    ) = events.onFailure("NSD unregistration failed", errorCode)
+    override fun unregisterService() = registrationListener?.also { nsdManager.unregisterService(it) }
 }
 
 private fun sanitizeServiceName(displayName: String): String =
