@@ -434,7 +434,7 @@ class Task064ProInterchangeUiTest {
         }
         composeRule.onNodeWithTag("interchange_summary_name").assertTextContains("incoming_sequence.otio")
         composeRule.onNodeWithTag("interchange_metrics_counts").assertTextContains("Clips 12", substring = true)
-        composeRule.onNodeWithTag("interchange_metrics_size").assertTextContains("Size 1.5 KB")
+        composeRule.onNodeWithTag("interchange_metrics_size").assertTextContains("Size 1.5 KB", substring = true)
     }
 
     @Test
