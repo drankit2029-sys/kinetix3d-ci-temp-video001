@@ -366,7 +366,7 @@ private class NsdManagerBackend(
                     errorCode: Int,
                 ) = events.onFailure("NSD resolve failed", errorCode)
 
-                override fun onResolved(serviceInfo: NsdServiceInfo) {
+                override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                     val host = serviceInfo.host ?: return events.onFailure("NSD resolve returned no host", 0)
                     events.onServiceInfo(serviceName, listOf(host), serviceInfo.port)
                 }
