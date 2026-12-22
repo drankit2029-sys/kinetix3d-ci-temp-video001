@@ -404,7 +404,7 @@ private class NsdManagerBackend(
         nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, listener)
     }
 
-    override fun unregisterService() = registrationListener?.also { nsdManager.unregisterService(it) }
+    override fun unregisterService() { registrationListener?.let { nsdManager.unregisterService(it) } }
 }
 
 private fun sanitizeServiceName(displayName: String): String =
