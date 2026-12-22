@@ -290,7 +290,7 @@ class Task050SecondarySheetsA11yTest {
     @Test
     fun `commitment titles are headings`() {
         privacy()
-        listOf("Zero Network Permissions", "100% On-Device Processing", "User-Controlled Diagnostics")
+        listOf("Local LAN P2P Only (Zero Cloud)", "100% On-Device Processing", "User-Controlled Diagnostics")
             .forEach { title ->
                 val node = composeRule.onNodeWithText(title).fetchSemanticsNode()
                 assertTrue(
@@ -339,7 +339,7 @@ class Task050SecondarySheetsA11yTest {
         privacy()
         val width =
             contentWidthDp(
-                "Kinetix3D Studio is offline-first. Your media, presets, and project files stay on this device unless you explicitly share them.",
+                "Kinetix3D Studio is offline-first. Your media, presets, and project files stay on this device unless you explicitly share them or start a local Wi-Fi/LAN sync.",
             )
         assertTrue(width <= 640f, "content width $width dp exceeds the 640dp sheet cap")
     }

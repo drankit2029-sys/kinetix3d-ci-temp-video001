@@ -205,7 +205,7 @@ class Task062LanSyncAndDeltaUiTest {
         val noteNode =
             composeRule
                 .onNodeWithText(
-                    "Transport runs in offline loopback mode until LAN permissions are approved.",
+                    "Local Wi-Fi/LAN P2P active on private subnets only (zero cloud traffic).",
                     useUnmergedTree = true,
                 )
         val note = noteNode.textLayout()
@@ -281,13 +281,13 @@ class Task062LanSyncAndDeltaUiTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `phase badge uses friendly label and transport note explains loopback`() {
+    fun `phase badge uses friendly label and transport note explains local LAN P2P`() {
         mountPanel(state = mutableStateOf(sampleState(phase = LanSyncUiPhase.OFFER_PENDING)))
         composeRule.onNodeWithTag("lan_sync_phase_badge").assertTextEquals("Offer pending")
         composeRule.onNodeWithText("OFFER_PENDING").assertDoesNotExist()
         composeRule.onNodeWithTag("lan_sync_transport_note").assertIsDisplayed()
         composeRule
-            .onNodeWithText("Transport runs in offline loopback mode until LAN permissions are approved.")
+            .onNodeWithText("Local Wi-Fi/LAN P2P active on private subnets only (zero cloud traffic).")
             .assertIsDisplayed()
     }
 

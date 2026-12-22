@@ -1,6 +1,6 @@
 /*
  * Kinetix3D Studio — :ui-studio
- * Phase 7B 100% offline privacy & diagnostics sheet.
+ * Phase 7B offline-first / local-LAN P2P privacy & diagnostics sheet.
  *
  * Presents Kinetix3D Studio's offline-first Play Store Data Safety
  * commitments in an Obsidian bottom sheet. Hosted via StudioBottomSheet
@@ -61,10 +61,13 @@ private data class PrivacyCommitment(
 private val PrivacyCommitments =
     listOf(
         PrivacyCommitment(
-            title = "Zero Network Permissions",
+            title = "Local LAN P2P Only (Zero Cloud)",
             body =
-                "No INTERNET or ACCESS_NETWORK_STATE permission is requested. " +
-                    "There are no analytics, tracking SDKs, or background cloud uploads.",
+                "INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE, and " +
+                    "CHANGE_WIFI_MULTICAST_STATE are used strictly for user-initiated " +
+                    "local-network peer discovery (mDNS/NSD) and .kproj delta transfers. " +
+                    "Public internet hosts are blocked; there is no telemetry, analytics, " +
+                    "or external cloud upload.",
         ),
         PrivacyCommitment(
             title = "100% On-Device Processing",
@@ -120,7 +123,8 @@ fun PrivacyComplianceSheet(
             Text(
                 text =
                     "Kinetix3D Studio is offline-first. Your media, presets, and project " +
-                        "files stay on this device unless you explicitly share them.",
+                        "files stay on this device unless you explicitly share them or " +
+                        "start a local Wi-Fi/LAN sync.",
                 color = colors.inkSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -147,7 +151,7 @@ fun PrivacyComplianceSheet(
                     }
                 }
             }
-            ObsidianPillBadge(text = "NO NETWORK PERMISSIONS", statusColor = colors.accentPrimary)
+            ObsidianPillBadge(text = "LAN P2P ONLY", statusColor = colors.accentPrimary)
             diagnosticsFeedback?.let { feedback ->
                 Text(
                     text = feedback,
