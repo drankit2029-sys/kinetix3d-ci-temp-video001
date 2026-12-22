@@ -296,7 +296,9 @@ private class NsdManagerBackend(
     private val infoCallbacks = mutableMapOf<String, NsdManager.ServiceInfoCallback>()
     private var events: NsdEvents = object : NsdEvents {}
 
-    override fun bind(events: NsdEvents) { this.events = events }
+    override fun bind(events: NsdEvents) {
+        this.events = events
+    }
 
     override fun discoverServices(serviceType: String) {
         nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, this)
@@ -404,7 +406,9 @@ private class NsdManagerBackend(
         nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, listener)
     }
 
-    override fun unregisterService() { registrationListener?.let { nsdManager.unregisterService(it) } }
+    override fun unregisterService() {
+        registrationListener?.let { nsdManager.unregisterService(it) }
+    }
 }
 
 private fun sanitizeServiceName(displayName: String): String =
