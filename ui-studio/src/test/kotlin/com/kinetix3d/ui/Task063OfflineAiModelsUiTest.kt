@@ -767,8 +767,8 @@ class Task063OfflineAiModelsUiTest {
     @Config(qualifiers = "w640dp-h320dp-420dpi")
     fun `font scale 200 w640 h320 stacks no overflow and scrolls`() {
         mountPanel(state = mutableStateOf(installedState()), fontScale = 2f)
-        val load = composeRule.onNodeWithTag("ai_models_load_button").performScrollTo().getBoundsInRoot()
-        val remove = composeRule.onNodeWithTag("ai_models_remove_button").performScrollTo().getBoundsInRoot()
+        val load = composeRule.onNodeWithTag("ai_models_load_button").getUnclippedBoundsInRoot()
+        val remove = composeRule.onNodeWithTag("ai_models_remove_button").getUnclippedBoundsInRoot()
         assertTrue(remove.top >= load.bottom, "expected stacked actions at w640 fontScale 2")
         assertNoTextOverflow(*textTagsToCheck().toTypedArray())
         composeRule.onNodeWithTag("ai_models_remove_button").performScrollTo().assertIsDisplayed()
