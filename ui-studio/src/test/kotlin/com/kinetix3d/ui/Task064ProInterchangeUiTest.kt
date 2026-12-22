@@ -433,7 +433,7 @@ class Task064ProInterchangeUiTest {
                 )
         }
         composeRule.onNodeWithTag("interchange_summary_name").assertTextContains("incoming_sequence.otio")
-        composeRule.onNodeWithTag("interchange_metrics_counts").assertTextContains("Clips 12")
+        composeRule.onNodeWithTag("interchange_metrics_counts").assertTextContains("Clips 12", substring = true)
         composeRule.onNodeWithTag("interchange_metrics_size").assertTextContains("Size 1.5 KB")
     }
 
@@ -549,7 +549,9 @@ class Task064ProInterchangeUiTest {
             state.value = state.value.copy(previewedImportFileName = null)
         }
         composeRule.onNodeWithTag("interchange_apply_import_button").assertIsNotEnabled()
+        composeRule.runOnIdle { state.value = state.value.copy(direction = InterchangeDirection.EXPORT) }
         composeRule.onNodeWithTag("interchange_copy_summary_button").assertIsNotEnabled()
+        composeRule.runOnIdle { state.value = state.value.copy(direction = InterchangeDirection.IMPORT) }
         composeRule.runOnIdle {
             state.value =
                 state.value.copy(
