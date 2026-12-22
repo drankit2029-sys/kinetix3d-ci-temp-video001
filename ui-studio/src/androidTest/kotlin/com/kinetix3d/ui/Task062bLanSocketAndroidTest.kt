@@ -135,7 +135,7 @@ class Task062bLanSocketAndroidTest {
 
     @Test
     fun nsd_discovery_lifecycle_and_multicast_lock() {
-        val discovery = AndroidNsdPeerDiscovery.create(ctx) { }
+        val discovery = AndroidNsdPeerDiscovery.create(ctx, onPeersChanged = { })
         try {
             discovery.startDiscovery()
             discovery.stopDiscovery()
