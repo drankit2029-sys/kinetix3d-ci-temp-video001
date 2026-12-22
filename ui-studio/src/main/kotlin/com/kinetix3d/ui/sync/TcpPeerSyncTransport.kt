@@ -294,7 +294,10 @@ class TcpPeerSyncTransport(
         }
     }
 
-    private fun obtainOutboundSocket(peerId: String, endpoint: PeerEndpoint): Socket {
+    private fun obtainOutboundSocket(
+        peerId: String,
+        endpoint: PeerEndpoint,
+    ): Socket {
         synchronized(registryLock) {
             outboundSockets[peerId]?.let { existing ->
                 if (!existing.isClosed) return existing
@@ -351,7 +354,10 @@ class TcpPeerSyncTransport(
         }
     }
 
-    private fun reportError(remoteLabel: String, cause: Throwable) {
+    private fun reportError(
+        remoteLabel: String,
+        cause: Throwable,
+    ) {
         runCatching { onFrameError(remoteLabel, cause) }
     }
 

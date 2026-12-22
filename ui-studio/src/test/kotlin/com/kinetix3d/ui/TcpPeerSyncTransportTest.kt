@@ -70,12 +70,18 @@ class TcpPeerSyncTransportTest {
             ((payload.size ushr 24) and 0xFF).toByte(),
         ) + payload
 
-    private fun writeLengthPrefixed(out: OutputStream, payload: ByteArray) {
+    private fun writeLengthPrefixed(
+        out: OutputStream,
+        payload: ByteArray,
+    ) {
         out.write(lengthPrefixed(payload))
         out.flush()
     }
 
-    private fun writeRawHeader(out: OutputStream, length: Int) {
+    private fun writeRawHeader(
+        out: OutputStream,
+        length: Int,
+    ) {
         val header =
             byteArrayOf(
                 (length and 0xFF).toByte(),
